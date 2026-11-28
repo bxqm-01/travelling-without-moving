@@ -46,13 +46,18 @@ import com.lodview.core.TileSnapshot;
  *   <li>{@code options.walls() == false} 时只有顶面。</li>
  * </ul>
  *
- * <h2>快照边界外的邻居：视为“未知”，不画墙</h2>
- * 任务书写的是“跨 tile 时快照边界外视为 NONE”。按字面实现会给每个 tile 的四条外边缘
- * 各加一圈 8 格裙边（平地 32×32 会变成 124 道假墙、顶点数 6144→6888，与“平地无墙”的断言
- * 直接矛盾），而且相邻 tile 的两圈裙边正好共面重叠，违反 P2 的“无重叠”。所以这里取：
- * 边界外邻居既不比自己低也不算 NONE，直接不画——缝由数据层保证（PLAN 的状态机本来就是
- * “NONE/缺列 ──邻列≥2──▶ INTERP”，缺列在快照里就应被补成 INTERP 而不是留给 mesher 猜）。
- * 快照<em>内部</em>的 NONE 仍按规格画裙边。
+ * <h2>快照边界外的邻居</h2>
+ * 快照只有 32×32，边界外紧邻的那一圈列不在里面。旧路径 {@code client.LodRenderer} 用的是
+ * 34×34 高度数组（外面补一圈<em>真实</em>邻列，{@code wx = tileX*32 + gx - 1}），所以旧路径
+ * 在 tile 公共边上照常画墙——而“只有比邻居高的一侧才画墙”保证同一条边界只有一面墙、不重叠。
+ * 为与旧路径逐顶点一致，这里支持调用方通过 {@link BorderHeights} 提供同一圈邻居：
+ * <ul>
+ *   <li>给了 {@code BorderHeights}：按旧路径口径判定——邻居更矮就出墙，邻居无数据就走裙边
+ *       （{@code base == MIN_VALUE → h - skirtDepth}）；</li>
+ *   <li>没给（{@code build(snapshot, options)} 的默认）：边界外视为未知，不画墙。这是 P2 当初
+ *       的选择，代价是每个 tile 边界留 1 格竖缝（远处/掠射角可见，与“无缝”验收冲突）。</li>
+ * </ul>
+ * 快照<em>内部</em>的 NONE 一律按规格画裙边。
  */
 public final class ColumnPipeline implements MeshBuilder {
 
@@ -77,6 +82,13 @@ public final class ColumnPipeline implements MeshBuilder {
 
     @Override
     public Mesh build(TileSnapshot snapshot, MeshOptions options) {
+        return build(snapshot, options, null);
+    }
+
+    /**
+     * @param borders 快照外一圈邻居的高度来源；{@code null} = 边界外未知、不画墙
+     */
+    public Mesh build(TileSnapshot snapshot, MeshOptions options, BorderHeights borders) {
         if (!usable(snapshot) || options == null) {
             return empty(snapshot);
         }
@@ -107,7 +119,7 @@ public final class ColumnPipeline implements MeshBuilder {
                 }
                 int h = heights[idx];
                 for (int d = 0; d < 4; d++) {
-                    if (!Float.isNaN(wallBottom(states, heights, lx, lz, d, h, skirt, yOffset))) {
+                    if (!Float.isNaN(wallBottom(states, heights, lx, lz, d, h, skirt, yOffset, borders))) {
                         quads++;
                     }
                 }
@@ -151,7 +163,7 @@ public final class ColumnPipeline implements MeshBuilder {
                     continue;
                 }
                 for (int d = 0; d < 4; d++) {
-                    float bottom = wallBottom(states, heights, lx, lz, d, h, skirt, yOffset);
+                    float bottom = wallBottom(states, heights, lx, lz, d, h, skirt, yOffset, borders);
                     if (Float.isNaN(bottom)) {
                         continue;
                     }
@@ -202,15 +214,24 @@ public final class ColumnPipeline implements MeshBuilder {
     /**
      * 方向 d 上的墙底世界 Y（已含 yOffset）；不该画墙返回 {@link Float#NaN}。
      *
-     * <p>规则叠加顺序：快照外 → 未知，不画；快照内 NONE → 裙边；
+     * <p>规则叠加顺序：快照外 → 有 {@link BorderHeights} 就按旧路径口径判定（邻居更矮出墙、
+     * 无数据走裙边），没有就视为未知不画；快照内 NONE → 裙边；
      * 邻居不低于本列 → 不画（那面墙归更高的邻居列）。
      */
     private static float wallBottom(byte[] states, short[] heights, int lx, int lz, int d,
-                                    int h, int skirtDepth, float yOffset) {
+                                    int h, int skirtDepth, float yOffset, BorderHeights borders) {
         int nx = lx + DIR_X[d];
         int nz = lz + DIR_Z[d];
         if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) {
-            return Float.NaN; // 跨 tile：未知，见类注释（不造边裙）
+            if (borders == null) {
+                return Float.NaN; // 跨 tile 且没人提供邻居：未知，见类注释（不造边裙）
+            }
+            int borderHeight = borders.heightAt(nx, nz);
+            if (borderHeight == BorderHeights.NONE) {
+                // 与旧路径 base == Integer.MIN_VALUE → base = h - skirtDepth 同构。
+                return skirtDepth <= 0 ? Float.NaN : h - skirtDepth + yOffset;
+            }
+            return borderHeight >= h ? Float.NaN : borderHeight + yOffset;
         }
         int nidx = nz * SIZE + nx;
         if (states[nidx] == NONE) {

@@ -9,6 +9,7 @@ import com.lodview.client.LodCompositor;
 import com.lodview.client.LodGenQueue;
 import com.lodview.client.LodSystem;
 import com.lodview.client.RegionSampler;
+import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.LodStats;
 import com.lodview.core.LodStore;
@@ -19,6 +20,7 @@ import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
 import com.lodview.data.LodTileFiller;
 import com.lodview.data.McColumnSupplier;
+import com.lodview.pipeline.BorderHeights;
 import com.lodview.pipeline.ColumnPipeline;
 import com.lodview.store.MapLodStore;
 
@@ -261,7 +263,17 @@ public final class LodRuntime {
                     continue;
                 }
                 // v2 默认 LIGHTMAP：生成器把每列 packed light 写进顶点 alpha，GL 侧原样上传。
-                final Mesh mesh = pipeline.build(snap, MeshOptions.DEFAULT);
+                // 旧路径的 heights 是 34×34、外面一圈是真实邻列，所以 tile 公共边上照常出墙；
+                // 这里按同一口径把快照外那一圈（cell 索引 lx/lz ∈ [-1,32]）从 store 采出来，
+                // 让 v2 的边界墙与旧路径逐顶点一致（少了它每个 tile 边界会留 1 格竖缝）。
+                final int cell = MeshOptions.DEFAULT.cell();
+                final BorderHeights borders = (lx, lz) -> {
+                    final long wx = ((long) snap.tx() * TileSnapshot.SIZE + lx) * cell;
+                    final long wz = ((long) snap.tz() * TileSnapshot.SIZE + lz) * cell;
+                    final ColumnView view = store.column((int) wx, (int) wz);
+                    return view == null || !view.present() ? BorderHeights.NONE : view.height();
+                };
+                final Mesh mesh = pipeline.build(snap, MeshOptions.DEFAULT, borders);
                 backend.upload(tx, tz, mesh);
                 builtVersion.put(k, mesh.version());
                 if (mesh.vertexCount() > 0) {
