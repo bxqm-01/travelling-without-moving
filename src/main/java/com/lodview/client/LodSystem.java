@@ -1,5 +1,6 @@
 package com.lodview.client;
 
+import com.lodview.render.LodRuntime;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import net.minecraft.client.KeyMapping;
@@ -26,6 +27,13 @@ public final class LodSystem {
     /** F8 诊断：0 全开 / 1 关 L2 / 2 关 L3 / 3 关 L2+L3 / 4 关合成。 */
     public static int mode = 0;
     private static KeyMapping cycleKey;
+    private static KeyMapping v2Key;
+
+    /**
+     * P4 新执行层总开关（F9 切换）。默认 false：旧 L2/L3/FarTiers 路径行为与 0.4.8 完全一致。
+     * 打开后 {@link LodRenderer#enabled} 被置 false，旧路径与 FarTiers 一起停，v2 接管。
+     */
+    public static boolean USE_V2 = false;
 
     /** P0：L2 贴图层暂时停用（片元成本 ~2.3ms，且是 bug 主要来源）。 */
     private static final boolean ENABLE_L2 = false;
@@ -40,10 +48,14 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener(Lod2Renderer::onRenderGui);
         NeoForge.EVENT_BUS.addListener(LodCompositor::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(FarTiers::onRenderLevelStage);
+        // P4：v2 只在 USE_V2 时做事；必须排在 finishPass 之前（它复用合成器的 pass）。
+        NeoForge.EVENT_BUS.addListener(LodRuntime::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener(LodRuntime::onRenderGui);
         NeoForge.EVENT_BUS.addListener(LodGenQueue::onServerTick);
         // 必须排在所有 LOD 层之后：把主 framebuffer 绑回来，否则原版地形会画进 LOD 的 FBO。
         NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
         NeoForge.EVENT_BUS.addListener(LodSystem::onClientTick);
+        NeoForge.EVENT_BUS.addListener(LodRuntime::onClientTick);
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener(LodSystem::onRegisterKeys);
         applyMode();
@@ -53,9 +65,21 @@ public final class LodSystem {
         cycleKey = new KeyMapping("key.lodview.cycle", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F8, "key.categories.lodview");
         event.register(cycleKey);
+        // P4 新执行层开关：只切开关，不改默认值（默认仍 false）
+        v2Key = new KeyMapping("key.lodview.v2", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F9, "key.categories.lodview");
+        event.register(v2Key);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
+        if (v2Key != null) {
+            while (v2Key.consumeClick()) {
+                USE_V2 = !USE_V2;
+                com.lodview.render.LodRuntime.shutdown();
+                applyMode();
+                System.out.println("[LodView] v2 execution layer = " + (USE_V2 ? "ON" : "OFF"));
+            }
+        }
         if (cycleKey == null) {
             return;
         }
@@ -66,10 +90,19 @@ public final class LodSystem {
         }
     }
 
-    private static void applyMode() {
-        Lod2Renderer.enabled = ENABLE_L2 && mode != 1 && mode != 3;
-        LodRenderer.enabled = mode != 2 && mode != 3;
-        LodCompositor.enabled = mode != 4;
+    /**
+     * 由 mode 与 {@link #USE_V2} 推导各层开关。USE_V2=false 时前两行与 0.4.8 完全一致
+     * （仅多了 {@code !USE_V2} 这个恒真因子）；USE_V2=true 时旧 L2/L3 与 FarTiers 全停。
+     *
+     * <p>public 的唯一理由是回退：v2 出异常时 {@code LodRuntime} 会关掉 USE_V2，需要在那边
+     * 重新推导一遍，否则旧路径会一直停在 enabled=false（等于两层一起消失）。
+     */
+    public static void applyMode() {
+        Lod2Renderer.enabled = !USE_V2 && ENABLE_L2 && mode != 1 && mode != 3;
+        LodRenderer.enabled = !USE_V2 && mode != 2 && mode != 3;
+        LodCompositor.enabled = mode != 4; // v2 复用同一套 FBO 合成，不因 USE_V2 关闭
+        // v2 顶替的就是 L2/L3 两层的活：mode=2（关 L3）与 mode=3（全关）时同样不画
+        LodRuntime.enabled = USE_V2 && mode != 2 && mode != 3;
     }
 
     private static void onRegisterShaders(RegisterShadersEvent event) {

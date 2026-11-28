@@ -135,8 +135,8 @@ public final class RegionSampler {
         return col == 0L ? -1L : col;
     }
 
-    /** @return height &lt;&lt; 32 | rgb，未探索/读不到返回 -1 */
-    static long sample(Minecraft mc, int x, int z) {
+    /** @return height &lt;&lt; 32 | rgb，未探索/读不到返回 -1。P4：render 包注入用，故放开为 public。 */
+    public static long sample(Minecraft mc, int x, int z) {
         init(mc);
         if (regionDir == null || mc.level == null) {
             return -1L;
