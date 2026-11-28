@@ -65,9 +65,10 @@ public final class LodSystem {
         cycleKey = new KeyMapping("key.lodview.cycle", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F8, "key.categories.lodview");
         event.register(cycleKey);
-        // P4 新执行层开关：只切开关，不改默认值（默认仍 false）。用 F10，避开整合包占用的 F9 小地图。
+        // P4 新执行层开关：只切开关，不改默认值（默认仍 false）。
+        // 用 G（原版不占用）：F 功能键在笔记本/整合包里常被 Fn、小地图、截图工具吞掉。
         v2Key = new KeyMapping("key.lodview.v2", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F10, "key.categories.lodview");
+                GLFW.GLFW_KEY_G, "key.categories.lodview");
         event.register(v2Key);
     }
 

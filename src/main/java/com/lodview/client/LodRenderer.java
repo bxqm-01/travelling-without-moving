@@ -426,7 +426,7 @@ public final class LodRenderer {
                 + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  fill=" + filledTotal
                 + "  shader=" + shader;
         String l2 = "F8 mode=" + LodSystem.mode + " (0 all/1 noL2/2 noL3/3 none/4 noComp)"
-                + "   F10 v2=" + (LodSystem.USE_V2 ? "ON" : "OFF");
+                + "   G v2=" + (LodSystem.USE_V2 ? "ON" : "OFF");
         int x1 = g.guiWidth() - 6 - mc.font.width(l1);
         int x2 = g.guiWidth() - 6 - mc.font.width(l2);
         int y2 = g.guiHeight() - 6 - 12;
