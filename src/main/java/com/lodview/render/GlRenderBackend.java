@@ -114,8 +114,10 @@ public final class GlRenderBackend implements RenderBackend {
                 final int r = src.get() & 0xFF;
                 final int g = src.get() & 0xFF;
                 final int b = src.get() & 0xFF;
-                final int a = src.get() & 0xFF;
-                builder.addVertex(x, y, z).setColor(r, g, b, a);
+                src.get(); // alpha 字段保留占位；光照由下面的 packed light 统一给出
+                // 临时：快照里还没有光照字段，先统一按“天空光 15、方块光 0”编码。
+                // lod_terrain 用 alpha 当 packed light；lightmap 随时段变暗 ⇒ 昼夜正确、火把光缺失。
+                builder.addVertex(x, y, z).setColor(r, g, b, 0x0F);
             }
             final MeshData data = builder.build();
             if (data == null) {
