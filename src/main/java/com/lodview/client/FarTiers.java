@@ -86,6 +86,17 @@ public final class FarTiers {
      * 某一档是否已经完整覆盖这块矩形（边长 size，格）。
      * 只用于「让位前的替代层确认」：没覆盖住就绝不 close，宁可多画一层。
      */
+    /**
+     * 内层是否已经"盖住"这块 tile：
+     * T2 用 L2 的圆形边界（避免圆-方之间的三角空缺），T3/L4 仍用世界对齐方形。
+     */
+    private static boolean innerCovers(Minecraft mc, int tier, int x0, int z0, int tile, int px, int pz) {
+        if (tier == 0) {
+            return LodLayout.insideL2Circle(x0, z0, tile, px, pz);
+        }
+        return LodRenderer.fullyInsideViewCircle(mc, x0, z0, tile);
+    }
+
     static boolean coversRect(int tier, int wx, int wz, int size) {
         if (!inited || tier < 0 || tier >= TIERS.length || TIERS[tier] == null) {
             return false;
@@ -292,7 +303,7 @@ public final class FarTiers {
             int x0 = tx * tile;
             int z0 = tz * tile;
             // 内边界（与近层共享 Boundary）：整块落在内层方形里 ⇒ 内层负责，不建
-            if (LodRenderer.fullyInsideViewCircle(mc, x0, z0, tile)) {
+            if (innerCovers(mc, tier, x0, z0, tile, px, pz)) {
                 continue;
             }
             // 外边界：超出本层方形 ⇒ 下一层负责
@@ -409,7 +420,7 @@ public final class FarTiers {
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
         // 边界守卫：这块已经不属于本层（玩家动过 / 脏标记过期）就不建
-        if (LodRenderer.fullyInsideViewCircle(mc, x0, z0, t.tile())) {
+        if (innerCovers(mc, tier, x0, z0, t.tile(), px, pz)) {
             return null;
         }
         if (tier + 1 < TIERS.length && !Boundary.insideSquare(x0, z0, t.tile(), tier + 1, px, pz)) {

@@ -31,6 +31,21 @@ public final class LodLayout {
         return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
     }
 
+    /** 整块矩形（4 个角）是否都落在 L2 圆内——T2 的内边界用它，避免圆-方之间留下三角空。 */
+    public static boolean insideL2Circle(int x0, int z0, int size, int px, int pz) {
+        long r2 = (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+        return cornerInside(x0, z0, px, pz, r2)
+                && cornerInside(x0 + size, z0, px, pz, r2)
+                && cornerInside(x0, z0 + size, px, pz, r2)
+                && cornerInside(x0 + size, z0 + size, px, pz, r2);
+    }
+
+    private static boolean cornerInside(int x, int z, int px, int pz, long r2) {
+        long dx = x - px;
+        long dz = z - pz;
+        return dx * dx + dz * dz <= r2;
+    }
+
     /**
      * 原版是否**真的**会画这块 32 格 tile。
      * ① 4 角 + 4 边中点所在区块都是真实 LevelChunk（EmptyLevelChunk 不算）；
