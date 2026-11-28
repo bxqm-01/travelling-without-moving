@@ -58,8 +58,12 @@ public final class LodGenQueue {
     private static long extractCalls;
     private static long extractNull;
     private static long extractWrites;
-    /** 8 格一列直接数据：key=(x>>3,z>>3)，value=(h<<32)|rgb，h 为绝对高度。 */
+    /** 8 格一列远场数据：key=(x>>3,z>>3)，value=(h<<32)|rgb，h 为绝对高度。 */
     private static final Map<Long, Long> GEN = new ConcurrentHashMap<>();
+    /** 2 格一列近场数据（≤1024 格）：key=(x>>1,z>>1)，避免 32 格 tile 拿到 8 格粗值。 */
+    private static final Map<Long, Long> GEN2 = new ConcurrentHashMap<>();
+    private static int lastCenterX;
+    private static int lastCenterZ;
 
     private static long lastRequest;
     private static long done;
@@ -91,7 +95,7 @@ public final class LodGenQueue {
         if (now - lastLog >= 5000L) {
             lastLog = now;
             LOG.info("[LodView] gen queue: pending={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} mspt={}",
-                    PENDING.size(), SEEN.size(), GEN.size(), done, failed, READY.size(), dropped,
+                    PENDING.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
                     String.format("%.1f", server.getCurrentSmoothedTickTime()));
         }
@@ -195,10 +199,15 @@ public final class LodGenQueue {
         int baseX = pos.getMinBlockX();
         int baseZ = pos.getMinBlockZ();
         int minY = level.getMinBuildHeight();
-        for (int cz = 0; cz < 16; cz += 8) {
-            for (int cx = 0; cx < 16; cx += 8) {
-                int lx = cx + 4;
-                int lz = cz + 4;
+        // 近场（≤1024 格）2 格采样、远场 8 格；分表存放，避免近处 32 格 tile 用 8 格粗值画出棋盘。
+        boolean near = Math.max(Math.abs(pos.x - lastCenterX), Math.abs(pos.z - lastCenterZ)) <= 64;
+        int step = near ? 2 : 8;
+        int shift = near ? 1 : 3;
+        Map<Long, Long> target = near ? GEN2 : GEN;
+        for (int cz = 0; cz < 16; cz += step) {
+            for (int cx = 0; cx < 16; cx += step) {
+                int lx = cx + step / 2;
+                int lz = cz + step / 2;
                 int h = lc.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
                 if (h <= minY + 1) {
                     continue;
@@ -221,7 +230,7 @@ public final class LodGenQueue {
                 if (rgb == 0) {
                     continue;
                 }
-                GEN.put(cellKey(x, z), ((long) h << 32) | rgb);
+                target.put(cellKey(x, z, shift), ((long) h << 32) | rgb);
                 FarTiers.markDirty(x, z);
                 extractWrites++;
             }
@@ -229,6 +238,8 @@ public final class LodGenQueue {
     }
 
     private static void refill(ChunkPos center) {
+        lastCenterX = center.x;
+        lastCenterZ = center.z;
         int added = 0;
         for (int ring = 0; ring <= RADIUS_CHUNKS && added < REFILL_CAP; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
@@ -298,13 +309,28 @@ public final class LodGenQueue {
                     + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
             return d2 > r2;
         });
+        GEN2.keySet().removeIf(key -> {
+            int x = (int) (key >> 32) << 1;
+            int z = (int) (long) key << 1;
+            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+            return d2 > r2;
+        });
+    }
+
+    private static long cellKey(int x, int z, int shift) {
+        return ((long) (x >> shift) << 32) ^ ((z >> shift) & 0xFFFFFFFFL);
     }
 
     private static long cellKey(int x, int z) {
-        return ((long) (x >> 3) << 32) ^ ((z >> 3) & 0xFFFFFFFFL);
+        return cellKey(x, z, 3);
     }
 
     public static long dataAt(int x, int z) {
+        Long fine = GEN2.get(cellKey(x, z, 1));
+        if (fine != null) {
+            return fine;
+        }
         return GEN.getOrDefault(cellKey(x, z), -1L);
     }
 
@@ -312,6 +338,7 @@ public final class LodGenQueue {
         PENDING.clear();
         SEEN.clear();
         GEN.clear();
+        GEN2.clear();
         READY.clear();
         dropped = 0;
         fast = 0;
@@ -327,7 +354,7 @@ public final class LodGenQueue {
     }
 
     public static String status() {
-        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + GEN.size()
+        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + (GEN.size() + GEN2.size())
                 + " done=" + done + " failed=" + failed + " inflight=" + INFLIGHT.get();
     }
 }
