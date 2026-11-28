@@ -1,0 +1,230 @@
+package com.lodview.data;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
+
+import com.lodview.core.ColumnView;
+import com.lodview.core.LodStore;
+import com.lodview.core.State;
+import com.lodview.store.MapLodStore;
+
+/**
+ * 把一个 tile（32×32 列）从 {@link ColumnSupplier} 取齐并写进 {@link LodStore}；缺列用邻列平均补 {@link State#INTERP}。
+ *
+ * <p>规则（对应 PLAN 第 3 节状态机）：
+ * <ol>
+ *   <li>supplier 有数据 → 原样写入，状态保留 supplier 给的（REGION/GEN2/GEN/LIVE…）；</li>
+ *   <li>supplier 无数据（NONE）→ 看上下左右四邻居，<b>≥2 个 present</b> 才取它们的 height/rgb
+ *       按通道平均写入，状态 {@link State#INTERP}；否则该列保持 NONE（不写库）；</li>
+ *   <li>补洞判定<b>只用本 tile 的本地 32×32 数组</b>，不读 store、不跨 tile 边界借邻居
+ *       （tile 边缘列越界的邻居直接跳过）；因此不会每列 clone 一次 {@code store.snapshot()}；</li>
+ *   <li>对所有列都 NONE 的坐标<b>不写库</b>：写入 (0,0,NONE) 只会建出空 tile，且会擦掉更好的旧数据。</li>
+ * </ol>
+ *
+ * <p><b>interpPasses 语义（重要）</b>：单遍规则下 4×4 的洞只有 4 个角列满足“≥2 个 present 邻居”，
+ * 中间 12 列四邻全 NONE，永远补不出来 —— 这是规则本身决定的，不是实现缺陷。
+ * 需要“洞被完全填满”时把 {@code interpPasses} 调到 ≥3（每遍基于上一遍已补的列继续扩散），
+ * 代价是“孤立单列（四邻全 NONE）”也会在第二遍被补掉，与“孤立列保持 NONE”互斥。
+ * 默认 {@code 1} = 严格按任务书/PLAN 单遍语义。
+ *
+ * <p><b>线程约束</b>：实例持有复用的 32×32 临时数组，非线程安全、非可重入（监听器里回调本实例会串数据）。
+ * 每个填充线程各自持有一个实例。
+ */
+public final class LodTileFiller {
+
+    private static final int SIZE = LodStore.TILE_SIZE;
+    private static final int COLUMNS = SIZE * SIZE;
+    private static final byte NONE = (byte) State.NONE.ordinal();
+
+    private static final int[] DIR_X = {0, 0, -1, 1};
+    private static final int[] DIR_Z = {-1, 1, 0, 0};
+
+    private final MapLodStore store;
+    private final ColumnSupplier supplier;
+    private final int interpPasses;
+    /** 已填过的 tile（fillSome 的“尚未填过”判据；fillTile 也会记入）。 */
+    private final Set<Long> filled = new HashSet<>();
+
+    // 本地缓冲：一次 fillTile 内复用，避免每 tile 分配 3 个 1024 元素数组
+    private final short[] heights = new short[COLUMNS];
+    private final int[] rgbs = new int[COLUMNS];
+    private final byte[] states = new byte[COLUMNS];
+    // INTERP 候选（先判定完一遍再统一写，避免本遍结果影响本遍判定）
+    private final int[] pendingIdx = new int[COLUMNS];
+    private final int[] pendingHeight = new int[COLUMNS];
+    private final int[] pendingRgb = new int[COLUMNS];
+
+    /** 单遍补洞（保守默认）；需要“洞全填满”时用三参构造传 3。 */
+    public LodTileFiller(LodStore store, ColumnSupplier supplier) {
+        this(store, supplier, 1);
+    }
+
+    /**
+     * @param interpPasses 补洞最多迭代几遍；{@code 1} = 单遍，{@code >=3} 可把 4×4 的洞填满（见类注释）
+     */
+    public LodTileFiller(LodStore store, ColumnSupplier supplier, int interpPasses) {
+        this.store = requireWritable(store);
+        this.supplier = Objects.requireNonNull(supplier, "supplier");
+        if (interpPasses < 1) {
+            throw new IllegalArgumentException("interpPasses 必须 >= 1，实际 " + interpPasses);
+        }
+        this.interpPasses = interpPasses;
+    }
+
+    /**
+     * 写入只能走 {@link MapLodStore#setColumn}：{@code core.LodStore} 接口本身没有写入口
+     * （PLAN 允许状态只由 store 写，但没给 writer 接口）。这里做一次显式收窄，
+     * 非可写实现直接拒绝，而不是静默丢弃数据。
+     */
+    private static MapLodStore requireWritable(LodStore store) {
+        Objects.requireNonNull(store, "store");
+        if (store instanceof MapLodStore writable) {
+            return writable;
+        }
+        throw new IllegalArgumentException("LodTileFiller 需要可写的 MapLodStore"
+                + "（core.LodStore 没有 setColumn），实际 " + store.getClass().getName());
+    }
+
+    /**
+     * 填一个 tile。
+     *
+     * @return 实际写入 store 的列数（supplier 命中的 present 列 + 补出来的 INTERP 列）
+     */
+    public int fillTile(int tx, int tz) {
+        final int baseX = tx * SIZE;
+        final int baseZ = tz * SIZE;
+
+        Arrays.fill(states, NONE);
+        int written = 0;
+
+        // 第一遍：supplier 有数据的列直接落库，同时在本地数组里留下“谁 present”
+        for (int lz = 0; lz < SIZE; lz++) {
+            final int wz = baseZ + lz;
+            for (int lx = 0; lx < SIZE; lx++) {
+                final ColumnView view = supplier.column(baseX + lx, wz);
+                if (view == null || !view.present()) {
+                    continue;
+                }
+                final int idx = lz * SIZE + lx;
+                states[idx] = (byte) view.state().ordinal();
+                heights[idx] = (short) view.height();
+                rgbs[idx] = view.rgb();
+                store.setColumn(baseX + lx, wz, view.height(), view.rgb(), view.state());
+                written++;
+            }
+        }
+
+        // 补洞：每遍只根据上一遍结束时本地数组的状态判定，本遍候选统一在遍末写入
+        for (int pass = 0; pass < interpPasses; pass++) {
+            int pending = 0;
+            for (int lz = 0; lz < SIZE; lz++) {
+                for (int lx = 0; lx < SIZE; lx++) {
+                    final int idx = lz * SIZE + lx;
+                    if (states[idx] != NONE) {
+                        continue;
+                    }
+                    int n = 0;
+                    int sumHeight = 0;
+                    int sumR = 0;
+                    int sumG = 0;
+                    int sumB = 0;
+                    for (int dir = 0; dir < DIR_X.length; dir++) {
+                        final int nx = lx + DIR_X[dir];
+                        final int nz = lz + DIR_Z[dir];
+                        if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) {
+                            continue; // 不跨 tile 借邻居：只在本 tile 内判定
+                        }
+                        final int nidx = nz * SIZE + nx;
+                        if (states[nidx] == NONE) {
+                            continue;
+                        }
+                        n++;
+                        sumHeight += heights[nidx];
+                        final int rgb = rgbs[nidx];
+                        sumR += (rgb >>> 16) & 0xFF;
+                        sumG += (rgb >>> 8) & 0xFF;
+                        sumB += rgb & 0xFF;
+                    }
+                    if (n < 2) {
+                        continue; // 邻居不足：保持 NONE，不写库
+                    }
+                    pendingIdx[pending] = idx;
+                    pendingHeight[pending] = roundDiv(sumHeight, n);
+                    pendingRgb[pending] = (roundDiv(sumR, n) << 16) | (roundDiv(sumG, n) << 8) | roundDiv(sumB, n);
+                    pending++;
+                }
+            }
+            if (pending == 0) {
+                break;
+            }
+            for (int i = 0; i < pending; i++) {
+                final int idx = pendingIdx[i];
+                final int height = pendingHeight[i];
+                final int rgb = pendingRgb[i];
+                states[idx] = (byte) State.INTERP.ordinal();
+                heights[idx] = (short) height;
+                rgbs[idx] = rgb;
+                store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, State.INTERP);
+                written++;
+            }
+        }
+
+        filled.add(key(tx, tz));
+        return written;
+    }
+
+    /**
+     * 由近到远补若干 tile：按到中心 tile 的 Chebyshev 距离成环推进，
+     * 最多填 {@code budgetTiles} 个<b>本实例尚未填过</b>的 tile，半径外的 tile 不碰。
+     *
+     * <p>同一圈内按 dz 外层、dx 内层的顺序（与旧 {@code LodGenQueue.refill} 同风格），
+     * 顺序稳定、可测。tile 在填充<b>之前</b>就记入已填集合：即使 {@code fillTile} 抛异常，
+     * 该 tile 也不会被反复重试（缺口留给下一轮真实数据或 INTERP）。
+     *
+     * @return 实际填了的 tile 数（受 budget 与半径共同限制）
+     */
+    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles) {
+        if (radiusTiles < 0 || budgetTiles <= 0) {
+            return 0;
+        }
+        int done = 0;
+        for (int ring = 0; ring <= radiusTiles && done < budgetTiles; ring++) {
+            for (int dz = -ring; dz <= ring && done < budgetTiles; dz++) {
+                for (int dx = -ring; dx <= ring && done < budgetTiles; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue; // 只走当前这一圈，避免重复
+                    }
+                    final int tx = centerTX + dx;
+                    final int tz = centerTZ + dz;
+                    if (!filled.add(key(tx, tz))) {
+                        continue; // 已经填过（fillTile 直接调用过或前一轮 fillSome 填过）
+                    }
+                    fillTile(tx, tz);
+                    done++;
+                }
+            }
+        }
+        return done;
+    }
+
+    /** 该 tile 是否被本实例填过。 */
+    public boolean isFilled(int tx, int tz) {
+        return filled.contains(key(tx, tz));
+    }
+
+    /** 本实例累计填过的 tile 数。 */
+    public int filledTiles() {
+        return filled.size();
+    }
+
+    /** 四舍五入的整数除法（height/gain 都用它，避免通道间串色、避免向下取整偏一）。 */
+    private static int roundDiv(int sum, int n) {
+        return (sum + n / 2) / n;
+    }
+
+    private static long key(int tx, int tz) {
+        return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
+    }
+}
