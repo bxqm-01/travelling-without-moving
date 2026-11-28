@@ -150,7 +150,7 @@ public final class FarTiers {
     }
 
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (!LodRenderer.enabled || LodView.mode == 2 || LodView.mode == 3) {
+        if (!LodRenderer.enabled || LodSystem.mode == 2 || LodSystem.mode == 3) {
             return;
         }
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {

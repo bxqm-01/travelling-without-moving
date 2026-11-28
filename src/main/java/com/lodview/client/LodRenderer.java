@@ -406,7 +406,7 @@ public final class LodRenderer {
         g.drawString(mc.font, "LodView 0.3.0  tiles=" + TILES.size() + "/" + tileCount
                 + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  shader=" + shader,
                 6, 6, 0xFFFFFF00, true);
-        g.drawString(mc.font, "F8 mode=" + LodView.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
+        g.drawString(mc.font, "F8 mode=" + LodSystem.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
                 6, 18, 0xFFFFFFFF, true);
     }
 
