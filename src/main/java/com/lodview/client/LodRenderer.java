@@ -507,6 +507,13 @@ public final class LodRenderer {
         return Boundary.insideSquare(wx, wz, tileSize, k, px, pz);
     }
 
+    /** L2 自己的圆形外边界（半径 768 格）：历史结论——方形判定会画出"方框套方框"的层状观感。 */
+    static boolean insideL2(int tx, int tz, int px, int pz) {
+        long dx = (long) tx * TILE_SIZE + TILE_SIZE / 2 - px;
+        long dz = (long) tz * TILE_SIZE + TILE_SIZE / 2 - pz;
+        return dx * dx + dz * dz <= 768L * 768L;
+    }
+
     /** M2：每帧只补 2 个 tile / 12ms，离开范围的 tile 立刻释放；移动时不再一次性重建 49 个。 */
     private static void ensureOrder() {
         if (orderRadius == radius) {
@@ -547,7 +554,7 @@ public final class LodRenderer {
             int wzm = z0 + TILE_SIZE / 2;
             // 外边界：与 T2 内边界是同一条世界对齐的线（Boundary 0）→ 玩家移动时两层一起跳，
             // 不会再出现"L3 边界扫过 T2 起点"的随动三角缝
-            boolean inBound = Boundary.insideSquare(x0, z0, TILE_SIZE, 0, pxi, pzi);
+            boolean inBound = insideL2(tx, tz, pxi, pzi);
             int cheb = Math.max(Math.abs(wxm - pxi), Math.abs(wzm - pzi));
             boolean vanilla = cheb <= rdBlocks && vanillaCovers(mc, tx, tz);
             if (inBound && !vanilla) {
@@ -584,7 +591,7 @@ public final class LodRenderer {
             int x0 = tx * TILE_SIZE;
             int z0 = tz * TILE_SIZE;
             // 同一套 Boundary：只铺 world max ≤ b 的 tile（T2 从这条线开始铺，严丝合缝）
-            if (!Boundary.insideSquare(x0, z0, TILE_SIZE, 0, pxi, pzi)) {
+            if (!insideL2(tx, tz, pxi, pzi)) {
                 continue;
             }
             // 内边界：原版真的画了这块才让位（空壳区块不算）
@@ -648,8 +655,7 @@ public final class LodRenderer {
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
         // 边界守卫：ORDER / 重建请求可能已经过期（玩家动过），这块不再归本层就不建
-        if (!Boundary.insideSquare(tileX * TILE_SIZE, tileZ * TILE_SIZE, TILE_SIZE, 0, px, pz)
-                || vanillaCovers(mc, tileX, tileZ)) {
+        if (!insideL2(tileX, tileZ, px, pz) || vanillaCovers(mc, tileX, tileZ)) {
             return null;
         }
         Level level = mc.level;
