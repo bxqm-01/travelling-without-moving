@@ -683,23 +683,10 @@ public final class LodRenderer {
                 // 方块是空气；按"已加载"去读会建出一圈画在世界底部的 tile（视觉上就是永远缺一层）。
                 // 只认真实区块，空壳交给 region 采样兜底。
                 boolean loaded = realChunk(level.getChunkSource(), cx, cz);
-                long region = loaded ? -1L : RegionSampler.sample(mc, wx, wz);
+                // 统一取数链：region → GEN/GEN2；活区块单独走上面的 loaded 分支。
+                long region = loaded ? -1L : LodSources.column(mc, wx, wz);
                 if (!loaded && region < 0L) {
-                    // 兜底 1：服务端生成队列里已经有这列（还没落盘）→ 直接用，不用等 region 写盘
-                    long gen = LodGenQueue.dataAt(wx, wz);
-                    int genH = gen >= 0L ? (int) (gen >>> 32) : Integer.MIN_VALUE;
-                    if (genH > level.getMinBuildHeight() + 1) {
-                        heights[idx] = genH;
-                        colors[idx] = ((int) gen & 0x00FFFFFF) | (0x0F << 24);
-                        anyLoaded = true;
-                        if (gx >= 1 && gx <= TILE_SIZE && gz >= 1 && gz <= TILE_SIZE) {
-                            loadedCenterCols++;
-                            regionCols++;
-                            regionCol[(gz - 1) * TILE_SIZE + (gx - 1)] = true;
-                        }
-                        continue;
-                    }
-                    // 兜底 2：留洞继续建（不再整块丢弃），等 region 写盘后由 refillHoles 补
+                    // 所有来源都没有：留洞继续建（不再整块丢弃），等 region 写盘后由 refillHoles 补
                     if (RegionSampler.isAvailable(mc) && !RegionSampler.isMissing(mc, wx, wz)) {
                         pendingCols++;
                     } else if (RegionSampler.isAvailable(mc)) {

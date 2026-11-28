@@ -425,7 +425,7 @@ public final class FarTiers {
                 int wz = z0 + (gz - 1) * cell + cell / 2;
                 int idx = gz * width + gx;
                 boolean inner = gx >= 1 && gx <= cells && gz >= 1 && gz <= cells;
-                long s = RegionSampler.sample(mc, wx, wz);
+                long s = LodSources.column(mc, wx, wz);
                 int h;
                 int rgb;
                 int block;
@@ -434,19 +434,12 @@ public final class FarTiers {
                     rgb = (int) s & 0x00FFFFFF;
                     block = (s & (1L << 24)) != 0L ? 15 : 0;
                 } else {
-                    long g = LodGenQueue.dataAt(wx, wz);
-                    if (g >= 0L) {
-                        h = (int) (g >>> 32);
-                        rgb = (int) g & 0x00FFFFFF;
-                        block = 0;
-                    } else {
-                        // 数据没到：内圈缺一格整块先不建；外圈（只用于侧壁）允许缺，墙会画裙边
-                        heights[idx] = Integer.MIN_VALUE;
-                        if (inner) {
-                            missingInner++;
-                        }
-                        continue;
+                    // 数据没到：内圈缺一格整块先不建；外圈（只用于侧壁）允许缺，墙会画裙边
+                    heights[idx] = Integer.MIN_VALUE;
+                    if (inner) {
+                        missingInner++;
                     }
+                    continue;
                 }
                 if ((rgb & 0x00FFFFFF) == 0) {
                     heights[idx] = Integer.MIN_VALUE;
