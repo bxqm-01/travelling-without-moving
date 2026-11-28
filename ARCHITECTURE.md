@@ -253,3 +253,59 @@ D:/deepseekH/lodview/
 构建：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:/deepseekH/lodview/build.ps1`
 产物：`build/libs/lodview-1.0.0.jar` → 复制到 `D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
 `build.ps1` 必须 UTF-8 带 BOM（含中文路径），javac 不认 `-J-Duser.language`。
+
+---
+
+## 12. 0.4.0 重构：扁平化与模块化（2026-11-28）
+
+> 原则：**先结构、后行为**。重构期间不改变画面；1.0 jar 继续部署，重构版只编译不部署，直到 S5 验收。
+
+### 12.1 现状的四个结构性问题（“改了这处漏那处”的根源）
+
+1. **取数逻辑在 3 处**：`LodRenderer.build`、`FarTiers.build`、`LodGenQueue.extract` 各自实现 `region→GEN→兜底` 与取色。
+2. **边界判定在 4 处**：`insideL2`（圆）、`vanillaCovers`（方）、`coversRect`（覆盖面积）、`FarTiers.sweep`（近边）。
+3. **状态全是静态字段**：`TILES / FAILED / DIRTY / MAPS / GEN / SEEN` 无生命周期边界，换世界靠各自 `reset()`。
+4. **跨线程共享表**：`GEN/SEEN/DIRTY` 服务端线程写、渲染线程读，只靠约定。
+
+### 12.2 目标结构（黑盒 + 唯一口径）
+
+```
+LodSource (interface)          // 纯数据，不碰 GL
+  ├─ RegionSource              // 已保存区块（原 RegionSampler）
+  ├─ GenSource                 // 生成队列数据（原 GEN/GEN2）
+  └─ LiveSource                // 当前已加载区块
+ChainedSource                  // 按 region → gen → live 的优先级取值
+LodLayout                      // 唯一几何口径：边界、让位、覆盖查询
+ColumnMesher                   // 唯一 mesh 生成器（cell 参数不同）
+LodLayer (interface)           // ensure / draw / stats
+  ├─ NearLayer                 // 原 LodRenderer（1 格）
+  └─ FarTierLayer              // 原 FarTiers（4/8/128 格）
+LodSystem                      // 装配：install(sources, layout, layers)
+```
+
+- **取色只在 source 层**：统一 `textureColor × tint`；NO `getMapColor`（历史教训）。
+- **渲染层只做 mesh/上传/draw**；不再自己查 region/GEN。
+- 所有坐标/边界判断只来自 `LodLayout`。
+
+### 12.3 重构顺序（每步一个 commit；行为不变或可逐项对照）
+
+| 步骤 | 内容 | 验收判据 | 部署 |
+|---|---|---|---|
+| S0 | 本文档 + 基线对齐（1.0 行为） | 与 1.0 jar 的 rings/画面一致 | 不部署 |
+| S1 | 抽 `LodSource` + `ChainedSource`，三处 build 改调 | 同场景 `tiles/cols/HUD` 数值与旧版一致 | 不部署 |
+| S2 | 抽 `LodLayout`，合并 4 处边界判据 | `rings` 逐环 `built/total` 与旧版一致 | 不部署 |
+| S3 | 抽 `ColumnMesher`，L3/T2/T3/L4 共用 | 几何字节数、画面一致 | 不部署 |
+| S4 | 抽 `LodLayer` / `LodSystem`，`LodView` 只装配 | F8 五档、HUD 行为不变 | 不部署 |
+| S5 | 行为修复：三角缝（重叠/补角）、卸载（>1024 且 60s） | 缝消失、卸载符合规则 | 部署 0.4.0 |
+
+### 12.4 回溯与版本
+
+- 每步版本 `0.4.0.N`；`build/libs` 保留上一版 jar；失败 `rollback.ps1` 切回。
+- `git commit` 一对应：`0.4.0.N: <一句话>`。
+- 每次改动必须在本文档第 8 节“已知问题”与第 10 节“判据”中同步一行。
+
+### 12.5 已知风险
+
+- S0 的“1.0 基线”无源码（git 最早 683ab59=0.2.4）；若对齐失败，改为 **jar 为唯一基线 + 新代码 `src-new` A/B 并排跑**。
+- 重构期不部署，意味着用户实机仍跑 1.0；S5 才替换，回滚成本最低。
+
