@@ -298,6 +298,10 @@ public final class FarTiers {
             if (built >= 1 || System.currentTimeMillis() > deadline) {
                 break;
             }
+            // 实验期：L2 自己铺到 rd+8，T2 暂停，避免两层抢同一片区域
+            if (tier == 0 && LodRenderer.EXPERIMENT_SINGLE_RING) {
+                continue;
+            }
             int tx = cx + p[0];
             int tz = cz + p[1];
             int x0 = tx * tile;

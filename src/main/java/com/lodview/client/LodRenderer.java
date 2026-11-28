@@ -67,6 +67,10 @@ public final class LodRenderer {
      */
     private static final int RADIUS = (Boundary.EDGE_L2_T2 + Boundary.quantum(0)) / TILE_SIZE;
     private static int radius = RADIUS;
+    /** 实验开关：true = 恢复历史“单环 rd+8 圆”几何，L2 一路铺到 rd+8 圈，T2 暂停。 */
+    static final boolean EXPERIMENT_SINGLE_RING = true;
+    /** 当前 L2 外沿（格）。实验模式随 rd 变，正常模式固定 = Boundary 768。 */
+    private static int edgeBlocks = Boundary.EDGE_L2_T2;
     /** 建造顺序缓存：按距离中心的远近升序（近的先建），只在 radius 变化时重算。 */
     private static int[] ORDER = new int[0];
     private static int orderRadius = -1;
@@ -182,6 +186,17 @@ public final class LodRenderer {
         // 固定分层：L3（1 格精度）从视距边界铺到 48 区块（768 格），粗层固定从 768 起。
         // RD 变化只影响开始建造的位置，不影响 L3 的外沿，避免粗层被拉到近处。
         int rdChunks = mc.options.renderDistance().get();
+        // 实验：恢复历史修好的“单环”几何 —— 半径 = rd+8 圈（上限 34），内外同一圆；
+        // 这块成立的话，L2 自己连续铺满，不再依赖 T2 逐个 tile 到齐。
+        if (EXPERIMENT_SINGLE_RING) {
+            int want = Math.min(34, rdChunks + 8) * TILE_SIZE;
+            if (edgeBlocks != want) {
+                edgeBlocks = want;
+                radius = want / TILE_SIZE + 1;
+                ORDER = null;
+                tileCount = (radius * 2 + 1) * (radius * 2 + 1);
+            }
+        }
         // 内边界不再按视距算：由 vanillaCovers（rd*16 + 4 角真实区块）判定。
         // 外边界固定 = Boundary 的边界 0（世界对齐 768+），保证玩家移动时整条边一起跳。
         startTiles = Math.min(radius, Math.max(1, rdChunks / 2));
@@ -493,7 +508,7 @@ public final class LodRenderer {
 
     /** 近层覆盖的最外圈（格）= T2 内边界：世界对齐后从 768 起跳（Boundary 的边界 0）。 */
     static int l3EdgeBlocks() {
-        return Boundary.EDGE_L2_T2;
+        return edgeBlocks;
     }
 
     static boolean fullyInsideViewCircle(Minecraft mc, int wx, int wz, int tileSize) {
