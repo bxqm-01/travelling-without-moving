@@ -545,7 +545,7 @@ public final class LodRenderer {
             int wzm = z0 + TILE_SIZE / 2;
             // 外边界：与 T2 内边界是同一条世界对齐的线（Boundary 0）→ 玩家移动时两层一起跳，
             // 不会再出现"L3 边界扫过 T2 起点"的随动三角缝
-            boolean inBound = insideL2(tx, tz, pxi, pzi);
+            boolean inBound = LodLayout.l2Touches(tx, tz, pxi, pzi);
             int cheb = Math.max(Math.abs(wxm - pxi), Math.abs(wzm - pzi));
             boolean vanilla = cheb <= rdBlocks && vanillaCovers(mc, tx, tz);
             if (inBound && !vanilla) {
@@ -581,8 +581,8 @@ public final class LodRenderer {
             int tz = centerTZ + ORDER[oi + 1];
             int x0 = tx * TILE_SIZE;
             int z0 = tz * TILE_SIZE;
-            // 同一套 Boundary：只铺 world max ≤ b 的 tile（T2 从这条线开始铺，严丝合缝）
-            if (!insideL2(tx, tz, pxi, pzi)) {
+            // L2 圆：tile 只要与圆相交就建，逐列再裁（与 T2 的逐列跳过同一条边界）
+            if (!LodLayout.l2Touches(tx, tz, pxi, pzi)) {
                 continue;
             }
             // 内边界：原版真的画了这块才让位（空壳区块不算）
@@ -646,7 +646,7 @@ public final class LodRenderer {
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
         // 边界守卫：ORDER / 重建请求可能已经过期（玩家动过），这块不再归本层就不建
-        if (!insideL2(tileX, tileZ, px, pz) || vanillaCovers(mc, tileX, tileZ)) {
+        if (!LodLayout.l2Touches(tileX, tileZ, px, pz) || vanillaCovers(mc, tileX, tileZ)) {
             return null;
         }
         Level level = mc.level;
@@ -668,6 +668,11 @@ public final class LodRenderer {
                 int wx = tileX * TILE_SIZE + gx - 1;
                 int wz = tileZ * TILE_SIZE + gz - 1;
                 int idx = gz * width + gx;
+                // 逐列裁到 L2 圆内：圆外交给 T2（T2 用同一列判据跳过圆内），两层边界对齐到 1 格
+                if (!LodLayout.insideL2Blocks(wx, wz, px, pz)) {
+                    heights[idx] = Integer.MIN_VALUE;
+                    continue;
+                }
                 int cx = wx >> 4;
                 int cz = wz >> 4;
                 // hasChunk 对客户端占位空壳（EmptyLevelChunk）也返回 true，但它的高度是 minY、

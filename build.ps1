@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 $props = @{
     '${mod_id}' = 'lodview'
     '${mod_name}' = 'Travelling Without Moving'
-    '${mod_version}' = '0.4.3'
+    '${mod_version}' = '0.4.4'
     '${mod_license}' = 'All Rights Reserved'
     '${loader_version_range}' = '[1,)'
     '${neo_version}' = '21.1.232'
@@ -44,7 +44,7 @@ if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
 }
 
-$outJar = Join-Path $libs 'lodview-0.4.3.jar'
+$outJar = Join-Path $libs 'lodview-0.4.4.jar'
 Remove-Item $outJar -Force -ErrorAction SilentlyContinue
 & $jarTool --create --file $outJar -C $stage .
 if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }

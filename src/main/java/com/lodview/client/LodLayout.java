@@ -54,6 +54,21 @@ public final class LodLayout {
     }
 
     /**
+     * tile 矩形是否与 L2 圆相交（最近点距离 ≤ 768）。
+     * 选中用它、逐列再用 insideL2Blocks 裁——这样 L2 与 T2 的边界落在同一列上，
+     * 不会再出现「tile 中心在外、圆内那几列谁都不画」的弧形空带。
+     */
+    public static boolean l2Touches(int tx, int tz, int px, int pz) {
+        int x0 = tx * TILE;
+        int z0 = tz * TILE;
+        int nx = Math.max(x0, Math.min(px, x0 + TILE - 1));
+        int nz = Math.max(z0, Math.min(pz, z0 + TILE - 1));
+        long dx = nx - px;
+        long dz = nz - pz;
+        return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+    }
+
+    /**
      * 原版是否**真的**会画这块 32 格 tile。
      * ① 4 角 + 4 边中点所在区块都是真实 LevelChunk（EmptyLevelChunk 不算）；
      * ② 整块 tile 落在玩家 rd*16 之内（缓存里超出渲染距离的区块原版不画）。
