@@ -46,6 +46,13 @@ public final class LodLayout {
         return dx * dx + dz * dz <= r2;
     }
 
+    /** 单列是否落在 L2 圆内（FarTiers 逐格跳过，避免与 L2 重复几何 z-fight）。 */
+    public static boolean insideL2Blocks(int x, int z, int px, int pz) {
+        long dx = x - px;
+        long dz = z - pz;
+        return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+    }
+
     /**
      * 原版是否**真的**会画这块 32 格 tile。
      * ① 4 角 + 4 边中点所在区块都是真实 LevelChunk（EmptyLevelChunk 不算）；

@@ -436,6 +436,11 @@ public final class FarTiers {
                 int wz = z0 + (gz - 1) * cell + cell / 2;
                 int idx = gz * width + gx;
                 boolean inner = gx >= 1 && gx <= cells && gz >= 1 && gz <= cells;
+                // T2 与 L2 的圆形内边界逐格互补：圆内的列交给 L2，避免两层在同一高度重复画（z-fight）。
+                if (tier == 0 && LodLayout.insideL2Blocks(wx, wz, px, pz)) {
+                    heights[idx] = Integer.MIN_VALUE;
+                    continue;
+                }
                 long s = LodSources.column(mc, wx, wz);
                 int h;
                 int rgb;
