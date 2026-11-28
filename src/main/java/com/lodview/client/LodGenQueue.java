@@ -1,0 +1,333 @@
+package com.lodview.client;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 服务端 LOD 区块生成队列：优先级 = 离玩家距离。
+ *
+ * - 加载：按距离取队首请求原版 FULL 区块，限速/限并发，MSPT 高时暂停。
+ * - 生成完立刻抽 8 格列进 GEN（不等落盘）。
+ * - 每完成 128 次按距离重排一次队列（用户要求）。
+ * - 卸载：每 10 秒清理超出 1.4 倍半径的 GEN/SEEN，玩家回去时会重新请求（读盘很便宜）。
+ */
+public final class LodGenQueue {
+
+    public static boolean ENABLED = true;
+
+    private static final int RADIUS_CHUNKS = 64;
+    private static final double PRUNE_RADIUS = RADIUS_CHUNKS * 1.4;
+    private static final int REFILL_CAP = 8192;
+    private static final int MAX_INFLIGHT = 24;
+    private static final long MIN_INTERVAL_MS = 5L;
+    private static final float MSPT_PAUSE = 40.0f;
+    private static final int SORT_EVERY = 128;
+
+    private static final Logger LOG = LoggerFactory.getLogger("LodView");
+    private static final ArrayList<ChunkPos> PENDING = new ArrayList<>();
+    private static final Set<Long> SEEN = new HashSet<>();
+    private static final AtomicInteger INFLIGHT = new AtomicInteger();
+    /** 生成完成、但还没在主线程读过的区块；下个 tick 由服务器线程统一取数据。 */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<ChunkPos> READY =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static long dropped;
+    private static long fast;
+    private static long extractCalls;
+    private static long extractNull;
+    private static long extractWrites;
+    /** 8 格一列直接数据：key=(x>>3,z>>3)，value=(h<<32)|rgb，h 为绝对高度。 */
+    private static final Map<Long, Long> GEN = new ConcurrentHashMap<>();
+
+    private static long lastRequest;
+    private static long done;
+    private static long failed;
+    private static long lastLog = System.currentTimeMillis();
+    private static long lastPrune = System.currentTimeMillis();
+    private static int loadsSinceSort;
+    private static int lastPcx = Integer.MIN_VALUE;
+    private static int lastPcz = Integer.MIN_VALUE;
+    private static ServerLevel lastLevel;
+
+    private LodGenQueue() {}
+
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (!ENABLED || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        ServerLevel level = server.getLevel(Level.OVERWORLD);
+        if (level == null) {
+            return;
+        }
+        if (level != lastLevel) {
+            lastLevel = level;
+            reset();
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastLog >= 5000L) {
+            lastLog = now;
+            LOG.info("[LodView] gen queue: pending={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} mspt={}",
+                    PENDING.size(), SEEN.size(), GEN.size(), done, failed, READY.size(), dropped,
+                    fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
+                    String.format("%.1f", server.getCurrentSmoothedTickTime()));
+        }
+
+        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+        ChunkPos center = player.chunkPosition();
+        if (Math.abs(center.x - lastPcx) > 8 || Math.abs(center.z - lastPcz) > 8) {
+            lastPcx = center.x;
+            lastPcz = center.z;
+            sort(center);
+        }
+
+        if (now - lastPrune >= 10_000L) {
+            lastPrune = now;
+            prune(center);
+        }
+
+        drainReady(level);
+        if (server.getCurrentSmoothedTickTime() > MSPT_PAUSE) {
+            return;
+        }
+        if (PENDING.size() < 64) {
+            refill(center);
+        }
+        ServerChunkCache cache = level.getChunkSource();
+        int issued = 0;
+        while (issued < 8 && !PENDING.isEmpty() && INFLIGHT.get() < MAX_INFLIGHT) {
+            if (now - lastRequest < MIN_INTERVAL_MS) {
+                break;
+            }
+            lastRequest += MIN_INTERVAL_MS;
+            if (now - lastRequest > 200L) {
+                lastRequest = now;
+            }
+            ChunkPos pos = PENDING.remove(0);
+            LevelChunk live = cache.getChunkNow(pos.x, pos.z);
+            if (live != null && !(live instanceof net.minecraft.world.level.chunk.EmptyLevelChunk)) {
+                // 真正已加载的区块：直接抽数据，不重复生成
+                extract(level, pos, live);
+                fast++;
+                done++;
+                issued++;
+                continue;
+            }
+            final ChunkPos target = pos;
+            CompletableFuture<ChunkResult<ChunkAccess>> future =
+                    cache.getChunkFuture(target.x, target.z, ChunkStatus.FULL, true);
+            INFLIGHT.incrementAndGet();
+            future.whenComplete((result, error) -> {
+                INFLIGHT.decrementAndGet();
+                if (error != null || result == null) {
+                    failed++;
+                    return;
+                }
+                READY.add(target);
+                done++;
+                loadsSinceSort++;
+                if (loadsSinceSort >= SORT_EVERY) {
+                    loadsSinceSort = 0;
+                    sort(new ChunkPos(lastPcx, lastPcz));
+                }
+            });
+            issued++;
+        }
+    }
+
+    /** 在服务器线程统一消费 READY：此时区块一定已挂到 chunk map，getChunkNow 才可靠。 */
+    private static void drainReady(ServerLevel level) {
+        for (int i = 0; i < 32; i++) {
+            ChunkPos pos = READY.poll();
+            if (pos == null) {
+                return;
+            }
+            try {
+                LevelChunk lc = level.getChunkSource().getChunkNow(pos.x, pos.z);
+                if (lc == null || lc instanceof net.minecraft.world.level.chunk.EmptyLevelChunk) {
+                    dropped++;
+                    // 完成时没拿到区块：从 SEEN 移除，让 refill 之后还能重新排队（否则永久漏掉）
+                    SEEN.remove(ChunkPos.asLong(pos.x, pos.z));
+                    continue;
+                }
+                extract(level, pos, lc);
+            } catch (Throwable t) {
+                failed++;
+            }
+        }
+    }
+
+    /** 生成完立刻抽 8 格一列，喂给 FarTiers；同时把对应 tile 标脏。 */
+    private static void extract(ServerLevel level, ChunkPos pos) {
+        LevelChunk lc = level.getChunkSource().getChunkNow(pos.x, pos.z);
+        if (lc == null) {
+            extractNull++;
+            return;
+        }
+        extract(level, pos, lc);
+    }
+
+    private static void extract(ServerLevel level, ChunkPos pos, LevelChunk lc) {
+        extractCalls++;
+        int baseX = pos.getMinBlockX();
+        int baseZ = pos.getMinBlockZ();
+        int minY = level.getMinBuildHeight();
+        for (int cz = 0; cz < 16; cz += 8) {
+            for (int cx = 0; cx < 16; cx += 8) {
+                int lx = cx + 4;
+                int lz = cz + 4;
+                int h = lc.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                if (h <= minY + 1) {
+                    continue;
+                }
+                int x = baseX + lx;
+                int z = baseZ + lz;
+                int stateY = h - 1;
+                BlockState state = lc.getBlockState(new BlockPos(x, stateY, z));
+                // WORLD_SURFACE 会把花草也算进高度；花草没有顶面/地图色很跳，会渲染成彩色碎块。
+                // 往下找到第一个"挡人"的方块（树叶挡人保留，雪层保留，水不下探）。
+                boolean fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
+                for (int k = 0; k < 4 && !fluid && !state.blocksMotion()
+                        && !(state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)
+                        && !state.is(net.minecraft.world.level.block.Blocks.SNOW); k++) {
+                    stateY--;
+                    state = lc.getBlockState(new BlockPos(x, stateY, z));
+                    fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
+                }
+                int rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
+                if (rgb == 0) {
+                    continue;
+                }
+                GEN.put(cellKey(x, z), ((long) h << 32) | rgb);
+                FarTiers.markDirty(x, z);
+                extractWrites++;
+            }
+        }
+    }
+
+    private static void refill(ChunkPos center) {
+        int added = 0;
+        for (int ring = 0; ring <= RADIUS_CHUNKS && added < REFILL_CAP; ring++) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    int cx = center.x + dx;
+                    int cz = center.z + dz;
+                    // 视距内由原版负责：这里不排队，否则前几分钟全花在“已经加载过”的区块上。
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) < skipChunks()) {
+                        continue;
+                    }
+                    if (!SEEN.add(ChunkPos.asLong(cx, cz))) {
+                        continue;
+                    }
+                    PENDING.add(new ChunkPos(cx, cz));
+                    if (++added >= REFILL_CAP) {
+                        return;
+                    }
+                }
+            }
+        }
+        sort(center);
+    }
+
+    /** 玩家当前视距（区块）+2：这圈以内交给原版，LOD 队列只负责外面。 */
+    private static int skipChunks() {
+        try {
+            return net.minecraft.client.Minecraft.getInstance().options.renderDistance().get();
+        } catch (Throwable ignored) {
+            return 34;
+        }
+    }
+
+    /** 按到玩家的距离排序，队首最近。 */
+    private static void sort(ChunkPos center) {
+        if (PENDING.size() < 2) {
+            return;
+        }
+        final int cx = center.x;
+        final int cz = center.z;
+        PENDING.sort((a, b) -> {
+            long da = (long) (a.x - cx) * (a.x - cx) + (long) (a.z - cz) * (a.z - cz);
+            long db = (long) (b.x - cx) * (b.x - cx) + (long) (b.z - cz) * (b.z - cz);
+            return Long.compare(da, db);
+        });
+    }
+
+    /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。 */
+    private static void prune(ChunkPos center) {
+        double r2 = PRUNE_RADIUS * PRUNE_RADIUS;
+        PENDING.removeIf(p -> {
+            double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
+            return d2 > r2;
+        });
+        SEEN.removeIf(key -> {
+            int x = (int) (key >> 32);
+            int z = (int) (long) key;
+            double d2 = (double) (x - center.x) * (x - center.x) + (double) (z - center.z) * (z - center.z);
+            return d2 > r2;
+        });
+        GEN.keySet().removeIf(key -> {
+            int x = (int) (key >> 32) << 3;
+            int z = (int) (long) key << 3;
+            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+            return d2 > r2;
+        });
+    }
+
+    private static long cellKey(int x, int z) {
+        return ((long) (x >> 3) << 32) ^ ((z >> 3) & 0xFFFFFFFFL);
+    }
+
+    public static long dataAt(int x, int z) {
+        return GEN.getOrDefault(cellKey(x, z), -1L);
+    }
+
+    public static void reset() {
+        PENDING.clear();
+        SEEN.clear();
+        GEN.clear();
+        READY.clear();
+        dropped = 0;
+        fast = 0;
+        extractCalls = 0;
+        extractNull = 0;
+        extractWrites = 0;
+        done = 0;
+        failed = 0;
+        loadsSinceSort = 0;
+        lastRequest = 0L;
+        lastPcx = Integer.MIN_VALUE;
+        lastPcz = Integer.MIN_VALUE;
+    }
+
+    public static String status() {
+        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + GEN.size()
+                + " done=" + done + " failed=" + failed + " inflight=" + INFLIGHT.get();
+    }
+}

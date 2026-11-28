@@ -1,0 +1,15 @@
+classpath entries: 136, chars: 12397
+注: 由于在类路径中发现了一个或多个处理程序，因此启用了
+  批注处理。未来发行版的 javac 可能会禁用批注处理，
+  除非至少按名称指定了一个处理程序 (-processor)，
+  或指定了搜索路径 (--processor-path, --processor-module-path)，
+  或显式启用了批注处理 (-proc:only, -proc:full)。
+  可使用 -Xlint:-options 隐藏此消息。
+  可使用 -proc:none 禁用批注处理。
+注: SpongePowered MIXIN Annotation Processor Version=0.8.7
+注: Supported obfuscation types: ObfuscationServiceMCP supports [searge,notch]
+注: 某些输入文件使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+注: D:\deepseekH\lodview\src\main\java\com\lodview\client\FarTiers.java使用了未经检查或不安全的操作。
+注: 有关详细信息, 请使用 -Xlint:unchecked 重新编译。
+OK: D:\deepseekH\lodview\build\libs\travelling_without_moving-0.2.0-beta.jar
