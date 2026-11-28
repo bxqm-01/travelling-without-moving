@@ -490,28 +490,13 @@ public final class LodRenderer {
         return Boundary.EDGE_L2_T2;
     }
 
-    /**
-     * 这块矩形是否整块落在"内层"负责的范围内 —— 内层在画，本层就不该建/该让位。
-     * 32 格 tile：交给原版（vanillaCovers）；更大 tile：用与内层共享的 Boundary 世界对齐方形。
-     */
     static boolean fullyInsideViewCircle(Minecraft mc, int wx, int wz, int tileSize) {
-        if (mc.player == null) {
-            return false;
-        }
-        if (tileSize <= TILE_SIZE) {
-            return vanillaCovers(mc, Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE));
-        }
-        int px = Mth.floor(mc.player.getX());
-        int pz = Mth.floor(mc.player.getZ());
-        int k = Boundary.innerIndex(tileSize);
-        return Boundary.insideSquare(wx, wz, tileSize, k, px, pz);
+        return LodLayout.fullyInsideView(mc, wx, wz, tileSize);
     }
 
-    /** L2 自己的圆形外边界（半径 768 格）：历史结论——方形判定会画出"方框套方框"的层状观感。 */
+    /** L2 自己的圆形外边界（半径 768 格）：唯一实现在 LodLayout。 */
     static boolean insideL2(int tx, int tz, int px, int pz) {
-        long dx = (long) tx * TILE_SIZE + TILE_SIZE / 2 - px;
-        long dz = (long) tz * TILE_SIZE + TILE_SIZE / 2 - pz;
-        return dx * dx + dz * dz <= 768L * 768L;
+        return LodLayout.insideL2(tx, tz, px, pz);
     }
 
     /** M2：每帧只补 2 个 tile / 12ms，离开范围的 tile 立刻释放；移动时不再一次性重建 49 个。 */
@@ -1068,33 +1053,7 @@ public final class LodRenderer {
      * 两条都满足，才允许把这块让给原版（不建 / 释放）。
      */
     static boolean vanillaCovers(Minecraft mc, int tx, int tz) {
-        if (mc.level == null || mc.player == null) {
-            return false;
-        }
-        int x0 = tx * TILE_SIZE;
-        int z0 = tz * TILE_SIZE;
-        int x1 = x0 + TILE_SIZE - 1;
-        int z1 = z0 + TILE_SIZE - 1;
-        int px = Mth.floor(mc.player.getX());
-        int pz = Mth.floor(mc.player.getZ());
-        int rd = mc.options.renderDistance().get() * 16;
-        // ② 整块都在 rd*16 之内（按 world max 到玩家的距离算）
-        if (Math.max(Math.abs(x0 - px), Math.abs(x1 - px)) > rd
-                || Math.max(Math.abs(z0 - pz), Math.abs(z1 - pz)) > rd) {
-            return false;
-        }
-        var source = mc.level.getChunkSource();
-        int mx = x0 + TILE_SIZE / 2;
-        int mz = z0 + TILE_SIZE / 2;
-        // ① 4 角 + 4 边中点：任一处只是空壳区块，原版就是空洞，不能让位
-        return realChunk(source, x0 >> 4, z0 >> 4)
-                && realChunk(source, x1 >> 4, z0 >> 4)
-                && realChunk(source, x0 >> 4, z1 >> 4)
-                && realChunk(source, x1 >> 4, z1 >> 4)
-                && realChunk(source, mx >> 4, z0 >> 4)
-                && realChunk(source, mx >> 4, z1 >> 4)
-                && realChunk(source, x0 >> 4, mz >> 4)
-                && realChunk(source, x1 >> 4, mz >> 4);
+        return LodLayout.vanillaCovers(mc, tx, tz);
     }
 
     /**
@@ -1117,7 +1076,6 @@ public final class LodRenderer {
     }
 
     static boolean realChunk(net.minecraft.world.level.chunk.ChunkSource source, int cx, int cz) {
-        LevelChunk chunk = source.getChunkNow(cx, cz);
-        return chunk != null && !(chunk instanceof EmptyLevelChunk);
+        return LodLayout.realChunk(source, cx, cz);
     }
 }
