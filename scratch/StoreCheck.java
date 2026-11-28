@@ -35,6 +35,7 @@ public final class StoreCheck {
         final int[] tileZ = new int[tileCount];
         final short[][] heights = new short[tileCount][COLUMNS];
         final int[][] rgbs = new int[tileCount][COLUMNS];
+        final byte[][] lights = new byte[tileCount][COLUMNS];
         final byte[][] states = new byte[tileCount][COLUMNS];
         final int[] versions = new int[tileCount];
         final Map<Long, Integer> tileIndex = new HashMap<>();
@@ -55,10 +56,12 @@ public final class StoreCheck {
             int lz = 31;
             int idx = lz * SIZE + lx;
             int rgb = 0x112233 + i;
+            int light = 0x20 + i;
             State s = State.LIVE;
-            store.setColumn(tileX[i] * SIZE + lx, tileZ[i] * SIZE + lz, -60 + i, rgb, s);
+            store.setColumn(tileX[i] * SIZE + lx, tileZ[i] * SIZE + lz, -60 + i, rgb, light, s);
             heights[i][idx] = (short) (-60 + i);
             rgbs[i][idx] = rgb;
+            lights[i][idx] = (byte) light;
             states[i][idx] = (byte) s.ordinal();
             versions[i] = 1;
         }
@@ -82,16 +85,19 @@ public final class StoreCheck {
                     : State.INTERP;
             short h = (short) rnd.nextInt(-64, 321);
             int rgb = rnd.nextInt() & 0xFFFFFF;
+            int light = rnd.nextInt(256);
 
             byte oldState = states[ti][idx];
             boolean changed = oldState != (byte) s.ordinal()
                     || heights[ti][idx] != h
-                    || rgbs[ti][idx] != rgb;
+                    || rgbs[ti][idx] != rgb
+                    || lights[ti][idx] != (byte) light;
 
-            store.setColumn(tileX[ti] * SIZE + lx, tileZ[ti] * SIZE + lz, h, rgb, s);
+            store.setColumn(tileX[ti] * SIZE + lx, tileZ[ti] * SIZE + lz, h, rgb, light, s);
 
             heights[ti][idx] = h;
             rgbs[ti][idx] = rgb;
+            lights[ti][idx] = (byte) light;
             states[ti][idx] = (byte) s.ordinal();
             if (changed) {
                 versions[ti]++;
@@ -153,12 +159,16 @@ public final class StoreCheck {
             if (expectedState == State.NONE.ordinal()) {
                 require(cv == ColumnView.NONE || !cv.present(), "sample " + n + " expected NONE, got " + cv);
                 require(cv.height() == 0 && cv.rgb() == 0, "sample " + n + " NONE payload not zero: " + cv);
+                require(cv.light() == ColumnView.DEFAULT_LIGHT,
+                        "sample " + n + " NONE light=" + cv.light() + " expected 0x0F");
             } else {
                 require(cv.present(), "sample " + n + " expected present state " + STATES[expectedState]);
                 require(cv.height() == heights[ti][idx], "sample " + n + " height=" + cv.height()
                         + " expected " + heights[ti][idx]);
                 require(cv.rgb() == rgbs[ti][idx], "sample " + n + " rgb=" + Integer.toHexString(cv.rgb())
                         + " expected " + Integer.toHexString(rgbs[ti][idx]));
+                require(cv.light() == (lights[ti][idx] & 0xFF), "sample " + n + " light=" + cv.light()
+                        + " expected " + (lights[ti][idx] & 0xFF));
                 require(cv.state() == STATES[expectedState], "sample " + n + " state=" + cv.state()
                         + " expected " + STATES[expectedState]);
             }
@@ -177,19 +187,34 @@ public final class StoreCheck {
         State newState = states[ti][idx] == State.REGION.ordinal() ? State.LIVE : State.REGION;
         int newHeight = heights[ti][idx] != 200 ? 200 : 201;
         int newRgb = rgbs[ti][idx] ^ 0x0F0F0F;
+        int newLight = (lights[ti][idx] & 0xFF) != 0x5A ? 0x5A : 0x5B;
 
         int v0 = store.version(tx, tz);
-        store.setColumn(wx, wz, newHeight, newRgb, newState);
+        store.setColumn(wx, wz, newHeight, newRgb, newLight, newState);
         int v1 = store.version(tx, tz);
         require(v1 == v0 + 1, "version should be +1 after change: " + v0 + " -> " + v1);
-        store.setColumn(wx, wz, newHeight, newRgb, newState);
+        store.setColumn(wx, wz, newHeight, newRgb, newLight, newState);
         int v2 = store.version(tx, tz);
         require(v2 == v1, "identical rewrite must not bump version: " + v1 + " -> " + v2);
         ColumnView after = store.column(wx, wz);
-        require(after.height() == newHeight && after.rgb() == newRgb && after.state() == newState,
+        require(after.height() == newHeight && after.rgb() == newRgb
+                        && after.light() == newLight && after.state() == newState,
                 "written column mismatch: " + after);
+
+        // 旧 5 参入口保留可用：light 固定回落 0x0F，同值重复写同样不涨版本。
+        int legacyHeight = newHeight + 3;
+        int legacyRgb = newRgb ^ 0x010101;
+        int beforeLegacy = store.version(tx, tz);
+        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.GEN2);
+        require(store.column(wx, wz).light() == ColumnView.DEFAULT_LIGHT,
+                "legacy 5-arg setColumn must fall back to light 0x0F, got " + store.column(wx, wz).light());
+        require(store.version(tx, tz) == beforeLegacy + 1,
+                "legacy 5-arg write should bump version once");
+        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.GEN2);
+        require(store.version(tx, tz) == beforeLegacy + 1,
+                "legacy 5-arg identical rewrite must not bump version");
         System.out.println("STORE CHECK: version " + v0 + " -> " + v1 + " -> " + v2
-                + " (identical rewrite no-op)");
+                + " (identical rewrite no-op); legacy 5-arg light=0x0F");
 
         // ---------------------------------------------------------------- 6. snapshot 不可变性
         int snapTx = tileX[0] - 1; // 一个不存在的 tile
@@ -199,29 +224,34 @@ public final class StoreCheck {
         require(snapA != null, "snapshot should not be null");
         require(snapA.version() == store.version(tx, tz), "snapshot version mismatch");
         require(snapA.heights().length == COLUMNS && snapA.rgb().length == COLUMNS
+                && snapA.light().length == COLUMNS
                 && snapA.state().length == COLUMNS, "snapshot array length != 1024");
 
         short[] hCopy = snapA.heights().clone();
         int[] rgbCopy = snapA.rgb().clone();
+        byte[] lightCopy = snapA.light().clone();
         byte[] stateCopy = snapA.state().clone();
 
         int versionBeforeMutation = store.version(tx, tz);
         snapA.heights()[10] = 12345;
         snapA.rgb()[10] = 0xABCDEF;
+        snapA.light()[10] = (byte) 0x33;
         snapA.state()[10] = (byte) State.INTERP.ordinal();
 
         TileSnapshot snapB = store.snapshot(tx, tz);
         require(snapB != snapA && snapB.heights() != snapA.heights(), "snapshot must be a fresh copy");
         require(Arrays.equals(snapB.heights(), hCopy), "mutating snapshot leaked into store heights");
         require(Arrays.equals(snapB.rgb(), rgbCopy), "mutating snapshot leaked into store rgb");
+        require(Arrays.equals(snapB.light(), lightCopy), "mutating snapshot leaked into store light");
         require(Arrays.equals(snapB.state(), stateCopy), "mutating snapshot leaked into store state");
         require(store.version(tx, tz) == versionBeforeMutation, "snapshot mutation changed version");
         ColumnView col10 = store.column(tx * SIZE + 10, tz * SIZE + 0);
         if (col10.present()) {
             require(snapB.heightAt(10, 0) == col10.height(), "snapshot vs column height mismatch");
             require(snapB.rgbAt(10, 0) == col10.rgb(), "snapshot vs column rgb mismatch");
+            require(snapB.lightAt(10, 0) == col10.light(), "snapshot vs column light mismatch");
         }
-        System.out.println("STORE CHECK: snapshot immutable, copy arrays independent");
+        System.out.println("STORE CHECK: snapshot immutable, copy arrays independent (incl. light)");
 
         // ---------------------------------------------------------------- 7. 监听器
         MapLodStore s3 = new MapLodStore();
@@ -242,7 +272,7 @@ public final class StoreCheck {
         int changes = 0;
         for (int[] target : targets) {
             for (int k = 0; k < 4; k++) {
-                s3.setColumn(target[0] * SIZE + 1 + k, target[1] * SIZE + 2 + k, -40 + k, 0x223344 + k, State.GEN);
+                s3.setColumn(target[0] * SIZE + 1 + k, target[1] * SIZE + 2 + k, -40 + k, 0x223344 + k, 0x30 + k, State.GEN);
                 changes++;
             }
         }
@@ -258,14 +288,23 @@ public final class StoreCheck {
         int stableVersion = s3.version(2, -1);
         calls.set(0);
         perTile.clear();
-        s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, State.GEN);
+        s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x30, State.GEN);
         require(calls.get() == 0, "identical rewrite must not notify, got " + calls.get());
         require(s3.version(2, -1) == stableVersion, "identical rewrite bumped version");
         System.out.println("STORE CHECK: identical rewrite -> 0 listener calls, version stable");
 
+        // light 单独变化也必须算一次变更：比较包含 light，监听器照常通知。
+        s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x31, State.GEN);
+        require(s3.version(2, -1) == stableVersion + 1,
+                "light-only change should bump version: " + stableVersion + " -> " + s3.version(2, -1));
+        require(calls.get() == 1, "light-only change should notify once, got " + calls.get());
+        System.out.println("STORE CHECK: light-only change -> 1 listener call, version=" + s3.version(2, -1));
+
         // 写默认值不得凭空造 tile
         MapLodStore s4 = new MapLodStore();
         s4.setColumn(1000, -1000, 0, 0, State.NONE);
+        // NONE 列的 light 没有意义：即使带非 0x0F 的 light，也不应凭此建出 tile。
+        s4.setColumn(1001, -1001, 0, 0, 0xFF, State.NONE);
         require(s4.stats().tiles() == 0, "default write must not create tile, tiles=" + s4.stats().tiles());
         require(s4.version(31, -32) == -1, "default write made version readable");
 
@@ -287,7 +326,7 @@ public final class StoreCheck {
             final int base = w * perWriter;
             threads[w] = new Thread(() -> {
                 for (int c = base; c < base + perWriter; c++) {
-                    s5.setColumn(-SIZE + c % SIZE, -SIZE + c / SIZE, -50 + c, 0x334455 + c, State.LIVE);
+                    s5.setColumn(-SIZE + c % SIZE, -SIZE + c / SIZE, -50 + c, 0x334455 + c, c & 0xFF, State.LIVE);
                 }
             }, "writer-" + w);
         }
@@ -301,6 +340,9 @@ public final class StoreCheck {
                 }
                 TileSnapshot snap = s5.snapshot(-1, -1);
                 if (snap != null) {
+                    if (snap.light().length != COLUMNS) {
+                        readerErrors.incrementAndGet();
+                    }
                     int present = 0;
                     for (byte b : snap.state()) {
                         if (b != State.NONE.ordinal()) {

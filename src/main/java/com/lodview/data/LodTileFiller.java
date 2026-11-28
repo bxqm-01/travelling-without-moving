@@ -16,7 +16,7 @@ import com.lodview.store.MapLodStore;
  * <p>规则（对应 PLAN 第 3 节状态机）：
  * <ol>
  *   <li>supplier 有数据 → 原样写入，状态保留 supplier 给的（REGION/GEN2/GEN/LIVE…）；</li>
- *   <li>supplier 无数据（NONE）→ 看上下左右四邻居，<b>≥2 个 present</b> 才取它们的 height/rgb
+ *   <li>supplier 无数据（NONE）→ 看上下左右四邻居，<b>≥2 个 present</b> 才取它们的 height/rgb/light
  *       按通道平均写入，状态 {@link State#INTERP}；否则该列保持 NONE（不写库）；</li>
  *   <li>补洞判定<b>只用本 tile 的本地 32×32 数组</b>，不读 store、不跨 tile 边界借邻居
  *       （tile 边缘列越界的邻居直接跳过）；因此不会每列 clone 一次 {@code store.snapshot()}；</li>
@@ -50,11 +50,13 @@ public final class LodTileFiller {
     // 本地缓冲：一次 fillTile 内复用，避免每 tile 分配 3 个 1024 元素数组
     private final short[] heights = new short[COLUMNS];
     private final int[] rgbs = new int[COLUMNS];
+    private final byte[] lights = new byte[COLUMNS];
     private final byte[] states = new byte[COLUMNS];
     // INTERP 候选（先判定完一遍再统一写，避免本遍结果影响本遍判定）
     private final int[] pendingIdx = new int[COLUMNS];
     private final int[] pendingHeight = new int[COLUMNS];
     private final int[] pendingRgb = new int[COLUMNS];
+    private final int[] pendingLight = new int[COLUMNS];
 
     /** 单遍补洞（保守默认）；需要“洞全填满”时用三参构造传 3。 */
     public LodTileFiller(LodStore store, ColumnSupplier supplier) {
@@ -111,7 +113,9 @@ public final class LodTileFiller {
                 states[idx] = (byte) view.state().ordinal();
                 heights[idx] = (short) view.height();
                 rgbs[idx] = view.rgb();
-                store.setColumn(baseX + lx, wz, view.height(), view.rgb(), view.state());
+                lights[idx] = (byte) (view.light() & 0xFF);
+                store.setColumn(baseX + lx, wz, view.height(), view.rgb(),
+                        view.light() & 0xFF, view.state());
                 written++;
             }
         }
@@ -130,6 +134,8 @@ public final class LodTileFiller {
                     int sumR = 0;
                     int sumG = 0;
                     int sumB = 0;
+                    int sumBlock = 0;
+                    int sumSky = 0;
                     for (int dir = 0; dir < DIR_X.length; dir++) {
                         final int nx = lx + DIR_X[dir];
                         final int nz = lz + DIR_Z[dir];
@@ -146,6 +152,9 @@ public final class LodTileFiller {
                         sumR += (rgb >>> 16) & 0xFF;
                         sumG += (rgb >>> 8) & 0xFF;
                         sumB += rgb & 0xFF;
+                        final int light = lights[nidx] & 0xFF;
+                        sumBlock += (light >>> 4) & 0x0F;
+                        sumSky += light & 0x0F;
                     }
                     if (n < 2) {
                         continue; // 邻居不足：保持 NONE，不写库
@@ -153,6 +162,8 @@ public final class LodTileFiller {
                     pendingIdx[pending] = idx;
                     pendingHeight[pending] = roundDiv(sumHeight, n);
                     pendingRgb[pending] = (roundDiv(sumR, n) << 16) | (roundDiv(sumG, n) << 8) | roundDiv(sumB, n);
+                    // 打包光照按通道（block 高 4 位、sky 低 4 位）分别取邻居均值，再拼回 0..255。
+                    pendingLight[pending] = ((roundDiv(sumBlock, n) & 0x0F) << 4) | (roundDiv(sumSky, n) & 0x0F);
                     pending++;
                 }
             }
@@ -163,10 +174,12 @@ public final class LodTileFiller {
                 final int idx = pendingIdx[i];
                 final int height = pendingHeight[i];
                 final int rgb = pendingRgb[i];
+                final int light = pendingLight[i];
                 states[idx] = (byte) State.INTERP.ordinal();
                 heights[idx] = (short) height;
                 rgbs[idx] = rgb;
-                store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, State.INTERP);
+                lights[idx] = (byte) light;
+                store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, light, State.INTERP);
                 written++;
             }
         }

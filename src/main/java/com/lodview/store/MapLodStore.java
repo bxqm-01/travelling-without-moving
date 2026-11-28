@@ -24,9 +24,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *       所以监听器里可以安全地回头调 {@link #column}/{@link #snapshot}/{@link #version}。</li>
  * </ul>
  *
- * <p>版本语义：一次写入只有在 (height, rgb, state) 三元组真正变化时才让 {@code version++}，
+ * <p>版本语义：一次写入只有在 (height, rgb, light, state) 四元组真正变化时才让 {@code version++}，
  * 重复写同值不产生版本、也不通知监听器。新建 tile 的第一列有效数据视为一次变化（version 0 → 1）。
- * 往不存在的 tile 写“默认值”（height=0、rgb=0、state=NONE）不会创建 tile，避免空 tile 污染统计。
+ * 往不存在的 tile 写“默认值”（height=0、rgb=0、state=NONE）不会创建 tile，避免空 tile 污染统计
+ * ——此时 light 无意义（NONE 列不产生几何），所以判据里不看它。
  */
 public final class MapLodStore implements LodStore {
 
@@ -50,12 +51,15 @@ public final class MapLodStore implements LodStore {
      * @param wz     世界 Z
      * @param height 绝对 Y；内部按 short 存储
      * @param rgb    0xRRGGBB
+     * @param light  打包光照 {@code block<<4 | sky}，低 8 位有效；无光照数据传
+     *               {@link ColumnView#DEFAULT_LIGHT}
      * @param state  非 null；{@link State#NONE} 表示擦除该列
      */
-    public void setColumn(int wx, int wz, int height, int rgb, State state) {
+    public void setColumn(int wx, int wz, int height, int rgb, int light, State state) {
         Objects.requireNonNull(state, "state");
 
         final short h = (short) height;
+        final byte l = (byte) (light & 0xFF);
         final byte s = (byte) state.ordinal();
         final int tx = Math.floorDiv(wx, TILE_SIZE);
         final int tz = Math.floorDiv(wz, TILE_SIZE);
@@ -73,7 +77,7 @@ public final class MapLodStore implements LodStore {
         final boolean changed;
         final int version;
         synchronized (tile.lock) {
-            changed = apply(tile, idx, h, rgb, s);
+            changed = apply(tile, idx, h, rgb, l, s);
             version = tile.version;
         }
         if (changed) {
@@ -81,10 +85,15 @@ public final class MapLodStore implements LodStore {
         }
     }
 
+    /** 向后兼容：还没有光照数据（或光照未知）的调用方按 {@link ColumnView#DEFAULT_LIGHT} 落库。 */
+    public void setColumn(int wx, int wz, int height, int rgb, State state) {
+        setColumn(wx, wz, height, rgb, ColumnView.DEFAULT_LIGHT, state);
+    }
+
     /** 调用方必须持有 {@code tile.lock}。 */
-    private static boolean apply(Tile tile, int idx, short h, int rgb, byte s) {
+    private static boolean apply(Tile tile, int idx, short h, int rgb, byte l, byte s) {
         final byte oldState = tile.state[idx];
-        if (oldState == s && tile.heights[idx] == h && tile.rgb[idx] == rgb) {
+        if (oldState == s && tile.heights[idx] == h && tile.rgb[idx] == rgb && tile.light[idx] == l) {
             return false;
         }
         if (oldState != s) {
@@ -98,6 +107,7 @@ public final class MapLodStore implements LodStore {
         }
         tile.heights[idx] = h;
         tile.rgb[idx] = rgb;
+        tile.light[idx] = l;
         tile.state[idx] = s;
         tile.version++;
         return true;
@@ -123,7 +133,7 @@ public final class MapLodStore implements LodStore {
             if (s == State.NONE.ordinal()) {
                 return ColumnView.NONE;
             }
-            return new ColumnView(tile.heights[idx], tile.rgb[idx], STATES[s]);
+            return new ColumnView(tile.heights[idx], tile.rgb[idx], tile.light[idx] & 0xFF, STATES[s]);
         }
     }
 
@@ -135,9 +145,9 @@ public final class MapLodStore implements LodStore {
         }
         synchronized (tile.lock) {
             // 深拷贝：渲染线程拿到的数组与 store 内部完全脱钩。
-            // 每次调用都分配新数组（约 7 KB/tile）；按 version 缓存快照是调用方（P2 的 LodRuntime）的事。
+            // 每次调用都分配新数组（约 8 KB/tile）；按 version 缓存快照是调用方（P2 的 LodRuntime）的事。
             return new TileSnapshot(tx, tz, tile.version, tile.valid,
-                    tile.heights.clone(), tile.rgb.clone(), tile.state.clone());
+                    tile.heights.clone(), tile.rgb.clone(), tile.light.clone(), tile.state.clone());
         }
     }
 
@@ -198,6 +208,7 @@ public final class MapLodStore implements LodStore {
     private static final class Tile {
         final short[] heights = new short[COLUMNS]; // 绝对 Y，初始 0
         final int[] rgb = new int[COLUMNS];
+        final byte[] light = new byte[COLUMNS];     // packed block<<4|sky，初值由构造器填 DEFAULT_LIGHT
         final byte[] state = new byte[COLUMNS];     // State.ordinal()，初始 0 = NONE
         final int[] byState = new int[STATES.length];
         final Object lock = new Object();
@@ -207,6 +218,8 @@ public final class MapLodStore implements LodStore {
         Tile() {
             // 新 tile 的 1024 列全部是 NONE，统计基数必须从 1024 起算。
             byState[State.NONE.ordinal()] = COLUMNS;
+            // 从未写过的列 lightAt 也要与 ColumnView.NONE 一致（0x0F），否则 NONE 读出来是 0。
+            java.util.Arrays.fill(light, (byte) ColumnView.DEFAULT_LIGHT);
         }
     }
 }

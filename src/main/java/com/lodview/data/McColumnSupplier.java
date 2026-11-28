@@ -25,6 +25,11 @@ import net.minecraft.world.level.ChunkPos;
  * <p>返回值解包（两条旧入口同格式）：{@code (height << 32) | payload}，-1 表示无数据；
  * region 的 payload bit24 是自发光标记，本类按 {@code rgb & 0x00FFFFFF} 取色（自发光位丢弃，
  * 与旧渲染取色口径一致）。
+ *
+ * <p><b>光照</b>：region 采样与 Gen 队列的旧编码都<b>没有</b>光照数据，所以本类统一返回
+ * {@link ColumnView#DEFAULT_LIGHT}（方块光 0 / 天空光 15）——与 P5c 之前的占位值一致。
+ * 真实光照待 provider 升级：以后 G/region 数据源能给出 light 时，直接在 {@link #unpack}
+ * 里透传，不要在这里凭颜色/高度造光。
  */
 public final class McColumnSupplier implements ColumnSupplier {
 
@@ -33,6 +38,8 @@ public final class McColumnSupplier implements ColumnSupplier {
 
     private static final int CHUNK = 16;
     private static final int RGB_MASK = 0x00FFFFFF;
+    /** 旧数据源没有光照：统一按“天空光 15 / 方块光 0”编码（真实光照待 provider 升级）。 */
+    private static final int LIGHT_UNKNOWN = ColumnView.DEFAULT_LIGHT;
 
     /** 旧编码的原始取值函数：{@code (wx, wz) -> (h<<32)|rgb}，-1 表示无数据。 */
     @FunctionalInterface
@@ -104,7 +111,8 @@ public final class McColumnSupplier implements ColumnSupplier {
     private static ColumnView unpack(long raw, State state) {
         final int height = (int) (raw >>> 32);
         final int rgb = (int) (raw & RGB_MASK);
-        return new ColumnView(height, rgb, state);
+        // TODO(P5c+)：region/GEN 的 raw 目前没有光照位；provider 升级后把 light 从这里透传。
+        return new ColumnView(height, rgb, LIGHT_UNKNOWN, state);
     }
 
     // ---------------------------------------------------------------- 反射桥

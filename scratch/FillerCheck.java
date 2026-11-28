@@ -1,6 +1,8 @@
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.lodview.core.ColumnView;
@@ -52,6 +54,9 @@ public final class FillerCheck {
         require(firstWins.state() == REGION && firstWins.height() == 80, "靠前的源优先");
         require(!new ChainSupplier(empty, empty).column(0, 0).present(), "全链 NONE 时应返回 NONE");
         require(!new ChainSupplier().column(0, 0).present(), "空链合法且永远 NONE");
+        final ColumnView legacy = new ColumnView(64, 0x010203, REGION);
+        require(legacy.light() == ColumnView.DEFAULT_LIGHT, "旧 3 参构造应回落 packed light "
+                + ColumnView.DEFAULT_LIGHT + "，实际 " + legacy.light());
         try {
             new ChainSupplier((ColumnSupplier) null);
             fail("null 元素应被拒绝");
@@ -64,6 +69,9 @@ public final class FillerCheck {
 
         final FakeSupplier floor = FakeSupplier.uniform(FLOOR_H, FLOOR_RGB);
         floor.digRect(14, 14, 4, 4);
+        // (14,14) 的两个 present 邻居：0x2A = block2/sky10、0x4C = block4/sky12。
+        floor.setLight(13, 14, 0x2A);
+        floor.setLight(14, 13, 0x4C);
 
         final MapLodStore store = new MapLodStore();
         final LodTileFiller filler = new LodTileFiller(store, floor);
@@ -87,9 +95,18 @@ public final class FillerCheck {
             require(snap.rgbAt(c[0], c[1]) == FLOOR_RGB, "补出来的颜色应保持 0x336633");
         }
 
+        // light：present 列原样透传；INTERP 列按 block/sky 通道取邻居均值
+        require(snap.lightAt(13, 14) == 0x2A, "present 列应原样透传 light，实际 0x"
+                + Integer.toHexString(snap.lightAt(13, 14)));
+        require(snap.lightAt(14, 14) == 0x3B, "角列 (14,14) 的 light 应为两邻居通道均值 0x3B，实际 0x"
+                + Integer.toHexString(snap.lightAt(14, 14)));
+        for (int[] c : new int[][]{{17, 14}, {14, 17}, {17, 17}}) {
+            require(snap.lightAt(c[0], c[1]) == ColumnView.DEFAULT_LIGHT,
+                    "角列 " + c[0] + "," + c[1] + " 的邻居都是 0x0F，light 应保持 0x0F");
+        }
+
         // 洞内非角列：只有 1 个或 0 个 present 邻居 → 保持 NONE
-        require(!snap.present(16, 16), "洞中心列（四邻全 NONE）应保持 NONE");
-        require(!snap.present(14, 15), "洞边中点（仅 1 个 present 邻居）应保持 NONE");
+        require(!snap.present(16, 16), "洞中心列（四邻全 NONE）应保持 NONE");        require(!snap.present(14, 15), "洞边中点（仅 1 个 present 邻居）应保持 NONE");
         require(snap.stateAt(13, 14) == REGION, "洞外相邻列不应被改动");
         require(snap.heightAt(0, 0) == FLOOR_H && snap.rgbAt(31, 31) == FLOOR_RGB, "洞外列原样透传");
 
@@ -121,6 +138,9 @@ public final class FillerCheck {
                 require(snap3.stateAt(lx, lz) == INTERP, "洞内 (" + lx + "," + lz + ") 应为 INTERP");
                 require(snap3.heightAt(lx, lz) == FLOOR_H, "洞内高度应保持 64");
                 require(snap3.rgbAt(lx, lz) == FLOOR_RGB, "洞内颜色应保持 0x336633");
+                require(snap3.lightAt(lx, lz) == ColumnView.DEFAULT_LIGHT,
+                        "洞内 light 由全 0x0F 邻居平均而来，应保持 0x0F，实际 0x"
+                                + Integer.toHexString(snap3.lightAt(lx, lz)));
             }
         }
         require(store3.stats().count(INTERP) == 16 && store3.stats().count(NONE) == 0, "stats 应与快照一致");
@@ -134,6 +154,7 @@ public final class FillerCheck {
         require(java.util.Arrays.equals(snap3.state(), snap3b.state()), "两次运行 state 数组应完全一致");
         require(java.util.Arrays.equals(snap3.heights(), snap3b.heights()), "两次运行 heights 数组应完全一致");
         require(java.util.Arrays.equals(snap3.rgb(), snap3b.rgb()), "两次运行 rgb 数组应完全一致");
+        require(java.util.Arrays.equals(snap3.light(), snap3b.light()), "两次运行 light 数组应完全一致");
         System.out.println("-> 写入 " + written3 + " 列, valid=" + snap3.valid()
                 + ", state: REGION=" + counts3[REGION.ordinal()] + " INTERP=" + counts3[INTERP.ordinal()]
                 + " NONE=" + counts3[NONE.ordinal()] + ", 两次运行逐列一致");
@@ -148,6 +169,11 @@ public final class FillerCheck {
         cross.dig(16, 15);
         cross.dig(15, 14);
         cross.dig(15, 16);
+        // 臂列 (14,15) 的 3 个 present 邻居：0x12/0x14/0x18 全是 block1，sky 2/4/8
+        // → 均值 block1 / sky round(14/3)=5 → 0x15。
+        cross.setLight(13, 15, 0x12);
+        cross.setLight(14, 14, 0x14);
+        cross.setLight(14, 16, 0x18);
         new LodTileFiller(crossStore, cross).fillTile(0, 0);
 
         final TileSnapshot crossSnap = crossStore.snapshot(0, 0);
@@ -157,6 +183,9 @@ public final class FillerCheck {
         require(crossCounts[INTERP.ordinal()] == 4, "四个臂列各有 3 个 present 邻居，应补成 INTERP，实际 "
                 + crossCounts[INTERP.ordinal()]);
         require(crossSnap.stateAt(14, 15) == INTERP && crossSnap.heightAt(14, 15) == FLOOR_H, "臂列补值应为 64");
+        require(crossSnap.lightAt(14, 15) == 0x15,
+                "臂列 light 应为 3 个 present 邻居的通道均值 0x15，实际 0x"
+                        + Integer.toHexString(crossSnap.lightAt(14, 15)));
         final LodStats crossStats = crossStore.stats();
         require(crossStats.count(NONE) == 1 && crossStats.count(INTERP) == 4,
                 "单 tile 时 stats NONE 应正好等于快照缺口（1）");
@@ -368,19 +397,27 @@ public final class FillerCheck {
 
         private final int height;
         private final int rgb;
+        private final int light;
         private final State state;
         private final Set<Long> holes = new HashSet<>();
         private final Set<Long> queriedTiles = new HashSet<>();
+        private final Map<Long, Integer> lightOverrides = new HashMap<>();
         final List<long[]> order = new ArrayList<>();
 
-        private FakeSupplier(int height, int rgb, State state) {
+        private FakeSupplier(int height, int rgb, int light, State state) {
             this.height = height;
             this.rgb = rgb;
+            this.light = light & 0xFF;
             this.state = state;
         }
 
         static FakeSupplier uniform(int height, int rgb) {
-            return new FakeSupplier(height, rgb, REGION);
+            return new FakeSupplier(height, rgb, ColumnView.DEFAULT_LIGHT, REGION);
+        }
+
+        /** 给某一列指定 packed light（默认全 0x0F）。 */
+        void setLight(int wx, int wz, int light) {
+            lightOverrides.put(tileKey(wx, wz), light & 0xFF);
         }
 
         void dig(int wx, int wz) {
@@ -406,7 +443,8 @@ public final class FillerCheck {
                 return ColumnView.NONE;
             }
             // 故意不限制“3×3 范围”：越界与否由 fillSome 的半径断言（order 里出现过哪些 tile）来兜
-            return new ColumnView(height, rgb, state);
+            final Integer override = lightOverrides.get(tileKey(wx, wz));
+            return new ColumnView(height, rgb, override != null ? override : light, state);
         }
     }
 

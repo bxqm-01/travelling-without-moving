@@ -29,8 +29,10 @@ import com.lodview.core.TileSnapshot;
  * </ul>
  *
  * <h2>顶点格式</h2>
- * 每顶点 {@value #VERTEX_BYTES} 字节、native 字节序：{@code float x,y,z} + {@code ubyte r,g,b,a}
- * （alpha 恒 255；快照里没有光照，{@link MeshOptions.LightMode} 在本期不参与编码）。
+ * 每顶点 {@value #VERTEX_BYTES} 字节、native 字节序：{@code float x,y,z} + {@code ubyte r,g,b,a}。
+ * alpha 是打包光照 {@code block<<4 | sky}（{@link MeshOptions.LightMode#LIGHTMAP}，逐列取
+ * {@link TileSnapshot#lightAt}）或常量 255（{@link MeshOptions.LightMode#FLAT}）；
+ * {@code lod_terrain} 直接拿它当 lightmap UV。侧面亮度只压 rgb，不动 alpha。
  * 四边形拆成 2 个三角形共 {@value #VERTS_PER_QUAD} 顶点，{@code indexCount == 0}。
  *
  * <h2>几何规则</h2>
@@ -86,7 +88,9 @@ public final class ColumnPipeline implements MeshBuilder {
 
         final short[] heights = snapshot.heights();
         final int[] colors = snapshot.rgb();
+        final byte[] lights = snapshot.light();
         final byte[] states = snapshot.state();
+        final boolean lightmap = options.lightMode() == MeshOptions.LightMode.LIGHTMAP;
 
         // 第一遍：数四边形。两遍法保证输出缓冲一次分配到位、长度正好，
         // 不在上传路径上做扩容/拷贝。
@@ -126,6 +130,8 @@ public final class ColumnPipeline implements MeshBuilder {
                 }
                 int h = heights[idx];
                 int rgb = colors[idx] & 0x00FFFFFF;
+                // LIGHTMAP：逐列真实 packed light；FLAT：保持旧行为（alpha=255，不查 lightmap）。
+                int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
                 float y = h + yOffset;
                 // 世界坐标：tile 原点 + 列内偏移，全部用 long 乘，避免 int 溢出成负值。
                 float x0 = (float) (((long) snapshot.tx() * SIZE + lx) * cell);
@@ -134,12 +140,12 @@ public final class ColumnPipeline implements MeshBuilder {
                 float z1 = (float) (((long) snapshot.tz() * SIZE + lz + 1) * cell);
 
                 // 顶面（法线 +Y：逆时针俯视）。
-                put(out, x0, y, z0, rgb);
-                put(out, x0, y, z1, rgb);
-                put(out, x1, y, z1, rgb);
-                put(out, x0, y, z0, rgb);
-                put(out, x1, y, z1, rgb);
-                put(out, x1, y, z0, rgb);
+                put(out, x0, y, z0, rgb, alpha);
+                put(out, x0, y, z1, rgb, alpha);
+                put(out, x1, y, z1, rgb, alpha);
+                put(out, x0, y, z0, rgb, alpha);
+                put(out, x1, y, z1, rgb, alpha);
+                put(out, x1, y, z0, rgb, alpha);
 
                 if (!walls) {
                     continue;
@@ -153,36 +159,36 @@ public final class ColumnPipeline implements MeshBuilder {
                     // 墙面顶点序与旧 ColumnMesher 一致：法线朝外（不依赖 cull 也能看懂）。
                     switch (d) {
                         case NORTH -> { // z = z0，法线 -Z
-                            put(out, x0, bottom, z0, shaded);
-                            put(out, x0, y, z0, shaded);
-                            put(out, x1, y, z0, shaded);
-                            put(out, x0, bottom, z0, shaded);
-                            put(out, x1, y, z0, shaded);
-                            put(out, x1, bottom, z0, shaded);
+                            put(out, x0, bottom, z0, shaded, alpha);
+                            put(out, x0, y, z0, shaded, alpha);
+                            put(out, x1, y, z0, shaded, alpha);
+                            put(out, x0, bottom, z0, shaded, alpha);
+                            put(out, x1, y, z0, shaded, alpha);
+                            put(out, x1, bottom, z0, shaded, alpha);
                         }
                         case SOUTH -> { // z = z1，法线 +Z
-                            put(out, x1, bottom, z1, shaded);
-                            put(out, x1, y, z1, shaded);
-                            put(out, x0, y, z1, shaded);
-                            put(out, x1, bottom, z1, shaded);
-                            put(out, x0, y, z1, shaded);
-                            put(out, x0, bottom, z1, shaded);
+                            put(out, x1, bottom, z1, shaded, alpha);
+                            put(out, x1, y, z1, shaded, alpha);
+                            put(out, x0, y, z1, shaded, alpha);
+                            put(out, x1, bottom, z1, shaded, alpha);
+                            put(out, x0, y, z1, shaded, alpha);
+                            put(out, x0, bottom, z1, shaded, alpha);
                         }
                         case WEST -> { // x = x0，法线 -X
-                            put(out, x0, bottom, z1, shaded);
-                            put(out, x0, y, z1, shaded);
-                            put(out, x0, y, z0, shaded);
-                            put(out, x0, bottom, z1, shaded);
-                            put(out, x0, y, z0, shaded);
-                            put(out, x0, bottom, z0, shaded);
+                            put(out, x0, bottom, z1, shaded, alpha);
+                            put(out, x0, y, z1, shaded, alpha);
+                            put(out, x0, y, z0, shaded, alpha);
+                            put(out, x0, bottom, z1, shaded, alpha);
+                            put(out, x0, y, z0, shaded, alpha);
+                            put(out, x0, bottom, z0, shaded, alpha);
                         }
                         default -> { // EAST：x = x1，法线 +X
-                            put(out, x1, bottom, z0, shaded);
-                            put(out, x1, y, z0, shaded);
-                            put(out, x1, y, z1, shaded);
-                            put(out, x1, bottom, z0, shaded);
-                            put(out, x1, y, z1, shaded);
-                            put(out, x1, bottom, z1, shaded);
+                            put(out, x1, bottom, z0, shaded, alpha);
+                            put(out, x1, y, z0, shaded, alpha);
+                            put(out, x1, y, z1, shaded, alpha);
+                            put(out, x1, bottom, z0, shaded, alpha);
+                            put(out, x1, y, z1, shaded, alpha);
+                            put(out, x1, bottom, z1, shaded, alpha);
                         }
                     }
                 }
@@ -220,16 +226,16 @@ public final class ColumnPipeline implements MeshBuilder {
         return nh + yOffset;
     }
 
-    /** 写一个顶点：3×float + 4×ubyte(native 序)。 */
-    private static void put(ByteBuffer out, float x, float y, float z, int rgb) {
+    /** 写一个顶点：3×float + 4×ubyte(native 序)；alpha = packed light 或 255。 */
+    private static void put(ByteBuffer out, float x, float y, float z, int rgb, int alpha) {
         out.putFloat(x).putFloat(y).putFloat(z);
         out.put((byte) ((rgb >> 16) & 0xFF))
                 .put((byte) ((rgb >> 8) & 0xFF))
                 .put((byte) (rgb & 0xFF))
-                .put((byte) 0xFF);
+                .put((byte) (alpha & 0xFF));
     }
 
-    /** 侧面亮度：0..255 截断取整，alpha 不参与（顶点固定 255）。 */
+    /** 侧面亮度：0..255 截断取整，alpha 不参与（光照随列，不随面的明暗变化）。 */
     private static int shade(int rgb, float f) {
         int r = (int) (((rgb >> 16) & 0xFF) * f);
         int g = (int) (((rgb >> 8) & 0xFF) * f);
@@ -244,9 +250,11 @@ public final class ColumnPipeline implements MeshBuilder {
         }
         short[] h = s.heights();
         int[] c = s.rgb();
+        byte[] l = s.light();
         byte[] st = s.state();
-        return h != null && c != null && st != null
-                && h.length >= SIZE * SIZE && c.length >= SIZE * SIZE && st.length >= SIZE * SIZE;
+        return h != null && c != null && l != null && st != null
+                && h.length >= SIZE * SIZE && c.length >= SIZE * SIZE
+                && l.length >= SIZE * SIZE && st.length >= SIZE * SIZE;
     }
 
     /** 空输出：仍带 version，便于执行层按 I4 判断“这块没有东西可画”。 */

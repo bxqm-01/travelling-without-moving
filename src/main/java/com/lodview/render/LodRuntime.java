@@ -240,6 +240,7 @@ public final class LodRuntime {
                 if (snap == null) {
                     continue;
                 }
+                // v2 默认 LIGHTMAP：生成器把每列 packed light 写进顶点 alpha，GL 侧原样上传。
                 final Mesh mesh = pipeline.build(snap, MeshOptions.DEFAULT);
                 backend.upload(tx, tz, mesh);
                 builtVersion.put(k, mesh.version());

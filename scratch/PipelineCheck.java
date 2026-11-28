@@ -48,9 +48,18 @@ public final class PipelineCheck {
         final int verts;
         final float[] x, y, z;
         final int[] rgb;
+        final int[] alpha;
         final List<Quad> quads = new ArrayList<>();
 
         Raw(Mesh mesh) {
+            this(mesh, true);
+        }
+
+        /**
+         * @param requireOpaqueAlpha true = 老用例的白盒约束（FLAT 模式 alpha 必须 255）；
+         *                           LIGHTMAP 用例传 false，alpha 由列 light 决定
+         */
+        Raw(Mesh mesh, boolean requireOpaqueAlpha) {
             ByteBuffer b = mesh.data().duplicate().order(ByteOrder.nativeOrder());
             int bytes = b.remaining();
             if (bytes % VERTEX_BYTES != 0) {
@@ -61,6 +70,7 @@ public final class PipelineCheck {
             y = new float[verts];
             z = new float[verts];
             rgb = new int[verts];
+            alpha = new int[verts];
             for (int i = 0; i < verts; i++) {
                 x[i] = b.getFloat();
                 y[i] = b.getFloat();
@@ -68,10 +78,10 @@ public final class PipelineCheck {
                 int r = b.get() & 0xFF;
                 int g = b.get() & 0xFF;
                 int bl = b.get() & 0xFF;
-                int a = b.get() & 0xFF;
+                alpha[i] = b.get() & 0xFF;
                 rgb[i] = (r << 16) | (g << 8) | bl;
-                if (a != 255) {
-                    fail("format", "顶点 " + i + " alpha=" + a + "（应为 255）");
+                if (requireOpaqueAlpha && alpha[i] != 255) {
+                    fail("format", "顶点 " + i + " alpha=" + alpha[i] + "（应为 255）");
                     return;
                 }
             }
@@ -136,7 +146,7 @@ public final class PipelineCheck {
         System.setOut(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out),
                 true, java.nio.charset.StandardCharsets.UTF_8));
         ColumnPipeline pipe = new ColumnPipeline();
-        String[] cases = {"flat", "step", "cliff", "hole", "grid4", "seam", "empty"};
+        String[] cases = {"flat", "step", "cliff", "hole", "grid4", "seam", "light", "empty"};
         for (String c : cases) {
             try {
                 switch (c) {
@@ -146,6 +156,7 @@ public final class PipelineCheck {
                     case "hole" -> hole(pipe);
                     case "grid4" -> grid4(pipe);
                     case "seam" -> seam(pipe);
+                    case "light" -> light(pipe);
                     case "empty" -> empty(pipe);
                     default -> fail(c, "未知用例");
                 }
@@ -415,6 +426,65 @@ public final class PipelineCheck {
         System.out.println("ok seam: cell=1/4 接缝坐标对齐、无边裙");
     }
 
+    /**
+     * LIGHTMAP：顶点 alpha == 该列快照 packed light；侧面 shade 只压 rgb、不改 alpha。
+     * FLAT 仍必须写 255（默认值切到 LIGHTMAP 后老行为不能被破坏）。
+     */
+    private static void light(ColumnPipeline pipe) {
+        IntBin height = (x, z) -> x >= 16 ? 65 : 64;
+        IntBin lightFn = (x, z) -> ((1 + (x % 15)) << 4) | (1 + (z % 15));
+        TileSnapshot s = snap(0, 0, 5, (x, z) -> 1, height, lightFn);
+
+        Raw r = new Raw(pipe.build(s, opts(1, MeshOptions.LightMode.LIGHTMAP)), false);
+        check("light", "顶点数=" + r.verts + "（期望 " + (CELLS * 6 + 32 * 6) + "）",
+                r.verts == CELLS * 6 + 32 * 6);
+        check("light", "侧壁数=" + r.wallCount() + "（期望 32）", r.wallCount() == 32);
+
+        int badTop = 0;
+        int badWall = 0;
+        int wallRgbBad = 0;
+        int shaded = shade(RGB, 0.6f);
+        for (int qi = 0; qi < r.quads.size(); qi++) {
+            Quad q = r.quads.get(qi);
+            int base = qi * 6;
+            final int expected;
+            if (q.top()) {
+                expected = s.lightAt(Math.round(q.minX()), Math.round(q.minZ()));
+            } else {
+                // 唯一一组墙：x=16 处左右半高差，归属 x>=16 的高侧列（局部 lx=16）。
+                expected = s.lightAt(16, Math.round(q.minZ()));
+                if (r.rgb[base] != shaded) {
+                    wallRgbBad++;
+                }
+            }
+            for (int v = base; v < base + 6; v++) {
+                if (r.alpha[v] != expected) {
+                    if (q.top()) {
+                        badTop++;
+                    } else {
+                        badWall++;
+                    }
+                }
+            }
+        }
+        check("light", "顶面 alpha 等于快照 light（不一致 " + badTop + " 个顶点）", badTop == 0);
+        check("light", "墙面 alpha 未受 shade 影响（不一致 " + badWall + " 个顶点）", badWall == 0);
+        check("light", "墙面 rgb 仍按 0.6 压暗（不一致 " + wallRgbBad + " 个四边形）", wallRgbBad == 0);
+
+        // 同一快照切 FLAT：alpha 必须全部回到 255。
+        Raw flat = new Raw(pipe.build(s, opts(1)), false);
+        int flatBad = 0;
+        for (int i = 0; i < flat.verts; i++) {
+            if (flat.alpha[i] != 255) {
+                flatBad++;
+            }
+        }
+        check("light", "FLAT 模式 alpha 恒 255（不一致 " + flatBad + " 个顶点）", flatBad == 0);
+        checkFinite("light", r);
+        System.out.println("ok light: verts=" + r.verts + " wall=" + r.wallCount()
+                + " top alpha 来自快照 light, FLAT=255");
+    }
+
     /** 空快照：全 NONE 与 null 都必须给空 mesh，且不抛异常。 */
     private static void empty(ColumnPipeline pipe) {
         Mesh m = pipe.build(snap(0, 0, 7, (x, z) -> 0, (x, z) -> 0), opts(1));
@@ -435,12 +505,21 @@ public final class PipelineCheck {
     // ---------------------------------------------------------------- 工具
 
     private static MeshOptions opts(int cell) {
-        return new MeshOptions(cell, Y_OFF, SKIRT, true, MeshOptions.LightMode.FLAT);
+        return opts(cell, MeshOptions.LightMode.FLAT);
+    }
+
+    private static MeshOptions opts(int cell, MeshOptions.LightMode mode) {
+        return new MeshOptions(cell, Y_OFF, SKIRT, true, mode);
     }
 
     private static TileSnapshot snap(int tx, int tz, int version, IntBin present, IntBin height) {
+        return snap(tx, tz, version, present, height, (x, z) -> 0x0F);
+    }
+
+    private static TileSnapshot snap(int tx, int tz, int version, IntBin present, IntBin height, IntBin light) {
         short[] h = new short[CELLS];
         int[] c = new int[CELLS];
+        byte[] l = new byte[CELLS];
         byte[] st = new byte[CELLS];
         int valid = 0;
         for (int lz = 0; lz < SIZE; lz++) {
@@ -451,11 +530,12 @@ public final class PipelineCheck {
                 if (p) {
                     valid++;
                     h[i] = (short) height.apply(lx, lz);
+                    l[i] = (byte) (light.apply(lx, lz) & 0xFF);
                 }
                 c[i] = p ? RGB : 0;
             }
         }
-        return new TileSnapshot(tx, tz, version, valid, h, c, st);
+        return new TileSnapshot(tx, tz, version, valid, h, c, l, st);
     }
 
     private static int countTopAt(Raw r, float y) {

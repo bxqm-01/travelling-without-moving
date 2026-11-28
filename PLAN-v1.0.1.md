@@ -67,10 +67,24 @@ interface LodStore extends AutoCloseable {
     void clear();
 }
 
-record ColumnView(int height, int rgb, State state) {}
-record TileSnapshot(int tx, int tz, int version, int valid, short[] heights, int[] rgb, byte[] state) {}
+record ColumnView(int height, int rgb, int light, State state) {}
+record TileSnapshot(int tx, int tz, int version, int valid,
+                    short[] heights, int[] rgb, byte[] light, byte[] state) {}
 enum State { NONE, LIVE, REGION, GEN2, GEN, INTERP }
+
+// LodStore 接口只读；写入口是 MapLodStore（tile 级锁 + 版本号）
+void setColumn(int wx, int wz, int height, int rgb, int light, State state);
+void setColumn(int wx, int wz, int height, int rgb, State state); // 兼容：light = 0x0F
 ```
+
+光照字段（P5c 起进入数据层）：
+
+- `light` 是 `block << 4 | sky`（0..255，与原版 `LightTexture.pack` 同口径），**逐列一个值**，不是逐顶点；
+- `ColumnView.DEFAULT_LIGHT = 0x0F`（方块光 0 / 天空光 15）：光照未知、旧数据源、region/GEN 统一用它，
+  与 P5c 之前的占位值完全一致，渲染结果不会变暗；region/GEN 的真实光照待 provider 升级；
+- `light` 只对 present 列有意义（NONE 列不产生几何、不进顶点流）；`TileSnapshot.lightAt(lx,lz)` 按无符号读取；
+- 写入口的同值比较包含 `light`：只有 light 变化也会 `version++` 并通知监听器（重复写同值不产生版本）；
+- `INTERP` 补洞时 light 与 height/rgb 一样取邻居通道均值：block、sky 两个 4 bit 通道分别平均后拼回。
 
 状态机（唯一允许的迁移）：
 
@@ -97,7 +111,7 @@ record MeshOptions(int cell, float yOffset, int skirtDepth, boolean walls, Light
 record Mesh(ByteBuffer data, int vertexCount, int indexCount, int version) {}
 ```
 
-- 顶点格式固定 `POSITION_COLOR`（16 B/顶点：float3 + rgba），顶点缓冲与 GL 句柄解耦，便于离线测试。
+- 顶点格式固定 `POSITION_COLOR`（16 B/顶点：float3 + rgba）；alpha 携带 packed light（`LIGHTMAP` 模式下逐列取快照 `light`，`FLAT` 模式恒 255），顶点缓冲与 GL 句柄解耦，便于离线测试。
 
 - 线程模型：首版单线程分帧（每帧 1 tile / 3 ms）；P2 验收通过后挪 worker。
 - `ColumnMesher` 保留为内部实现，不再被渲染层直接调用。
