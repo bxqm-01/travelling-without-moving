@@ -419,7 +419,8 @@ public final class LodRenderer {
             holes += t.missingCols();
         }
         g.drawString(mc.font, "TWM v" + modVersion() + "  tiles=" + TILES.size() + "/" + tileCount
-                + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  shader=" + shader,
+                + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  fill=" + filledTotal
+                + "  shader=" + shader,
                 6, 6, 0xFFFFFF00, true);
         g.drawString(mc.font, "F8 mode=" + LodSystem.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
                 6, 18, 0xFFFFFFFF, true);
@@ -427,6 +428,7 @@ public final class LodRenderer {
 
     /** 生成队列每写进一列 GEN/GEN2 就标脏，L2 下一帧重建对应 32 格 tile（否则新区域永远是建时的旧值/洞）。 */
     static final java.util.Set<Long> DIRTY_TILES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static long filledTotal;
 
     static void markDirty(int wx, int wz) {
         DIRTY_TILES.add(key(Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE)));
@@ -807,6 +809,48 @@ public final class LodRenderer {
                 }
             }
         }
+
+        // 数据层兜底：列缺失但正交邻居 ≥2 的，用邻居平均填上（近似），避免“筛网”洞。
+        // 只填 L2 圆内的列；圆外归 T2，不在这里造数据。
+        int filled = 0;
+        for (int gz = 1; gz <= TILE_SIZE; gz++) {
+            for (int gx = 1; gx <= TILE_SIZE; gx++) {
+                int idx = gz * width + gx;
+                if (heights[idx] != Integer.MIN_VALUE) {
+                    continue;
+                }
+                int wx = tileX * TILE_SIZE + gx - 1;
+                int wz = tileZ * TILE_SIZE + gz - 1;
+                if (!LodLayout.insideL2Blocks(wx, wz, px, pz, l3EdgeBlocks())) {
+                    continue;
+                }
+                int n = 0;
+                int sh = 0;
+                int sr = 0;
+                int sg = 0;
+                int sb = 0;
+                for (int o : new int[]{-1, 1, -width, width}) {
+                    int hh = heights[idx + o];
+                    if (hh == Integer.MIN_VALUE) {
+                        continue;
+                    }
+                    int cc = colors[idx + o];
+                    sh += hh;
+                    sr += (cc >> 16) & 255;
+                    sg += (cc >> 8) & 255;
+                    sb += cc & 255;
+                    n++;
+                }
+                if (n < 2) {
+                    continue;
+                }
+                heights[idx] = sh / n;
+                int rgb = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
+                colors[idx] = rgb | (0x0F << 24);
+                filled++;
+            }
+        }
+        filledTotal += filled;
 
         ByteBufferBuilder byteBuffer = new ByteBufferBuilder(262144);
         try {
