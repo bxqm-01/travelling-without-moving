@@ -166,6 +166,10 @@ public final class LodRuntime {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        // 只在 F3 调试屏显示，避免和整合包自带的 HUD 互相遮挡
+        if (!mc.getDebugOverlay().showDebugScreen()) {
+            return;
+        }
         final LodRuntime rt = instance;
         if (rt == null) {
             return;
@@ -182,7 +186,7 @@ public final class LodRuntime {
                 6, 30, 0xFF66FF99, true);
     }
 
-    /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F9、异常路径调用（都在渲染线程）。 */
+    /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
     public static void shutdown() {
         final LodRuntime rt = instance;
         instance = null;
@@ -351,7 +355,7 @@ public final class LodRuntime {
 
     /** 一次异常就永久关掉 v2（并打完整栈），避免每帧刷屏把日志写爆。 */
     private static void fail(String where, Throwable t) {
-        LOG.error("[LodView] v2 {} 异常，已关闭 USE_V2（重启用需 F9 重新打开）：{}", where, t.toString());
+        LOG.error("[LodView] v2 {} 异常，已关闭 USE_V2（重启用需 F10 重新打开）：{}", where, t.toString());
         LOG.error("[LodView] v2 failure", t);
         LodSystem.USE_V2 = false;
         enabled = false;

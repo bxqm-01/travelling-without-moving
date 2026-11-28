@@ -412,6 +412,10 @@ public final class LodRenderer {
         if (mc.player == null) {
             return;
         }
+        // 只在 F3 调试屏显示，避免和整合包自带的 HUD 互相遮挡
+        if (!mc.getDebugOverlay().showDebugScreen()) {
+            return;
+        }
         GuiGraphics g = event.getGuiGraphics();
         String shader = LodView.getTerrainShader() != null ? "custom" : "vanilla";
         int holes = 0;

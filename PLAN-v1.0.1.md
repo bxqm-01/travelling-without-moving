@@ -1,4 +1,4 @@
-# Travelling Without Moving — v1.0.1-beta 框架设计（重写线）
+﻿# Travelling Without Moving — v1.0.2-beta 框架设计（重写线）
 
 > 状态：设计稿，待用户确认后进入 P0。现有 `lodview-1.0.0.jar` 保留为回滚基线。
 > 旧实现（0.4.8 实验线）作为**参考**保留在 `main`，不删除；新线在 `rewrite/1.0.1-beta` 分支。
@@ -148,7 +148,7 @@ interface RenderBackend {
 
 ## 5. 可观测性（框架的一部分）
 
-1. HUD：`v1.0.1-beta | states NONE/REGION/LIVE/GEN2/GEN/INTERP | tiles | drawCalls | mspt`。
+1. HUD：`v1.0.2-beta | states NONE/REGION/LIVE/GEN2/GEN/INTERP | tiles | drawCalls | mspt`。
 2. 命令 `/lodview stats`：六态总数、按层统计、NONE 的前 20 个 tile 坐标。
 3. `dump(tile)`：输出 32×32 state 图（字符：`N/L/R/2/G/I/.`）。
 4. 断言模式（`-Dlodview.assert=true`）：绘制前校验 I1/I4，违反即抛异常并打印 tile。

@@ -1,4 +1,4 @@
-# v1.0.1-beta 架构速查（Travelling Without Moving）
+﻿# v1.0.2-beta 架构速查（Travelling Without Moving）
 
 > 目的：任何人（或下一个窗口）在 5 分钟内知道“数据从哪来、经过谁、在哪里可能坏、怎么定位”。
 > 设计全文见 `PLAN-v1.0.1.md`；旧版实现见 `ARCHITECTURE.md`（仅作参考，v2 不依赖）。
@@ -50,7 +50,7 @@
 
 | 入口 | 作用 |
 |---|---|
-| **F9** | 开/关 v2（`USE_V2`，默认 false；关闭时走旧 1.0 路径） |
+| **F10** | 开/关 v2（`USE_V2`，默认 false；关闭时走旧 1.0 路径） |
 | `RadialCull.CULL_RADIAL` | false = 不做径向剔除（对照性能/排查误剔） |
 | HUD `draw=a/b` | 实际绘制 / 被剔除的 tile 数；比例异常小说明剔除过激 |
 | HUD `interp=` | 补出来的列数；长期不降说明数据源没到 |
@@ -60,7 +60,7 @@
 
 | 现象 | 首先检查 |
 |---|---|
-| 整片不画 | HUD 是否出现；`USE_V2` 是否被 F9 打开；`latest.log` 是否 `v2 disabled by exception` |
+| 整片不画 | HUD 是否出现；`USE_V2` 是否被 F10 打开；`latest.log` 是否 `v2 disabled by exception` |
 | 一块有一块没有 | HUD `none=` 是否高；对应 tile 是否 `version<0`（supplier 没给数据） |
 | 边缘缝/叠 | `LodRuntime.radiusTiles` 与原版视距的关系；`RadialCull` 是否误剔（关掉对照） |
 | 方向反了/只画背后 | `RadialCull` 符号（`CullingCheck` 锁死了 `-(m02,m12,m22)`） |
@@ -82,7 +82,7 @@ java -cp "scratch\out;build\classes" FillerCheck
 java -cp "scratch\out;build\classes;D:\deepseekH\新建文件夹\libraries\org\joml\joml\1.10.5\joml-1.10.5.jar" CullingCheck
 ```
 
-四个都 `PASS` 才允许部署；构建产物固定为 `build/libs/lodview-1.0.1-beta.jar`。
+四个都 `PASS` 才允许部署；构建产物固定为 `build/libs/lodview-1.0.2-beta.jar`。
 
 ## 7. 回滚
 

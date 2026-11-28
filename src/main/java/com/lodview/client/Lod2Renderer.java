@@ -228,6 +228,10 @@ public final class Lod2Renderer {
         if (mc.player == null) {
             return;
         }
+        // 只在 F3 调试屏显示，避免和整合包自带的 HUD 互相遮挡
+        if (!mc.getDebugOverlay().showDebugScreen()) {
+            return;
+        }
         GuiGraphics g = event.getGuiGraphics();
         int near = 0;
         int rdBlocks = mc.options.renderDistance().get() * 16;

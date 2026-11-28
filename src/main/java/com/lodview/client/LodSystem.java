@@ -30,7 +30,7 @@ public final class LodSystem {
     private static KeyMapping v2Key;
 
     /**
-     * P4 新执行层总开关（F9 切换）。默认 false：旧 L2/L3/FarTiers 路径行为与 0.4.8 完全一致。
+     * P4 新执行层总开关（F10 切换；F9 被整合包小地图占用）。默认 false：旧 L2/L3/FarTiers 路径行为与 0.4.8 完全一致。
      * 打开后 {@link LodRenderer#enabled} 被置 false，旧路径与 FarTiers 一起停，v2 接管。
      */
     public static boolean USE_V2 = false;
@@ -65,9 +65,9 @@ public final class LodSystem {
         cycleKey = new KeyMapping("key.lodview.cycle", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F8, "key.categories.lodview");
         event.register(cycleKey);
-        // P4 新执行层开关：只切开关，不改默认值（默认仍 false）
+        // P4 新执行层开关：只切开关，不改默认值（默认仍 false）。用 F10，避开整合包占用的 F9 小地图。
         v2Key = new KeyMapping("key.lodview.v2", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F9, "key.categories.lodview");
+                GLFW.GLFW_KEY_F10, "key.categories.lodview");
         event.register(v2Key);
     }
 
