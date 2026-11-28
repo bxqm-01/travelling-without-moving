@@ -192,6 +192,9 @@ public final class LodRuntime {
             rt.store.clear();
             rt.builtVersion.clear();
             rt.backend.disposeAll();
+            // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
+            RegionSampler.reset();
+            LodGenQueue.reset();
         } catch (Throwable t) {
             LOG.error("[LodView] v2 shutdown 失败：{}", t.toString());
         }

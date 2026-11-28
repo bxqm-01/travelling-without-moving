@@ -63,7 +63,7 @@ public final class RegionSampler {
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
-    static void reset() {
+    public static void reset() {
         CACHE.clear();
         PENDING.clear();
         MISSING.clear();
