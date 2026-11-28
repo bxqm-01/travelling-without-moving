@@ -24,7 +24,7 @@ license="All Rights Reserved"
 modId="lodview" #mandatory
 
 # The version number of the mod
-version="0.3.2" #mandatory
+version="0.3.3" #mandatory
 
 # A display name for the mod
 displayName="Travelling Without Moving" #mandatory
