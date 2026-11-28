@@ -213,6 +213,20 @@ public final class LodRuntime {
         // 比原版视距多 2 个 tile：保证 LOD 至少有一圈露在真地形之外（否则被合成器全让位，等于没画）
         radiusTiles = Math.min(MAX_RADIUS_TILES, rd + 2);
 
+        // 0) 半径外淘汰：数据与 GL 资源一起丢，避免长距离飞行时无限堆积
+        final int evictR = radiusTiles + 2;
+        final java.util.Iterator<java.util.Map.Entry<Long, Integer>> evictIt = builtVersion.entrySet().iterator();
+        while (evictIt.hasNext()) {
+            final java.util.Map.Entry<Long, Integer> e = evictIt.next();
+            final int etx = (int) (e.getKey() >> 32);
+            final int etz = (int) (long) e.getKey();
+            if (Math.abs(etx - ctx) > evictR || Math.abs(etz - ctz) > evictR) {
+                backend.dispose(etx, etz);
+                store.removeTile(etx, etz);
+                evictIt.remove();
+            }
+        }
+
         // 1) 补数据：每 tick 2 个 tile，由近到远成环推进
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
 

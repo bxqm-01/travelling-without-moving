@@ -198,6 +198,12 @@ public final class MapLodStore implements LodStore {
     }
 
     @Override
+    public void removeTile(int tx, int tz) {
+        tiles.remove(key(tx, tz));
+        // stats() 每次从 tiles 现算，无需额外维护计数；也不通知监听器（没有新数据）。
+    }
+
+    @Override
     public void close() {
         clear();
         listeners.clear();

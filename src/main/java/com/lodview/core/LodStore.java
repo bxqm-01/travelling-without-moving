@@ -32,4 +32,7 @@ public interface LodStore extends AutoCloseable {
 
     /** 释放全部数据（换世界时调用）。 */
     void clear();
+
+    /** 丢弃一个 tile 的数据与统计（半径淘汰用）；不存在时无操作。 */
+    void removeTile(int tx, int tz);
 }
