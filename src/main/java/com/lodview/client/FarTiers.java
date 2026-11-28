@@ -468,27 +468,7 @@ public final class FarTiers {
         ByteBufferBuilder bb = new ByteBufferBuilder(Math.max(65536, cells * cells * 128));
         try {
             BufferBuilder b = new BufferBuilder(bb, VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-            for (int z = 0; z < cells; z++) {
-                for (int x = 0; x < cells; x++) {
-                    int c = (z + 1) * width + (x + 1);
-                    int h = heights[c];
-                    if (h == Integer.MIN_VALUE) {
-                        continue;
-                    }
-                    int color = colors[c];
-                    float y = h + Y_OFFSET;
-                    int wx = x0 + x * cell;
-                    int wz = z0 + z * cell;
-                    b.addVertex(wx, y, wz).setColor(color);
-                    b.addVertex(wx, y, wz + cell).setColor(color);
-                    b.addVertex(wx + cell, y, wz + cell).setColor(color);
-                    b.addVertex(wx + cell, y, wz).setColor(color);
-                    addWall(b, heights[c - width], wx, wz, wx + cell, wz, y, color, 0.8f);
-                    addWall(b, heights[c + width], wx + cell, wz + cell, wx, wz + cell, y, color, 0.8f);
-                    addWall(b, heights[c - 1], wx, wz + cell, wx, wz, y, color, 0.6f);
-                    addWall(b, heights[c + 1], wx + cell, wz, wx + cell, wz + cell, y, color, 0.6f);
-                }
-            }
+            ColumnMesher.emit(b, heights, colors, width, cells, x0, z0, cell, Y_OFFSET, 8);
             MeshData mesh = b.build();
             if (mesh == null) {
                 return null;

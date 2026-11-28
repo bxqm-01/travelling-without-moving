@@ -777,31 +777,8 @@ public final class LodRenderer {
             BufferBuilder buffer = new BufferBuilder(byteBuffer, VertexFormat.Mode.QUADS,
                     DefaultVertexFormat.POSITION_COLOR);
 
-            for (int z = 0; z < TILE_SIZE; z++) {
-                for (int x = 0; x < TILE_SIZE; x++) {
-                    int center = (z + 1) * width + (x + 1);
-                    int h = heights[center];
-                    if (h == Integer.MIN_VALUE) {
-                        continue;
-                    }
-                    int wx = tileX * TILE_SIZE + x;
-                    int wz = tileZ * TILE_SIZE + z;
-                    float y = h + Y_OFFSET;
-                    int color = colors[center];
-
-                    // 平顶
-                    buffer.addVertex(wx, y, wz).setColor(color);
-                    buffer.addVertex(wx, y, wz + 1).setColor(color);
-                    buffer.addVertex(wx + 1, y, wz + 1).setColor(color);
-                    buffer.addVertex(wx + 1, y, wz).setColor(color);
-
-                    // 四个方向：邻居更低时补一堵墙；明暗用原版的按面常数（南北 0.8、东西 0.6）
-                    addWall(buffer, heights[center - width], wx, wz, wx + 1, wz, y, color, 0.8f);        // -Z
-                    addWall(buffer, heights[center + width], wx + 1, wz + 1, wx, wz + 1, y, color, 0.8f); // +Z
-                    addWall(buffer, heights[center - 1], wx, wz + 1, wx, wz, y, color, 0.6f);            // -X
-                    addWall(buffer, heights[center + 1], wx + 1, wz, wx + 1, wz + 1, y, color, 0.6f);     // +X
-                }
-            }
+            ColumnMesher.emit(buffer, heights, colors, width, TILE_SIZE,
+                    tileX * TILE_SIZE, tileZ * TILE_SIZE, 1, Y_OFFSET, 24);
 
             MeshData mesh = buffer.build();
             if (mesh == null) {
