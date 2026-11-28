@@ -1,0 +1,212 @@
+package com.lodview.store;
+
+import com.lodview.core.ColumnView;
+import com.lodview.core.LodStats;
+import com.lodview.core.LodStore;
+import com.lodview.core.State;
+import com.lodview.core.TileListener;
+import com.lodview.core.TileSnapshot;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 内存版数据层：{@code ConcurrentHashMap<(tx,tz), Tile>} + 每个 tile 一张 32×32 列表。
+ *
+ * <p>线程模型：
+ * <ul>
+ *   <li>map 本身用 {@link ConcurrentHashMap}，tile 的创建走 {@code computeIfAbsent}，
+ *       映射函数内不做任何回调；</li>
+ *   <li>单个 tile 的列数组由该 tile 自己的 {@code lock} 保护，因此不同 tile 的写入互不阻塞；</li>
+ *   <li>监听器一律在 tile 锁<b>外</b>调用（{@code TileListener} 约定里也写明“立即返回、不得做重活”），
+ *       所以监听器里可以安全地回头调 {@link #column}/{@link #snapshot}/{@link #version}。</li>
+ * </ul>
+ *
+ * <p>版本语义：一次写入只有在 (height, rgb, state) 三元组真正变化时才让 {@code version++}，
+ * 重复写同值不产生版本、也不通知监听器。新建 tile 的第一列有效数据视为一次变化（version 0 → 1）。
+ * 往不存在的 tile 写“默认值”（height=0、rgb=0、state=NONE）不会创建 tile，避免空 tile 污染统计。
+ */
+public final class MapLodStore implements LodStore {
+
+    private static final int COLUMNS = TILE_SIZE * TILE_SIZE;
+    private static final State[] STATES = State.values();
+
+    private final ConcurrentHashMap<Long, Tile> tiles = new ConcurrentHashMap<>();
+    private final List<TileListener> listeners = new CopyOnWriteArrayList<>();
+
+    /** tile 键：高 32 位 tx，低 32 位 tz。 */
+    public static long key(int tx, int tz) {
+        return ((long) tx << 32) ^ (tz & 0xffffffffL);
+    }
+
+    // ------------------------------------------------------------------ 写入口
+
+    /**
+     * 数据源写入口：提交一列候选数据（I2：状态只在这里落库）。
+     *
+     * @param wx     世界 X（任意整数，内部 floorDiv 到 tile）
+     * @param wz     世界 Z
+     * @param height 绝对 Y；内部按 short 存储
+     * @param rgb    0xRRGGBB
+     * @param state  非 null；{@link State#NONE} 表示擦除该列
+     */
+    public void setColumn(int wx, int wz, int height, int rgb, State state) {
+        Objects.requireNonNull(state, "state");
+
+        final short h = (short) height;
+        final byte s = (byte) state.ordinal();
+        final int tx = Math.floorDiv(wx, TILE_SIZE);
+        final int tz = Math.floorDiv(wz, TILE_SIZE);
+        final int idx = Math.floorMod(wz, TILE_SIZE) * TILE_SIZE + Math.floorMod(wx, TILE_SIZE);
+
+        Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            // 默认值不建 tile：否则 stats 的 tiles/columns 会被“写了等于没写”的坐标撑大。
+            if (h == 0 && rgb == 0 && s == State.NONE.ordinal()) {
+                return;
+            }
+            tile = tiles.computeIfAbsent(key(tx, tz), k -> new Tile());
+        }
+
+        final boolean changed;
+        final int version;
+        synchronized (tile.lock) {
+            changed = apply(tile, idx, h, rgb, s);
+            version = tile.version;
+        }
+        if (changed) {
+            notifyChanged(tx, tz, version); // 锁外回调
+        }
+    }
+
+    /** 调用方必须持有 {@code tile.lock}。 */
+    private static boolean apply(Tile tile, int idx, short h, int rgb, byte s) {
+        final byte oldState = tile.state[idx];
+        if (oldState == s && tile.heights[idx] == h && tile.rgb[idx] == rgb) {
+            return false;
+        }
+        if (oldState != s) {
+            tile.byState[oldState]--;
+            tile.byState[s]++;
+            if (oldState == State.NONE.ordinal()) {
+                tile.valid++;
+            } else if (s == State.NONE.ordinal()) {
+                tile.valid--;
+            }
+        }
+        tile.heights[idx] = h;
+        tile.rgb[idx] = rgb;
+        tile.state[idx] = s;
+        tile.version++;
+        return true;
+    }
+
+    private void notifyChanged(int tx, int tz, int version) {
+        for (TileListener listener : listeners) {
+            listener.onTileChanged(tx, tz, version);
+        }
+    }
+
+    // ------------------------------------------------------------------ 读接口
+
+    @Override
+    public ColumnView column(int wx, int wz) {
+        final Tile tile = tiles.get(key(Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE)));
+        if (tile == null) {
+            return ColumnView.NONE;
+        }
+        final int idx = Math.floorMod(wz, TILE_SIZE) * TILE_SIZE + Math.floorMod(wx, TILE_SIZE);
+        synchronized (tile.lock) {
+            final byte s = tile.state[idx];
+            if (s == State.NONE.ordinal()) {
+                return ColumnView.NONE;
+            }
+            return new ColumnView(tile.heights[idx], tile.rgb[idx], STATES[s]);
+        }
+    }
+
+    @Override
+    public TileSnapshot snapshot(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            return null;
+        }
+        synchronized (tile.lock) {
+            // 深拷贝：渲染线程拿到的数组与 store 内部完全脱钩。
+            // 每次调用都分配新数组（约 7 KB/tile）；按 version 缓存快照是调用方（P2 的 LodRuntime）的事。
+            return new TileSnapshot(tx, tz, tile.version, tile.valid,
+                    tile.heights.clone(), tile.rgb.clone(), tile.state.clone());
+        }
+    }
+
+    @Override
+    public int version(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            return -1;
+        }
+        synchronized (tile.lock) {
+            return tile.version;
+        }
+    }
+
+    @Override
+    public LodStats stats() {
+        final int[] byState = new int[STATES.length];
+        int valid = 0;
+        for (Tile tile : tiles.values()) {
+            synchronized (tile.lock) {
+                for (int i = 0; i < byState.length; i++) {
+                    byState[i] += tile.byState[i];
+                }
+                valid += tile.valid;
+            }
+        }
+        final int tileCount = tiles.size();
+        // dirtyTiles：本阶段没有异步重建队列，恒为 0。
+        return new LodStats(tileCount, tileCount * COLUMNS, valid, byState, 0);
+    }
+
+    @Override
+    public void addListener(TileListener listener) {
+        if (listener != null) {
+            listeners.add(listener);
+        }
+    }
+
+    @Override
+    public void removeListener(TileListener listener) {
+        listeners.remove(listener);
+    }
+
+    @Override
+    public void clear() {
+        tiles.clear();
+        // clear 不逐个 tile 通知：调用方（换世界）本来就要整体丢弃渲染资源。
+    }
+
+    @Override
+    public void close() {
+        clear();
+        listeners.clear();
+    }
+
+    // ------------------------------------------------------------------ 存储
+
+    private static final class Tile {
+        final short[] heights = new short[COLUMNS]; // 绝对 Y，初始 0
+        final int[] rgb = new int[COLUMNS];
+        final byte[] state = new byte[COLUMNS];     // State.ordinal()，初始 0 = NONE
+        final int[] byState = new int[STATES.length];
+        final Object lock = new Object();
+        int valid;
+        int version;
+
+        Tile() {
+            // 新 tile 的 1024 列全部是 NONE，统计基数必须从 1024 起算。
+            byState[State.NONE.ordinal()] = COLUMNS;
+        }
+    }
+}

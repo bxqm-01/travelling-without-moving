@@ -57,15 +57,18 @@
 ### 3.1 数据层接口（黑盒）
 
 ```java
-interface LodStore {
+interface LodStore extends AutoCloseable {
     ColumnView column(int wx, int wz);
     TileSnapshot snapshot(int tx, int tz);
+    int version(int tx, int tz);
     void addListener(TileListener l);
-    Stats stats();
+    void removeListener(TileListener l);
+    LodStats stats();
+    void clear();
 }
 
 record ColumnView(int height, int rgb, State state) {}
-record TileSnapshot(int tx, int tz, int version, short[] h, int[] rgb, byte[] state, int valid) {}
+record TileSnapshot(int tx, int tz, int version, int valid, short[] heights, int[] rgb, byte[] state) {}
 enum State { NONE, LIVE, REGION, GEN2, GEN, INTERP }
 ```
 
@@ -90,9 +93,11 @@ NONE/缺列 ──邻列≥2──▶ INTERP ──真实数据到达──▶ �
 interface MeshBuilder {
     Mesh build(TileSnapshot snapshot, MeshOptions options);
 }
-record MeshOptions(int cell, float yOffset, int skirtDepth, boolean walls, int lightMode) {}
-record Mesh(long vboHandle, int indexCount, int version) {}
+record MeshOptions(int cell, float yOffset, int skirtDepth, boolean walls, LightMode lightMode) {}
+record Mesh(ByteBuffer data, int vertexCount, int indexCount, int version) {}
 ```
+
+- 顶点格式固定 `POSITION_COLOR`（16 B/顶点：float3 + rgba），顶点缓冲与 GL 句柄解耦，便于离线测试。
 
 - 线程模型：首版单线程分帧（每帧 1 tile / 3 ms）；P2 验收通过后挪 worker。
 - `ColumnMesher` 保留为内部实现，不再被渲染层直接调用。
@@ -101,10 +106,10 @@ record Mesh(long vboHandle, int indexCount, int version) {}
 
 ```java
 interface RenderBackend {
-    void upload(int tx, int tz, Mesh mesh, int version);
+    void upload(int tx, int tz, Mesh mesh);
     void draw(FrustumInfo frustum, float partialTick);
     void dispose(int tx, int tz);
-    void invalidateVersion(int tx, int tz);
+    void invalidate(int tx, int tz, int version);
 }
 ```
 
