@@ -403,15 +403,21 @@ public final class LodRenderer {
         for (TileMesh t : TILES.values()) {
             holes += t.missingCols();
         }
-        g.drawString(mc.font, "LodView 0.3.0  tiles=" + TILES.size() + "/" + tileCount
+        g.drawString(mc.font, "TWM v" + modVersion() + "  tiles=" + TILES.size() + "/" + tileCount
                 + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  shader=" + shader,
                 6, 6, 0xFFFFFF00, true);
         g.drawString(mc.font, "F8 mode=" + LodSystem.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
                 6, 18, 0xFFFFFFFF, true);
     }
 
-    private static int countLoadedColumns(Minecraft mc) {
-        if (centerTX == Integer.MIN_VALUE) {
+    /** 从 mod 容器读版本号，HUD 上显示，便于确认实机加载的是哪一版。 */
+    private static String modVersion() {
+        return net.neoforged.fml.ModList.get().getModContainerById("lodview")
+                .map(c -> c.getModInfo().getVersion().toString())
+                .orElse("?");
+    }
+
+    private static int countLoadedColumns(Minecraft mc) {        if (centerTX == Integer.MIN_VALUE) {
             return 0;
         }
         Level level = mc.level;
