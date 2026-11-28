@@ -239,6 +239,7 @@ public final class LodGenQueue {
                 }
                 target.put(cellKey(x, z, shift), ((long) h << 32) | rgb);
                 FarTiers.markDirty(x, z);
+                LodRenderer.markDirty(x, z);
                 extractWrites++;
             }
         }

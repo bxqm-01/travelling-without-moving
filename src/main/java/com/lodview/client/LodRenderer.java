@@ -425,6 +425,13 @@ public final class LodRenderer {
                 6, 18, 0xFFFFFFFF, true);
     }
 
+    /** 生成队列每写进一列 GEN/GEN2 就标脏，L2 下一帧重建对应 32 格 tile（否则新区域永远是建时的旧值/洞）。 */
+    static final java.util.Set<Long> DIRTY_TILES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static void markDirty(int wx, int wz) {
+        DIRTY_TILES.add(key(Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE)));
+    }
+
     /** 从 mod 容器读版本号，HUD 上显示，便于确认实机加载的是哪一版。 */
     private static String modVersion() {
         return net.neoforged.fml.ModList.get().getModContainerById("lodview")
@@ -600,6 +607,14 @@ public final class LodRenderer {
                 continue;
             }
             long key = key(tx, tz);
+            if (DIRTY_TILES.remove(key)) {
+                TileMesh old = TILES.remove(key);
+                if (old != null) {
+                    builtCols -= old.loadedCols();
+                    old.vb().close();
+                }
+                FAILED.remove(key);
+            }
             if (TILES.containsKey(key)) {
                 continue;
             }
