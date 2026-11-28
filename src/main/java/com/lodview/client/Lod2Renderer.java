@@ -289,7 +289,7 @@ public final class Lod2Renderer {
             int dx = tx - centerTX;
             int dz = tz - centerTZ;
             int d2 = dx * dx + dz * dz;
-            if (d2 >= startTiles * startTiles && d2 <= END_TILES * END_TILES && !LodRenderer.isInner(mc, tx, tz)) {
+            if (d2 >= startTiles * startTiles && d2 <= END_TILES * END_TILES && !LodRenderer.vanillaCovers(mc, tx, tz)) {
                 EXPIRE.remove(k);
                 return false;
             }
@@ -319,7 +319,7 @@ public final class Lod2Renderer {
             {
                 int tx = centerTX + dx;
                 int tz = centerTZ + dz;
-                if (LodRenderer.isInner(mc, tx, tz)) {
+                if (LodRenderer.vanillaCovers(mc, tx, tz)) {
                     continue;
                 }
                 long key = key(tx, tz);
@@ -658,12 +658,6 @@ public final class Lod2Renderer {
         } catch (Throwable t) {
             return new SpriteInfo(0, 0, 1, 1, -1, false);
         }
-    }
-
-    /** L3 交叉判断用：这块 L2 tile 是否已经“处理完”——有几何，或整块都在原版渲染距离内（空但有效）。 */
-    static boolean isReady(int tx, int tz) {
-        Tile t = TILES.get(key(tx, tz));
-        return t != null && (t.cells() > 0 || t.empty());
     }
 
     private static long key(int tx, int tz) {

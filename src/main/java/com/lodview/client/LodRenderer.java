@@ -59,10 +59,14 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 public final class LodRenderer {
 
     private static final int TILE_SIZE = 32;
-    /** L3 平面色层起点（tile 数，每 tile=32 格=2 区块）：跟随视距边界；终点固定 16 tile=32 区块。 */
+    /** 日志用：内层起点（tile 数）。真正的内边界是 vanillaCovers（玩家 rd*16）。 */
     private static int startTiles = 16;
-    /** 外环半径（tile 数）：按客户端视距动态算。 */
-    private static int radius = 26;
+    /**
+     * 外环半径（tile 数）：必须盖住外边界 b = snapCeil(px+768, 128)。
+     * 对齐后最远可比 768 多 127 格 → 需要 (768+128)/32 = 28 圈。
+     */
+    private static final int RADIUS = (Boundary.EDGE_L2_T2 + Boundary.quantum(0)) / TILE_SIZE;
+    private static int radius = RADIUS;
     /** 建造顺序缓存：按距离中心的远近升序（近的先建），只在 radius 变化时重算。 */
     private static int[] ORDER = new int[0];
     private static int orderRadius = -1;
@@ -75,8 +79,13 @@ public final class LodRenderer {
 
     /** M2：按 tile 增量构建——玩家移动只补新进入范围的 tile，旧 tile 直接复用。 */
     private static final Map<Long, TileMesh> TILES = new HashMap<>();
-    /** 交给 L2 前先留着旧 tile 的宽限期（毫秒），避免 L2/L3 交替时出现空档。 */
+    /** 交给 T2 前先留着旧 tile 的宽限期（毫秒），避免两层交替时出现空档。 */
     private static final Map<Long, Long> EXPIRE = new HashMap<>();
+    /**
+     * 每块 tile 最后一次「被需要 / 被看见」的时间。只有它超 60s 且离玩家超 1024 区块（16384 格）
+     * 才允许真删 VBO；其余情况一律只是让位（代替层确认覆盖后才 close）。
+     */
+    private static final Map<Long, Long> SEEN = new HashMap<>();
     private static final long GRACE_MS = 4000L;
     private static final int BUILD_BUDGET_TILES = 1;
     private static final long BUILD_BUDGET_MS = 3L;
@@ -114,7 +123,7 @@ public final class LodRenderer {
                     int tz = centerTZ + dz;
                     if (TILES.containsKey(key(tx, tz))) {
                         built++;
-                    } else if (isInner(mc, tx, tz)) {
+                    } else if (vanillaCovers(mc, tx, tz)) {
                         inner++;
                     }
                 }
@@ -173,8 +182,9 @@ public final class LodRenderer {
         // 固定分层：L3（1 格精度）从视距边界铺到 48 区块（768 格），粗层固定从 768 起。
         // RD 变化只影响开始建造的位置，不影响 L3 的外沿，避免粗层被拉到近处。
         int rdChunks = mc.options.renderDistance().get();
-        startTiles = Math.min(23, Math.max(1, rdChunks / 2));
-        radius = 23;
+        // 内边界不再按视距算：由 vanillaCovers（rd*16 + 4 角真实区块）判定。
+        // 外边界固定 = Boundary 的边界 0（世界对齐 768+），保证玩家移动时整条边一起跳。
+        startTiles = Math.min(radius, Math.max(1, rdChunks / 2));
         tileCount = (radius * 2 + 1) * (radius * 2 + 1);
         if (ptx != centerTX || ptz != centerTZ) {
             centerTX = ptx;
@@ -393,7 +403,7 @@ public final class LodRenderer {
         for (TileMesh t : TILES.values()) {
             holes += t.missingCols();
         }
-        g.drawString(mc.font, "LodView 0a  tiles=" + TILES.size() + "/" + tileCount
+        g.drawString(mc.font, "LodView 0.3.0  tiles=" + TILES.size() + "/" + tileCount
                 + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  shader=" + shader,
                 6, 6, 0xFFFFFF00, true);
         g.drawString(mc.font, "F8 mode=" + LodView.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
@@ -431,6 +441,7 @@ public final class LodRenderer {
         TILES.clear();
         FAILED.clear();
         EXPIRE.clear();
+        SEEN.clear();
         com.lodview.client.RegionSampler.reset();
         builtCols = 0;
     }
@@ -474,22 +485,26 @@ public final class LodRenderer {
         }
     }
 
-    /** L3 覆盖的最外圈（格）：tile 中心半径 radius，tile 边长 32 → 边缘 (radius+1)*32。 */
+    /** 近层覆盖的最外圈（格）= T2 内边界：世界对齐后从 768 起跳（Boundary 的边界 0）。 */
     static int l3EdgeBlocks() {
-        return (radius + 1) * TILE_SIZE;
+        return Boundary.EDGE_L2_T2;
     }
 
-    /** tile 四角是否全部落在原版方形视距内（含就交给原版，LOD 不画）。 */
+    /**
+     * 这块矩形是否整块落在"内层"负责的范围内 —— 内层在画，本层就不该建/该让位。
+     * 32 格 tile：交给原版（vanillaCovers）；更大 tile：用与内层共享的 Boundary 世界对齐方形。
+     */
     static boolean fullyInsideViewCircle(Minecraft mc, int wx, int wz, int tileSize) {
         if (mc.player == null) {
             return false;
         }
+        if (tileSize <= TILE_SIZE) {
+            return vanillaCovers(mc, Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE));
+        }
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
-        int ax = Math.max(Math.abs(wx - px), Math.abs(wx + tileSize - px));
-        int az = Math.max(Math.abs(wz - pz), Math.abs(wz + tileSize - pz));
-        int rd = mc.options.renderDistance().get() * 16 - 64; // 内缩 64 格：让 LOD 压进原版边缘两格，用深度合成填住接缝
-        return ax <= rd && az <= rd;
+        int k = Boundary.innerIndex(tileSize);
+        return Boundary.insideSquare(wx, wz, tileSize, k, px, pz);
     }
 
     /** M2：每帧只补 2 个 tile / 12ms，离开范围的 tile 立刻释放；移动时不再一次性重建 49 个。 */
@@ -497,13 +512,12 @@ public final class LodRenderer {
         if (orderRadius == radius) {
             return;
         }
+        // 圈数必须盖住边界 0 对齐后的最远一圈：|x − px| ≤ 768 + (quantum−1)
+        int maxOff = (Boundary.EDGE_L2_T2 + Boundary.quantum(0)) / TILE_SIZE;
         java.util.List<int[]> pts = new java.util.ArrayList<>();
-        for (int dz = -radius; dz <= radius; dz++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                int cheb = Math.max(Math.abs(dx), Math.abs(dz));
-                if (cheb <= radius) { // 方形环：与原版方形视距、T2 方形起点对齐
-                    pts.add(new int[]{dx, dz, dx * dx + dz * dz});
-                }
+        for (int dz = -maxOff; dz <= maxOff; dz++) {
+            for (int dx = -maxOff; dx <= maxOff; dx++) {
+                pts.add(new int[]{dx, dz, dx * dx + dz * dz});
             }
         }
         pts.sort(java.util.Comparator.comparingInt(p -> p[2]));
@@ -520,98 +534,95 @@ public final class LodRenderer {
         long deadline = System.currentTimeMillis() + BUILD_BUDGET_MS;
         int pxi = Mth.floor(mc.player.getX());
         int pzi = Mth.floor(mc.player.getZ());
+        long now = System.currentTimeMillis();
+        // 便宜预筛：离玩家比 rd*16 + 一格还远的 tile 不可能被原版覆盖，就不用去查 8 个区块
+        int rdBlocks = mc.options.renderDistance().get() * 16 + TILE_SIZE;
         TILES.entrySet().removeIf(e -> {
             long k = e.getKey();
             int tx = (int) (k >> 32);
             int tz = (int) (long) k;
-            int ddx = tx - centerTX;
-            int ddz = tz - centerTZ;
-            int d2 = ddx * ddx + ddz * ddz;
-            boolean inner = isInner(mc, tx, tz);
-            boolean inSquare = fullyInsideViewCircle(mc, tx * TILE_SIZE, tz * TILE_SIZE, TILE_SIZE);
-            boolean inRing = Math.max(Math.abs(ddx), Math.abs(ddz)) <= radius;
-            // 正常范围：保留
-            if (!inner && inRing && !inSquare) {
+            int x0 = tx * TILE_SIZE;
+            int z0 = tz * TILE_SIZE;
+            int wxm = x0 + TILE_SIZE / 2;
+            int wzm = z0 + TILE_SIZE / 2;
+            // 外边界：与 T2 内边界是同一条世界对齐的线（Boundary 0）→ 玩家移动时两层一起跳，
+            // 不会再出现"L3 边界扫过 T2 起点"的随动三角缝
+            boolean inBound = Boundary.insideSquare(x0, z0, TILE_SIZE, 0, pxi, pzi);
+            int cheb = Math.max(Math.abs(wxm - pxi), Math.abs(wzm - pzi));
+            boolean vanilla = cheb <= rdBlocks && vanillaCovers(mc, tx, tz);
+            if (inBound && !vanilla) {
+                // 本层负责：保留（顺带刷新"被看见"时间）
+                SEEN.put(k, now);
                 EXPIRE.remove(k);
                 return false;
             }
-            int wxm = tx * TILE_SIZE + TILE_SIZE / 2;
-            int wzm = tz * TILE_SIZE + TILE_SIZE / 2;
-            int cheb = Math.max(Math.abs(wxm - pxi), Math.abs(wzm - pzi));
-            // 只有超出 1024 区块才真删（用户规则）；其余一律等替代层就绪后降精度
+            // 真删的唯一条件：超出 1024 区块（16384 格）且 60s 没被看见
             if (cheb > 1024 * 16) {
-                EXPIRE.remove(k);
-            } else if (inner) {
-                if (!Lod2Renderer.isReady(tx, tz)) {
-                    long now = System.currentTimeMillis();
-                    Long until = EXPIRE.get(k);
-                    if (until == null) {
-                        EXPIRE.put(k, now + GRACE_MS);
-                        return false;
-                    }
-                    if (now < until) {
-                        return false;
-                    }
+                Long seen = SEEN.get(k);
+                if (seen != null && now - seen > 60_000L) {
+                    releaseTile(k, e.getValue());
+                    return true;
                 }
-                EXPIRE.remove(k);
-            } else {
-                // 超出 L3 环带：等 T2 覆盖后再撤，宽限 GRACE_MS，避免"后面跟着删除"
-                if (!FarTiers.covers(wxm, wzm)) {
-                    long now = System.currentTimeMillis();
-                    Long until = EXPIRE.get(k);
-                    if (until == null) {
-                        EXPIRE.put(k, now + GRACE_MS);
-                        return false;
-                    }
-                    if (now < until) {
-                        return false;
-                    }
-                }
-                EXPIRE.remove(k);
+                // 还没满 60s：留着，但**不刷新** SEEN（否则永远删不掉）
+                return false;
             }
-            TileMesh old = e.getValue();
-            builtCols -= old.loadedCols();
-            old.vb().close();
-            FAILED.remove(k);
+            // 其余情况必须先确认替代层已覆盖：原版真画了这块，或 T2 的 128 tile 已经盖住它
+            if (!vanilla && !FarTiers.coversRect(0, x0, z0, TILE_SIZE)) {
+                // 替代层还没铺好：留着继续画（比留一条天空缝好），1024 区块内算"被看见"
+                SEEN.put(k, now);
+                return false;
+            }
+            releaseTile(k, e.getValue());
             return true;
         });
         int built = 0;
         int attempts = 0;
-        long now = System.currentTimeMillis();
         ensureOrder();
         for (int oi = 0; oi < ORDER.length && built < BUILD_BUDGET_TILES && attempts < MAX_BUILD_ATTEMPTS; oi += 2) {
-            int dx = ORDER[oi];
-            int dz = ORDER[oi + 1];
-            {
-                int tx = centerTX + dx;
-                int tz = centerTZ + dz;
-                // 甜甜圈：已加载区块内交给原版，不建也不画
-                if (isInner(mc, tx, tz)) {
-                    continue;
-                }
-                long key = key(tx, tz);
-                if (TILES.containsKey(key)) {
-                    continue;
-                }
-                Long until = FAILED.get(key);
-                if (until != null && now < until) {
-                    continue;
-                }
-                if (attempts > 0 && System.currentTimeMillis() > deadline) {
-                    return;
-                }
-                attempts++;
-                TileMesh result = build(mc, tx, tz);
-                if (result == null) {
-                    FAILED.put(key, now + 500L);
-                    continue;
-                }
-                FAILED.remove(key);
-                TILES.put(key, result);
-                builtCols += result.loadedCols();
-                built++;
+            int tx = centerTX + ORDER[oi];
+            int tz = centerTZ + ORDER[oi + 1];
+            int x0 = tx * TILE_SIZE;
+            int z0 = tz * TILE_SIZE;
+            // 同一套 Boundary：只铺 world max ≤ b 的 tile（T2 从这条线开始铺，严丝合缝）
+            if (!Boundary.insideSquare(x0, z0, TILE_SIZE, 0, pxi, pzi)) {
+                continue;
             }
+            // 内边界：原版真的画了这块才让位（空壳区块不算）
+            if (vanillaCovers(mc, tx, tz)) {
+                continue;
+            }
+            long key = key(tx, tz);
+            if (TILES.containsKey(key)) {
+                continue;
+            }
+            Long until = FAILED.get(key);
+            if (until != null && now < until) {
+                continue;
+            }
+            if (attempts > 0 && System.currentTimeMillis() > deadline) {
+                return;
+            }
+            attempts++;
+            TileMesh result = build(mc, tx, tz);
+            if (result == null) {
+                FAILED.put(key, now + 500L);
+                continue;
+            }
+            FAILED.remove(key);
+            TILES.put(key, result);
+            builtCols += result.loadedCols();
+            SEEN.put(key, now);
+            built++;
         }
+    }
+
+    /** 释放一块 tile 的 VBO（唯一出口：保证 builtCols / SEEN / EXPIRE / FAILED 同步）。 */
+    private static void releaseTile(long k, TileMesh tile) {
+        builtCols -= tile.loadedCols();
+        tile.vb().close();
+        SEEN.remove(k);
+        EXPIRE.remove(k);
+        FAILED.remove(k);
     }
 
     private static void rebuildTile(Minecraft mc, int tx, int tz) {
@@ -632,8 +643,11 @@ public final class LodRenderer {
 
     /** 每列一个平顶面 + 朝下的邻居侧壁；高度/颜色全部取自真实世界。 */
     private static TileMesh build(Minecraft mc, int tileX, int tileZ) {
-        if (isInner(mc, tileX, tileZ)
-                || fullyInsideViewCircle(mc, tileX * TILE_SIZE, tileZ * TILE_SIZE, TILE_SIZE)) {
+        int px = Mth.floor(mc.player.getX());
+        int pz = Mth.floor(mc.player.getZ());
+        // 边界守卫：ORDER / 重建请求可能已经过期（玩家动过），这块不再归本层就不建
+        if (!Boundary.insideSquare(tileX * TILE_SIZE, tileZ * TILE_SIZE, TILE_SIZE, 0, px, pz)
+                || vanillaCovers(mc, tileX, tileZ)) {
             return null;
         }
         Level level = mc.level;
@@ -663,8 +677,21 @@ public final class LodRenderer {
                 boolean loaded = realChunk(level.getChunkSource(), cx, cz);
                 long region = loaded ? -1L : RegionSampler.sample(mc, wx, wz);
                 if (!loaded && region < 0L) {
-                    // 数据还没齐（区块正在加载 / region 读盘未完成）：整个 tile 先不建。
-                    // 否则会建出一圈缺列，而且之后没有任何事件会自动补这些洞。
+                    // 兜底 1：服务端生成队列里已经有这列（还没落盘）→ 直接用，不用等 region 写盘
+                    long gen = LodGenQueue.dataAt(wx, wz);
+                    int genH = gen >= 0L ? (int) (gen >>> 32) : Integer.MIN_VALUE;
+                    if (genH > level.getMinBuildHeight() + 1) {
+                        heights[idx] = genH;
+                        colors[idx] = ((int) gen & 0x00FFFFFF) | (0x0F << 24);
+                        anyLoaded = true;
+                        if (gx >= 1 && gx <= TILE_SIZE && gz >= 1 && gz <= TILE_SIZE) {
+                            loadedCenterCols++;
+                            regionCols++;
+                            regionCol[(gz - 1) * TILE_SIZE + (gx - 1)] = true;
+                        }
+                        continue;
+                    }
+                    // 兜底 2：留洞继续建（不再整块丢弃），等 region 写盘后由 refillHoles 补
                     if (RegionSampler.isAvailable(mc) && !RegionSampler.isMissing(mc, wx, wz)) {
                         pendingCols++;
                     } else if (RegionSampler.isAvailable(mc)) {
@@ -716,7 +743,9 @@ public final class LodRenderer {
                 }
             }
         }
-        if (!anyLoaded || pendingCols > 0) {
+        // 缺列不再整块丢弃（那样会整块消失、而且之后没人补）：只要中心列有 ≥60% 有数据就建，
+        // 剩下的洞交给 refillHoles（20s 一轮）在数据晚到后补上。
+        if (!anyLoaded || loadedCenterCols * 10 < TILE_SIZE * TILE_SIZE * 6) {
             return null;
         }
         // region 没有光照数据，但光源方块（火把/灯笼）的位置要变成夜景里的光点：
@@ -791,7 +820,7 @@ public final class LodRenderer {
                 mesh.close();
             }
             VertexBuffer.unbind();
-            return new TileMesh(vb, loadedCenterCols, blockHash, regionCols, missingCols);
+            return new TileMesh(vb, loadedCenterCols, blockHash, regionCols, missingCols + pendingCols);
         } finally {
             byteBuffer.close();
         }
@@ -1008,35 +1037,62 @@ public final class LodRenderer {
         return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
     }
 
-    /** 甜甜圈：tile 四角区块都已加载 ⇒ 归原版画；往已加载区多盖一层（32 格），遮住衔接缝。 */
-    static boolean isInner(Minecraft mc, int tx, int tz) {
-        if (mc.level == null) {
+    /**
+     * 内边界判据（唯一）：原版是否**真的**画了这块 32 格 tile。
+     *
+     * 旧判据用 hasChunk（空壳区块也算）并把 tile 外扩 32 格，内边界因此随玩家 mod 32 摆动；
+     * 现在只看两件事：
+     * ① 4 角 + 4 边中点所在区块都是真实 LevelChunk（EmptyLevelChunk 不算）；
+     * ② 整块 tile 的 world max 落在玩家 rd*16 之内（超出渲染距离的缓存区块原版不会画）。
+     * 两条都满足，才允许把这块让给原版（不建 / 释放）。
+     */
+    static boolean vanillaCovers(Minecraft mc, int tx, int tz) {
+        if (mc.level == null || mc.player == null) {
             return false;
         }
-        int m = TILE_SIZE;
-        int x0 = tx * TILE_SIZE - m;
-        int z0 = tz * TILE_SIZE - m;
-        int x1 = tx * TILE_SIZE + TILE_SIZE - 1 + m;
-        int z1 = tz * TILE_SIZE + TILE_SIZE - 1 + m;
-        // hasChunk 为 true 的区块可能只是还在缓存里、已超出客户端渲染距离 ⇒ 原版根本不会画，
-        // 若只按 hasChunk 判定会留一圈永远不补的空洞。必须同时限定在渲染距离内。
-        int rd = mc.options.renderDistance().get();
-        int pcx = Mth.floor(mc.player.getX()) >> 4;
-        int pcz = Mth.floor(mc.player.getZ()) >> 4;
-        int cx0 = x0 >> 4;
-        int cz0 = z0 >> 4;
-        int cx1 = x1 >> 4;
-        int cz1 = z1 >> 4;
-        if (cx0 < pcx - rd || cx1 > pcx + rd || cz0 < pcz - rd || cz1 > pcz + rd) {
+        int x0 = tx * TILE_SIZE;
+        int z0 = tz * TILE_SIZE;
+        int x1 = x0 + TILE_SIZE - 1;
+        int z1 = z0 + TILE_SIZE - 1;
+        int px = Mth.floor(mc.player.getX());
+        int pz = Mth.floor(mc.player.getZ());
+        int rd = mc.options.renderDistance().get() * 16;
+        // ② 整块都在 rd*16 之内（按 world max 到玩家的距离算）
+        if (Math.max(Math.abs(x0 - px), Math.abs(x1 - px)) > rd
+                || Math.max(Math.abs(z0 - pz), Math.abs(z1 - pz)) > rd) {
             return false;
         }
         var source = mc.level.getChunkSource();
-        // hasChunk 对"空壳区块"也返回 true（客户端占位、数据还没到），这种区块原版什么都不会画。
-        // 必须用 getChunkNow 拿到真实 LevelChunk，并把 EmptyLevelChunk 排除掉。
-        return realChunk(source, cx0, cz0)
-                && realChunk(source, cx0, cz1)
-                && realChunk(source, cx1, cz0)
-                && realChunk(source, cx1, cz1);
+        int mx = x0 + TILE_SIZE / 2;
+        int mz = z0 + TILE_SIZE / 2;
+        // ① 4 角 + 4 边中点：任一处只是空壳区块，原版就是空洞，不能让位
+        return realChunk(source, x0 >> 4, z0 >> 4)
+                && realChunk(source, x1 >> 4, z0 >> 4)
+                && realChunk(source, x0 >> 4, z1 >> 4)
+                && realChunk(source, x1 >> 4, z1 >> 4)
+                && realChunk(source, mx >> 4, z0 >> 4)
+                && realChunk(source, mx >> 4, z1 >> 4)
+                && realChunk(source, x0 >> 4, mz >> 4)
+                && realChunk(source, x1 >> 4, mz >> 4);
+    }
+
+    /**
+     * 这块矩形（边长 size，格）是否已经被本层的 32 格 tile 完全覆盖。
+     * 用来给 T2 的"让位"做替代层确认：128 tile → 查 4×4 个 tile 都在 TILES 里。
+     */
+    static boolean coversRect(int wx, int wz, int size) {
+        int tx0 = Math.floorDiv(wx, TILE_SIZE);
+        int tx1 = Math.floorDiv(wx + size - 1, TILE_SIZE);
+        int tz0 = Math.floorDiv(wz, TILE_SIZE);
+        int tz1 = Math.floorDiv(wz + size - 1, TILE_SIZE);
+        for (int tx = tx0; tx <= tx1; tx++) {
+            for (int tz = tz0; tz <= tz1; tz++) {
+                if (!TILES.containsKey(key(tx, tz))) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     static boolean realChunk(net.minecraft.world.level.chunk.ChunkSource source, int cx, int cz) {

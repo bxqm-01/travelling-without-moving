@@ -52,11 +52,6 @@ public final class FarTiers {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
     private static long lastLog;
     private static long lastFarBuild;
-    /** 移动节流：玩家动过之后 1.5s 内只铺近带（毛笔式扩散）。 */
-    private static int lastMovePx = Integer.MIN_VALUE;
-    private static int lastMovePz = Integer.MIN_VALUE;
-    private static long lastMoveAt;
-    private static boolean MOVING;
     /** 生成线程写、渲染线程读：数据更新过的 tile，下次 ensure 时重建。 */
     @SuppressWarnings("unchecked")
     private static final java.util.Set<Long>[] DIRTY = (java.util.Set<Long>[]) new java.util.Set[]{
@@ -79,27 +74,35 @@ public final class FarTiers {
         }
     }
 
-    /** L3 结束时调用一次，把 T2 起点接上（L3 终点 = 视距+8 区块）。 */
+    /** L3 结束时调用一次，把 T2 起点接上（L3 终点 = Boundary 的边界 0 = 768 格，世界对齐）。 */
     static void configure(int l3EndBlocks) {
         init();
-        TIERS[0] = new Tier(4, 128, l3EndBlocks, 1024, "T2");
-        TIERS[1] = new Tier(8, 256, 1024, 2048, "T3");
-        TIERS[2] = new Tier(128, 1024, 2048, 8192, "L4");
+        TIERS[0] = new Tier(4, 128, l3EndBlocks, Boundary.EDGE_T2_T3, "T2");
+        TIERS[1] = new Tier(8, 256, Boundary.EDGE_T2_T3, Boundary.EDGE_T3_L4, "T3");
+        TIERS[2] = new Tier(128, 1024, Boundary.EDGE_T3_L4, 8192, "L4");
     }
 
-    /** L3 撤块前查：这一格有没有 T2 覆盖（有才允许 L3 降精度）。 */
-    static boolean covers(int wx, int wz) {
-        return covers(0, wx, wz);
-    }
-
-    /** 查某一档有没有覆盖这一格（用于“降精度后再撤”）。 */
-    static boolean covers(int tier, int wx, int wz) {
+    /**
+     * 某一档是否已经完整覆盖这块矩形（边长 size，格）。
+     * 只用于「让位前的替代层确认」：没覆盖住就绝不 close，宁可多画一层。
+     */
+    static boolean coversRect(int tier, int wx, int wz, int size) {
         if (!inited || tier < 0 || tier >= TIERS.length || TIERS[tier] == null) {
             return false;
         }
         int tile = TIERS[tier].tile();
-        long key = ((long) Math.floorDiv(wx, tile) << 32) ^ (Math.floorDiv(wz, tile) & 0xFFFFFFFFL);
-        return MAPS[tier].containsKey(key);
+        int tx0 = Math.floorDiv(wx, tile);
+        int tx1 = Math.floorDiv(wx + size - 1, tile);
+        int tz0 = Math.floorDiv(wz, tile);
+        int tz1 = Math.floorDiv(wz + size - 1, tile);
+        for (int tx = tx0; tx <= tx1; tx++) {
+            for (int tz = tz0; tz <= tz1; tz++) {
+                if (!MAPS[tier].containsKey(((long) tx << 32) ^ (tz & 0xFFFFFFFFL))) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /** 由服务端生成队列调用：这一格的数据变了，把覆盖它的各档 tile 标脏。 */
@@ -160,13 +163,6 @@ public final class FarTiers {
 
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
-        long nowMove = System.currentTimeMillis();
-        if (px != lastMovePx || pz != lastMovePz) {
-            lastMovePx = px;
-            lastMovePz = pz;
-            lastMoveAt = nowMove;
-        }
-        MOVING = nowMove - lastMoveAt < 1500L;
         for (int i = 0; i < 3; i++) {
             ensure(mc, i, px, pz);
         }
@@ -252,44 +248,56 @@ public final class FarTiers {
         }
     }
 
-    private static void ensure(Minecraft mc, int tier, int px, int pz) {        Tier t = TIERS[tier];
+    private static void ensure(Minecraft mc, int tier, int px, int pz) {
+        Tier t = TIERS[tier];
         int tile = t.tile();
         int cx = Math.floorDiv(px, tile);
         int cz = Math.floorDiv(pz, tile);
-        if (CENTER[tier * 2] != cx || CENTER[tier * 2 + 1] != cz) {
-            CENTER[tier * 2] = cx;
-            CENTER[tier * 2 + 1] = cz;
+        CENTER[tier * 2] = cx;
+        CENTER[tier * 2 + 1] = cz;
+        // 本层负责的方形环 = 外边界方形内、内边界方形外。两层共用同一条世界对齐的线，
+        // 玩家移动时整条边界一起跳 128/256/1024 格，相邻两层的交线永远重合。
+        int ix0;
+        int ix1;
+        int iz0;
+        int iz1;
+        if (tier + 1 < TIERS.length) {
+            ix0 = Math.floorDiv(Boundary.lo(tier + 1, px), tile) - cx;
+            ix1 = Math.floorDiv(Boundary.hi(tier + 1, px) - 1, tile) - cx;
+            iz0 = Math.floorDiv(Boundary.lo(tier + 1, pz), tile) - cz;
+            iz1 = Math.floorDiv(Boundary.hi(tier + 1, pz) - 1, tile) - cz;
+        } else {
+            // 最外档没有更外一层：以 endBlocks 为最外圈
+            int r = Math.max(1, (t.endBlocks() + tile - 1) / tile);
+            ix0 = -r;
+            ix1 = r;
+            iz0 = -r;
+            iz1 = r;
         }
-        int rEnd = (t.endBlocks() + tile - 1) / tile;
-        int rStart = t.startBlocks() / tile;
         List<int[]> order = new ArrayList<>();
-        for (int dz = -rEnd; dz <= rEnd; dz++) {
-            for (int dx = -rEnd; dx <= rEnd; dx++) {
-                int d2 = dx * dx + dz * dz;
-                if (d2 >= rStart * rStart && d2 <= rEnd * rEnd) {
-                    order.add(new int[]{dx, dz, d2});
-                }
+        for (int dz = iz0; dz <= iz1; dz++) {
+            for (int dx = ix0; dx <= ix1; dx++) {
+                order.add(new int[]{dx, dz, dx * dx + dz * dz});
             }
         }
         order.sort(java.util.Comparator.comparingInt(p -> p[2]));
         int built = 0;
         long deadline = System.currentTimeMillis() + 8L;
         for (int[] p : order) {
-            if (built >= 1 || System.currentTimeMillis() > deadline) {                break;
+            if (built >= 1 || System.currentTimeMillis() > deadline) {
+                break;
             }
             int tx = cx + p[0];
             int tz = cz + p[1];
-            int cxb = tx * tile + tile / 2;
-            int czb = tz * tile + tile / 2;
-            int cheb = Math.max(Math.abs(cxb - px), Math.abs(czb - pz));
-            if (cheb - tile / 2 < t.startBlocks()) {
-                continue; // 本块会压进 L2/原版方形范围：交给近层，避免三层叠加
+            int x0 = tx * tile;
+            int z0 = tz * tile;
+            // 内边界（与近层共享 Boundary）：整块落在内层方形里 ⇒ 内层负责，不建
+            if (LodRenderer.fullyInsideViewCircle(mc, x0, z0, tile)) {
+                continue;
             }
-            if (MOVING && cheb > t.startBlocks() + 2 * tile) {
-                continue; // 快速移动时只补近带，远处等停下来再铺（避免移动时网格与上传挤爆帧）
-            }
-            if (LodRenderer.fullyInsideViewCircle(mc, tx * tile, tz * tile, tile)) {
-                continue; // 玩家靠近后这块已进入 L3/原版范围，不再画
+            // 外边界：超出本层方形 ⇒ 下一层负责
+            if (tier + 1 < TIERS.length && !Boundary.insideSquare(x0, z0, tile, tier + 1, px, pz)) {
+                continue;
             }
             long key = ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
             if (DIRTY[tier].remove(key)) {
@@ -299,7 +307,7 @@ public final class FarTiers {
                     DIRTY[tier].add(key); // 一 tile 要 64 个区块才填满：合并短时间内的重复标脏
                     continue;
                 }
-                TileMesh fresh = build(mc, t, tx, tz);
+                TileMesh fresh = build(mc, tier, tx, tz);
                 if (fresh == null) {
                     DIRTY[tier].add(key); // 数据没齐：留着脏标记，等下次
                     continue;
@@ -328,7 +336,7 @@ public final class FarTiers {
             if (System.currentTimeMillis() - lastFarBuild < 150L) {
                 break; // 远景建 mesh 很贵：全局每 150ms 最多一块，避免每帧卡住渲染线程
             }
-            TileMesh mesh = build(mc, t, tx, tz);
+            TileMesh mesh = build(mc, tier, tx, tz);
             lastFarBuild = System.currentTimeMillis();
             if (mesh == null) {
                 FAILED[tier].put(key, System.currentTimeMillis() + 1000L);
@@ -339,43 +347,78 @@ public final class FarTiers {
             LASTBUILD[tier].put(key, System.currentTimeMillis());
             built++;
         }
-        // 卸载规则：只有「超出 256 区块」且「60 秒没被看到」才释放；
-        // 靠近玩家的 tile 必须让位给原版（这不是卸载，是让位）。
+        // 卸载/让位：只有「超出 1024 区块（16384 格）且 60s 没被看见」才真删；
+        // 靠近玩家、或超出本层方形，都只是让位 —— 且必须替代层已覆盖才 close。
         long sweepNow = System.currentTimeMillis();
         MAPS[tier].entrySet().removeIf(e -> {
             long k = e.getKey();
             int tx = (int) (k >> 32);
             int tz = (int) k;
-            int cxb = tx * tile + tile / 2;
-            int czb = tz * tile + tile / 2;
+            int x0 = tx * tile;
+            int z0 = tz * tile;
+            int cxb = x0 + tile / 2;
+            int czb = z0 + tile / 2;
             int cheb = Math.max(Math.abs(cxb - px), Math.abs(czb - pz));
-            boolean tooNear = cheb - tile / 2 < t.startBlocks(); // 方形判距：与 L2/原版方形对齐
-            boolean beyondOwn = cheb > t.endBlocks();
-            boolean coveredByCoarser = tier + 1 < TIERS.length && TIERS[tier + 1] != null
-                    && covers(tier + 1, cxb, czb);
-            boolean beyond1024 = cheb > 1024 * 16; // 只有超出 1024 区块才真正删除（用户规则）
+            // 同一套 Boundary：整块在内边界方形外、且在本层外边界方形内 ⇒ 本层负责
+            boolean inInner = Boundary.insideSquare(x0, z0, tile, tier, px, pz);
+            boolean inOuter = tier + 1 >= TIERS.length
+                    ? cheb <= t.endBlocks()
+                    : Boundary.insideSquare(x0, z0, tile, tier + 1, px, pz);
+            if (!inInner && inOuter) {
+                LASTSEEN[tier].put(k, sweepNow); // 保留，顺带刷新"被看见"时间
+                return false;
+            }
             Long seen = LASTSEEN[tier].get(k);
-            boolean cold = seen != null && sweepNow - seen > 60_000L;
-            if (tooNear || (beyondOwn && coveredByCoarser) || (beyond1024 && cold)) {
-                e.getValue().vb().close();
-                LASTSEEN[tier].remove(k);
-                LASTBUILD[tier].remove(k);
+            boolean cold = seen == null || sweepNow - seen > 60_000L;
+            if (cheb > 1024 * 16 && cold) {
+                releaseFar(tier, k, e.getValue());
                 return true;
             }
-            return false;
+            // 让位：内层（inInner）或下一层（!inOuter）必须已经覆盖，否则留着继续画
+            boolean replaced;
+            if (inInner) {
+                replaced = tier == 0
+                        ? LodRenderer.coversRect(x0, z0, tile)
+                        : coversRect(tier - 1, x0, z0, tile);
+            } else {
+                replaced = tier + 1 < TIERS.length && coversRect(tier + 1, x0, z0, tile);
+            }
+            if (!replaced) {
+                return false;
+            }
+            releaseFar(tier, k, e.getValue());
+            return true;
         });
     }
 
-    private static TileMesh build(Minecraft mc, Tier t, int tx, int tz) {
+    /** 释放远档 tile 的 VBO（唯一出口：三个 map 一起清，避免状态残留）。 */
+    private static void releaseFar(int tier, long k, TileMesh tile) {
+        tile.vb().close();
+        LASTSEEN[tier].remove(k);
+        LASTBUILD[tier].remove(k);
+        FAILED[tier].remove(k);
+    }
+
+    private static TileMesh build(Minecraft mc, int tier, int tx, int tz) {
+        Tier t = TIERS[tier];
         int cell = t.cell();
         int cells = t.tile() / cell;
         int width = cells + 2;
+        int x0 = tx * t.tile();
+        int z0 = tz * t.tile();
+        int px = Mth.floor(mc.player.getX());
+        int pz = Mth.floor(mc.player.getZ());
+        // 边界守卫：这块已经不属于本层（玩家动过 / 脏标记过期）就不建
+        if (LodRenderer.fullyInsideViewCircle(mc, x0, z0, t.tile())) {
+            return null;
+        }
+        if (tier + 1 < TIERS.length && !Boundary.insideSquare(x0, z0, t.tile(), tier + 1, px, pz)) {
+            return null;
+        }
         int[] heights = new int[width * width];
         int[] colors = new int[width * width];
         boolean any = false;
         int missingInner = 0;
-        int x0 = tx * t.tile();
-        int z0 = tz * t.tile();
         for (int gz = 0; gz < width; gz++) {
             for (int gx = 0; gx < width; gx++) {
                 int wx = x0 + (gx - 1) * cell + cell / 2;
