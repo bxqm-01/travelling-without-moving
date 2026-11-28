@@ -140,13 +140,14 @@ public final class LodRuntime {
             }
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // AFTER_SKY 阶段 event.getModelViewMatrix() 不含相机旋转（症状：只朝北正确，
-                // 抬头/低头整层掀起/下沉，转向侧面对着看会摊成一条线）。
-                // 直接由相机朝向重建 view = R⁻¹ · T(-cam)，与旧路径在 AFTER_SOLID_BLOCKS 拿到的矩阵等价。
-                final org.joml.Quaternionf invRot =
-                        new org.joml.Quaternionf(event.getCamera().rotation()).conjugate();
-                final Matrix4f mv = new Matrix4f().rotation(invRot);
-                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
+                // AFTER_SKY 的事件矩阵既不含相机旋转，也不能依赖 Camera.rotation() 的时序。
+                // 直接用相机位置/朝向/up 构造 world→view（JOML lookAt），与旧路径等价。
+                final org.joml.Vector3f look = event.getCamera().getLookVector();
+                final org.joml.Vector3f up = event.getCamera().getUpVector();
+                final Matrix4f mv = new Matrix4f().lookAt(
+                        (float) cam.x, (float) cam.y, (float) cam.z,
+                        (float) cam.x + look.x, (float) cam.y + look.y, (float) cam.z + look.z,
+                        up.x, up.y, up.z);
                 final Matrix4f bob = viewBobbing(event);
                 if (bob != null) {
                     mv.set(bob.mul(mv)); // 原版把 bob 左乘进 view：mv = B · (R · T(-cam))
