@@ -206,8 +206,10 @@ public final class LodGenQueue {
         Map<Long, Long> target = near ? GEN2 : GEN;
         for (int cz = 0; cz < 16; cz += step) {
             for (int cx = 0; cx < 16; cx += step) {
-                int lx = cx + step / 2;
-                int lz = cz + step / 2;
+                // 必须采 cell 的左上角（偶数坐标），与 cellKey 的 x>>shift 对齐；
+                // 采 step/2 偏移会让每个 cell 的值落到前一个 key 上，查表时整片错位一格。
+                int lx = cx;
+                int lz = cz;
                 int h = lc.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
                 if (h <= minY + 1) {
                     continue;
@@ -331,8 +333,8 @@ public final class LodGenQueue {
         return cellKey(x, z, 3);
     }
 
-    /** 诊断：GEN 数据在画面里染成品红(近场)/青色(远场)，用于判断棋盘格来自哪条数据源。 */
-    public static final boolean DEBUG_TINT = true;
+    /** 诊断开关：GEN 数据染色（已关闭）。 */
+    public static final boolean DEBUG_TINT = false;
 
     public static long dataAt(int x, int z) {
         Long fine = GEN2.get(cellKey(x, z, 1));
