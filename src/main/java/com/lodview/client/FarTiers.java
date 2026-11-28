@@ -92,7 +92,7 @@ public final class FarTiers {
      */
     private static boolean innerCovers(Minecraft mc, int tier, int x0, int z0, int tile, int px, int pz) {
         if (tier == 0) {
-            return LodLayout.insideL2Circle(x0, z0, tile, px, pz);
+            return LodLayout.insideL2Circle(x0, z0, tile, px, pz, LodRenderer.l3EdgeBlocks());
         }
         return LodRenderer.fullyInsideViewCircle(mc, x0, z0, tile);
     }
@@ -437,7 +437,7 @@ public final class FarTiers {
                 int idx = gz * width + gx;
                 boolean inner = gx >= 1 && gx <= cells && gz >= 1 && gz <= cells;
                 // T2 与 L2 的圆形内边界逐格互补：圆内的列交给 L2，避免两层在同一高度重复画（z-fight）。
-                if (tier == 0 && LodLayout.insideL2Blocks(wx, wz, px, pz)) {
+                if (tier == 0 && LodLayout.insideL2Blocks(wx, wz, px, pz, LodRenderer.l3EdgeBlocks())) {
                     heights[idx] = Integer.MIN_VALUE;
                     continue;
                 }

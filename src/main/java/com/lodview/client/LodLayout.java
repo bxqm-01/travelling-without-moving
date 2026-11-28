@@ -24,16 +24,16 @@ public final class LodLayout {
     private LodLayout() {
     }
 
-    /** L2 圆形外边界：tile 中心到玩家 ≤ 768 格。 */
-    public static boolean insideL2(int tx, int tz, int px, int pz) {
+    /** L2 圆形外边界：tile 中心到玩家 ≤ radiusBlocks 格。 */
+    public static boolean insideL2(int tx, int tz, int px, int pz, int radiusBlocks) {
         long dx = (long) tx * TILE + TILE / 2 - px;
         long dz = (long) tz * TILE + TILE / 2 - pz;
-        return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+        return dx * dx + dz * dz <= (long) radiusBlocks * radiusBlocks;
     }
 
     /** 整块矩形（4 个角）是否都落在 L2 圆内——T2 的内边界用它，避免圆-方之间留下三角空。 */
-    public static boolean insideL2Circle(int x0, int z0, int size, int px, int pz) {
-        long r2 = (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+    public static boolean insideL2Circle(int x0, int z0, int size, int px, int pz, int radiusBlocks) {
+        long r2 = (long) radiusBlocks * radiusBlocks;
         return cornerInside(x0, z0, px, pz, r2)
                 && cornerInside(x0 + size, z0, px, pz, r2)
                 && cornerInside(x0, z0 + size, px, pz, r2)
@@ -47,25 +47,25 @@ public final class LodLayout {
     }
 
     /** 单列是否落在 L2 圆内（FarTiers 逐格跳过，避免与 L2 重复几何 z-fight）。 */
-    public static boolean insideL2Blocks(int x, int z, int px, int pz) {
+    public static boolean insideL2Blocks(int x, int z, int px, int pz, int radiusBlocks) {
         long dx = x - px;
         long dz = z - pz;
-        return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+        return dx * dx + dz * dz <= (long) radiusBlocks * radiusBlocks;
     }
 
     /**
-     * tile 矩形是否与 L2 圆相交（最近点距离 ≤ 768）。
+     * tile 矩形是否与 L2 圆相交（最近点距离 ≤ radiusBlocks）。
      * 选中用它、逐列再用 insideL2Blocks 裁——这样 L2 与 T2 的边界落在同一列上，
      * 不会再出现「tile 中心在外、圆内那几列谁都不画」的弧形空带。
      */
-    public static boolean l2Touches(int tx, int tz, int px, int pz) {
+    public static boolean l2Touches(int tx, int tz, int px, int pz, int radiusBlocks) {
         int x0 = tx * TILE;
         int z0 = tz * TILE;
         int nx = Math.max(x0, Math.min(px, x0 + TILE - 1));
         int nz = Math.max(z0, Math.min(pz, z0 + TILE - 1));
         long dx = nx - px;
         long dz = nz - pz;
-        return dx * dx + dz * dz <= (long) L2_RADIUS_BLOCKS * L2_RADIUS_BLOCKS;
+        return dx * dx + dz * dz <= (long) radiusBlocks * radiusBlocks;
     }
 
     /**
