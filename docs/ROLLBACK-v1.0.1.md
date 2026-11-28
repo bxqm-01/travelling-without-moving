@@ -8,6 +8,7 @@
 | 1.0.1-beta | `build/libs/lodview-1.0.1-beta.jar` | 107059 | v2：LodStore/TilePipeline/RenderBackend，F9 切换 |
 
 - 1.0.0 SHA256：`7A81ACB4FEDF38AFDA8449628FDCE1F0956B67E00E7BCBA396F4671E3E765576`
+- 1.0.0 的 `META-INF/neoforge.mods.toml` 实测：`modId="lodview"`、`version="1.0.0"`（回滚后可用 HUD/日志核对）
 - 实例 mods：`D:\deepseekH\新建文件夹\versions\Rapid Optimization\mods\`（同 modId `lodview`，**只能放一个**）
 
 ## 2. 从 1.0.1-beta 回滚到 1.0.0
