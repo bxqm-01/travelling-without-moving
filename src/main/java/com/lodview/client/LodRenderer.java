@@ -642,6 +642,8 @@ public final class LodRenderer {
     }
 
     /** 每列一个平顶面 + 朝下的邻居侧壁；高度/颜色全部取自真实世界。 */
+    private static final java.util.Set<Long> DUMPED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static TileMesh build(Minecraft mc, int tileX, int tileZ) {
         int px = Mth.floor(mc.player.getX());
         int pz = Mth.floor(mc.player.getZ());
@@ -745,8 +747,23 @@ public final class LodRenderer {
         }
         // 缺列不再整块丢弃（那样会整块消失、而且之后没人补）：只要中心列有 ≥60% 有数据就建，
         // 剩下的洞交给 refillHoles（20s 一轮）在数据晚到后补上。
-        if (!anyLoaded || loadedCenterCols * 10 < TILE_SIZE * TILE_SIZE * 6) {
+        if (!anyLoaded || loadedCenterCols * 10 < TILE_SIZE * TILE_SIZE * 2) {
             return null;
+        }
+        // 诊断：把玩家附近带缺列的 tile 的 32×32 覆盖图打成文本，判断洞是"缺数据"还是"被剔除"
+        if (missingCols > 0 && DUMPED.size() < 4 && DUMPED.add(key(tileX, tileZ))) {
+            int mx = (tileX << 5) + 16;
+            int mz = (tileZ << 5) + 16;
+            if (Math.abs(mx - px) < 128 && Math.abs(mz - pz) < 128) {
+                LOG.info("[LodView] cover tile ({},{}) missing={} pending={}", tileX, tileZ, missingCols, pendingCols);
+                for (int gz = 1; gz <= TILE_SIZE; gz++) {
+                    StringBuilder sb = new StringBuilder(TILE_SIZE);
+                    for (int gx = 1; gx <= TILE_SIZE; gx++) {
+                        sb.append(heights[gz * width + gx] == Integer.MIN_VALUE ? '.' : '#');
+                    }
+                    LOG.info("[LodView] cov|{}", sb);
+                }
+            }
         }
         // region 没有光照数据，但光源方块（火把/灯笼）的位置要变成夜景里的光点：
         // 在 32×32 网格上做一次 2D 光扩散（每格 −1，最大 15），只影响 region 列

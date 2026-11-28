@@ -469,7 +469,7 @@ public final class FarTiers {
                 }
             }
         }
-        if (!any || missingInner > 0) {
+        if (!any) {
             return null;
         }
         ByteBufferBuilder bb = new ByteBufferBuilder(Math.max(65536, cells * cells * 128));
