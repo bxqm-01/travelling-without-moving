@@ -177,13 +177,13 @@ public final class LodRuntime {
         final LodStats stats = rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
         // draw=本帧实际提交/被径向剔除跳过（P5e）；两个计数都由 GlRenderBackend.draw 每帧重置
-        g.drawString(mc.font,
-                "v2 tiles=" + stats.tiles()
-                        + " valid=" + stats.validColumns()
-                        + " interp=" + stats.count(State.INTERP)
-                        + " none=" + stats.count(State.NONE)
-                        + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles(),
-                6, 30, 0xFF66FF99, true);
+        final String line = "v2 tiles=" + stats.tiles()
+                + " valid=" + stats.validColumns()
+                + " interp=" + stats.count(State.INTERP)
+                + " none=" + stats.count(State.NONE)
+                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
+        g.drawString(mc.font, line,
+                g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */

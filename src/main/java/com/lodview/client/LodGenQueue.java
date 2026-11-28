@@ -62,6 +62,7 @@ public final class LodGenQueue {
     private static final Map<Long, Long> GEN = new ConcurrentHashMap<>();
     /** 2 格一列近场数据（≤1024 格）：key=(x>>1,z>>1)，避免 32 格 tile 拿到 8 格粗值。 */
     private static final Map<Long, Long> GEN2 = new ConcurrentHashMap<>();
+    private static final Map<Long, Long> GEN1 = new ConcurrentHashMap<>();
     private static int lastCenterX;
     private static int lastCenterZ;
 
@@ -199,11 +200,12 @@ public final class LodGenQueue {
         int baseX = pos.getMinBlockX();
         int baseZ = pos.getMinBlockZ();
         int minY = level.getMinBuildHeight();
-        // 近场（≤1024 格）2 格采样、远场 8 格；分表存放，避免近处 32 格 tile 用 8 格粗值画出棋盘。
-        boolean near = Math.max(Math.abs(pos.x - lastCenterX), Math.abs(pos.z - lastCenterZ)) <= 64;
-        int step = near ? 2 : 8;
-        int shift = near ? 1 : 3;
-        Map<Long, Long> target = near ? GEN2 : GEN;
+        // 近处（≤24 区块，384 格）1 格采样、中近（≤64 区块）2 格、远场 8 格；
+        // 三张表分开，避免近处 32 格 tile 用粗值画出规则网格。
+        int cheb = Math.max(Math.abs(pos.x - lastCenterX), Math.abs(pos.z - lastCenterZ));
+        int step = cheb <= 24 ? 1 : (cheb <= 64 ? 2 : 8);
+        int shift = cheb <= 24 ? 0 : (cheb <= 64 ? 1 : 3);
+        Map<Long, Long> target = cheb <= 24 ? GEN1 : (cheb <= 64 ? GEN2 : GEN);
         for (int cz = 0; cz < 16; cz += step) {
             for (int cx = 0; cx < 16; cx += step) {
                 // 必须采 cell 的左上角（偶数坐标），与 cellKey 的 x>>shift 对齐；
@@ -324,6 +326,13 @@ public final class LodGenQueue {
                     + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
             return d2 > r2;
         });
+        GEN1.keySet().removeIf(key -> {
+            int x = (int) (key >> 32);
+            int z = (int) (long) key;
+            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+            return d2 > r2;
+        });
     }
 
     private static long cellKey(int x, int z, int shift) {
@@ -338,6 +347,10 @@ public final class LodGenQueue {
     public static final boolean DEBUG_TINT = false;
 
     public static long dataAt(int x, int z) {
+        Long near = GEN1.get(cellKey(x, z, 0));
+        if (near != null) {
+            return DEBUG_TINT ? (near & 0xFFFFFFFF00000000L) | 0xFF00FFL : near;
+        }
         Long fine = GEN2.get(cellKey(x, z, 1));
         if (fine != null) {
             return DEBUG_TINT ? (fine & 0xFFFFFFFF00000000L) | 0xFF00FFL : fine;
@@ -354,6 +367,7 @@ public final class LodGenQueue {
         SEEN.clear();
         GEN.clear();
         GEN2.clear();
+        GEN1.clear();
         READY.clear();
         dropped = 0;
         fast = 0;
@@ -369,7 +383,7 @@ public final class LodGenQueue {
     }
 
     public static String status() {
-        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + (GEN.size() + GEN2.size())
+        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + (GEN.size() + GEN2.size() + GEN1.size())
                 + " done=" + done + " failed=" + failed + " inflight=" + INFLIGHT.get();
     }
 }

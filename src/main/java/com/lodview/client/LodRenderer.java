@@ -422,12 +422,16 @@ public final class LodRenderer {
         for (TileMesh t : TILES.values()) {
             holes += t.missingCols();
         }
-        g.drawString(mc.font, "TWM v" + modVersion() + "  tiles=" + TILES.size() + "/" + tileCount
+        String l1 = "TWM v" + modVersion() + "  tiles=" + TILES.size() + "/" + tileCount
                 + "  cols=" + builtCols + "/" + expectedCols + "  holes=" + holes + "  fill=" + filledTotal
-                + "  shader=" + shader,
-                6, 6, 0xFFFFFF00, true);
-        g.drawString(mc.font, "F8 mode=" + LodSystem.mode + "  (0 all / 1 noL2 / 2 noL3 / 3 none / 4 noComp)",
-                6, 18, 0xFFFFFFFF, true);
+                + "  shader=" + shader;
+        String l2 = "F8 mode=" + LodSystem.mode + " (0 all/1 noL2/2 noL3/3 none/4 noComp)"
+                + "   F10 v2=" + (LodSystem.USE_V2 ? "ON" : "OFF");
+        int x1 = g.guiWidth() - 6 - mc.font.width(l1);
+        int x2 = g.guiWidth() - 6 - mc.font.width(l2);
+        int y2 = g.guiHeight() - 6 - 12;
+        g.drawString(mc.font, l1, x1, y2 - 12, 0xFFFFFF00, true);
+        g.drawString(mc.font, l2, x2, y2, 0xFFFFFFFF, true);
     }
 
     /** 生成队列每写进一列 GEN/GEN2 就标脏，L2 下一帧重建对应 32 格 tile（否则新区域永远是建时的旧值/洞）。 */

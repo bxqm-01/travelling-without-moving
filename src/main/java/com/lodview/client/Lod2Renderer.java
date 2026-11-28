@@ -246,8 +246,10 @@ public final class Lod2Renderer {
                 near++;
             }
         }
-        g.drawString(mc.font, "L2 tex tiles=" + TILES.size() + " cells=" + builtCells + "/" + expectedCells
-                + " near=" + near, 6, 30, 0xFF66FF66, true);
+        String line = "L2 tex tiles=" + TILES.size() + " cells=" + builtCells + "/" + expectedCells
+                + " near=" + near;
+        g.drawString(mc.font, line,
+                g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 4, 0xFF66FF66, true);
     }
 
     private static void clear() {
