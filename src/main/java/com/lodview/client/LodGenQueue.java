@@ -227,17 +227,10 @@ public final class LodGenQueue {
                     fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
                 }
                 int rgb;
-                if (fluid) {
-                    // 水面：和 region 路径同一口径（水深压暗），否则生成区域的水是亮蓝、region 的水是深蓝，
-                    // 两种来源交错就会呈现“一格加载一格不加载”的棋盘。
-                    int floor = lc.getHeight(Heightmap.Types.OCEAN_FLOOR, lx, lz);
-                    rgb = LodRenderer.regionWaterColor(Math.max(0, h - floor));
-                } else {
-                    try {
-                        rgb = LodRenderer.extractColor(level, new BlockPos(x, stateY, z), state) & 0x00FFFFFF;
-                    } catch (Throwable t) {
-                        rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
-                    }
+                try {
+                    rgb = LodRenderer.extractColor(level, new BlockPos(x, stateY, z), state) & 0x00FFFFFF;
+                } catch (Throwable t) {
+                    rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
                 }
                 if (rgb == 0) {
                     continue;
@@ -338,12 +331,19 @@ public final class LodGenQueue {
         return cellKey(x, z, 3);
     }
 
+    /** 诊断：GEN 数据在画面里染成品红(近场)/青色(远场)，用于判断棋盘格来自哪条数据源。 */
+    public static final boolean DEBUG_TINT = true;
+
     public static long dataAt(int x, int z) {
         Long fine = GEN2.get(cellKey(x, z, 1));
         if (fine != null) {
-            return fine;
+            return DEBUG_TINT ? (fine & 0xFFFFFFFF00000000L) | 0xFF00FFL : fine;
         }
-        return GEN.getOrDefault(cellKey(x, z), -1L);
+        Long far = GEN.get(cellKey(x, z));
+        if (far == null) {
+            return -1L;
+        }
+        return DEBUG_TINT ? (far & 0xFFFFFFFF00000000L) | 0x00FFFFL : far;
     }
 
     public static void reset() {
