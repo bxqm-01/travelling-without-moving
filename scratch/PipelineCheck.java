@@ -132,6 +132,9 @@ public final class PipelineCheck {
     }
 
     public static void main(String[] args) {
+        // Windows 控制台默认可能是 GBK：固定按 UTF-8 写 stdout，中文诊断信息才不会乱码。
+        System.setOut(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out),
+                true, java.nio.charset.StandardCharsets.UTF_8));
         ColumnPipeline pipe = new ColumnPipeline();
         String[] cases = {"flat", "step", "cliff", "hole", "grid4", "seam", "empty"};
         for (String c : cases) {
