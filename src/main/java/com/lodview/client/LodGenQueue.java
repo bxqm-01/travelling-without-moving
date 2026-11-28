@@ -226,7 +226,12 @@ public final class LodGenQueue {
                     state = lc.getBlockState(new BlockPos(x, stateY, z));
                     fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
                 }
-                int rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
+                int rgb;
+                try {
+                    rgb = LodRenderer.extractColor(level, new BlockPos(x, stateY, z), state) & 0x00FFFFFF;
+                } catch (Throwable t) {
+                    rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
+                }
                 if (rgb == 0) {
                     continue;
                 }

@@ -912,9 +912,20 @@ public final class LodRenderer {
         return baselineColor(waterColorForDepth(0x3F76E4, depth));
     }
 
+    /** 供生成队列使用：与 L2 相同的贴图平均色×tint；失败回退地图色。 */
+    static int extractColor(Level level, BlockPos pos, BlockState state) {
+        try {
+            int rgb = textureColor(level, pos, state) & 0x00FFFFFF;
+            if (rgb != 0) {
+                return rgb;
+            }
+        } catch (Throwable ignored) {
+        }
+        return state.getMapColor(level, pos).col & 0x00FFFFFF;
+    }
+
     /** 顶面贴图平均色（只统计不透明像素，跳过树叶镂空），再乘上方块的 tint。 */
-    private static int textureColor(Level level, BlockPos pos, BlockState state) {
-        Minecraft mc = Minecraft.getInstance();
+    private static int textureColor(Level level, BlockPos pos, BlockState state) {        Minecraft mc = Minecraft.getInstance();
         BakedModel model = mc.getBlockRenderer().getBlockModel(state);
         List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
         if (quads.isEmpty()) {
