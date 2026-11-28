@@ -172,11 +172,13 @@ public final class LodRuntime {
         }
         final LodStats stats = rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
+        // draw=本帧实际提交/被径向剔除跳过（P5e）；两个计数都由 GlRenderBackend.draw 每帧重置
         g.drawString(mc.font,
                 "v2 tiles=" + stats.tiles()
                         + " valid=" + stats.validColumns()
                         + " interp=" + stats.count(State.INTERP)
-                        + " none=" + stats.count(State.NONE),
+                        + " none=" + stats.count(State.NONE)
+                        + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles(),
                 6, 30, 0xFF66FF99, true);
     }
 

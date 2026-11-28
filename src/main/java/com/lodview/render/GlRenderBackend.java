@@ -21,7 +21,6 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
-import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,17 +54,17 @@ public final class GlRenderBackend implements RenderBackend {
     private static final int VERTEX_BYTES = 16;
 
     /**
-     * 朝向剔除的容差（格）：tile 中心变换到视空间后 z 大于它就认为“在相机背后”。
-     * 取 24 ≈ tile 半对角线（32×√2/2 ≈ 22.6），给视角晃动留一点余量。
+     * 径向剔除探针高度（格）：tile 网格是地形表面，y=80 是地表代表高度。
+     * 判据只用水平半视角，且对垂直偏移只会「多留少剔」——见 {@link RadialCull}。
      */
-    private static final float BEHIND_TOLERANCE = 24.0f;
+    private static final float TILE_PROBE_Y = 80.0f;
 
     private final Map<Long, VertexBuffer> buffers = new HashMap<>();
     /** 已经处理过的 mesh 版本；-1 不记录。空网格也记录，避免每帧重建“什么都不画”的 tile。 */
     private final Map<Long, Integer> versions = new HashMap<>();
-    private final Vector4f probe = new Vector4f();
 
     private int drawnTiles;
+    private int skippedTiles;
     private boolean warnedThread;
 
     // ------------------------------------------------------------------ 上传
@@ -166,6 +165,7 @@ public final class GlRenderBackend implements RenderBackend {
     @Override
     public void draw(FrustumInfo frustum, float partialTick) {
         drawnTiles = 0;
+        skippedTiles = 0;
         if (frustum == null || !requireRenderThread("draw")) {
             return;
         }
@@ -179,7 +179,9 @@ public final class GlRenderBackend implements RenderBackend {
         }
         final Matrix4f view = frustum.view();
         final Matrix4f proj = frustum.projection();
-        final double camY = frustum.camY();
+        final float camX = (float) frustum.camX();
+        final float camY = (float) frustum.camY();
+        final float camZ = (float) frustum.camZ();
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
@@ -191,7 +193,13 @@ public final class GlRenderBackend implements RenderBackend {
         mc.gameRenderer.lightTexture().turnOnLightLayer();
         try {
             for (Map.Entry<Long, VertexBuffer> entry : buffers.entrySet()) {
-                if (behind(view, entry.getKey(), (float) camY)) {
+                final long key = entry.getKey();
+                final int tx = (int) (key >> 32);
+                final int tz = (int) key;
+                // P5e：径向视锥剔除（保守）。近处/背后以外只剔明显偏离视线的 tile。
+                if (RadialCull.culls(tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f,
+                        view, proj, camX, camY, camZ)) {
+                    skippedTiles++;
                     continue;
                 }
                 final VertexBuffer vb = entry.getValue();
@@ -208,23 +216,14 @@ public final class GlRenderBackend implements RenderBackend {
         }
     }
 
-    /**
-     * 朝向剔除：把 tile 中心变换到视空间，z &gt; 容差 ⇒ 相机背后，整块跳过。
-     * 探针高度取<b>相机 y</b> 而不是固定值：俯仰很陡时 y 分量会参与 z，固定高度会把
-     * 高处/地下（y=-60 的深洞）的 tile 判反。
-     * 只做这一种剔除：真正的 AABB 视锥剔除留给后续。
-     */
-    private boolean behind(Matrix4f view, long key, float probeY) {
-        final int tx = (int) (key >> 32);
-        final int tz = (int) key;
-        probe.set(tx * 32.0f + 16.0f, probeY, tz * 32.0f + 16.0f, 1.0f);
-        view.transform(probe);
-        return probe.z > BEHIND_TOLERANCE;
-    }
-
     /** 本帧实际提交的 tile 数（合成器用来判断“有没有东西需要合成”）。 */
     public int drawnTiles() {
         return drawnTiles;
+    }
+
+    /** 本帧被径向剔除跳过的 tile 数（HUD 诊断用）。 */
+    public int skippedTiles() {
+        return skippedTiles;
     }
 
     /** 当前持有的 VBO 数（诊断/HUD 用）。 */
