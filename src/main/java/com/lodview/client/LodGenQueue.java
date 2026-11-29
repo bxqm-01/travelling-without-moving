@@ -49,6 +49,8 @@ public final class LodGenQueue {
     private static final Logger LOG = LoggerFactory.getLogger("LodView");
     private static final ArrayList<ChunkPos> PENDING = new ArrayList<>();
     private static final Set<Long> SEEN = new HashSet<>();
+    /** 每个区块上次抽数的步长（1/2/8）：玩家走近后据此重抽，避免 8 格旧值留在近景。 */
+    private static final Map<Long, Integer> STEP = new ConcurrentHashMap<>();
     private static final AtomicInteger INFLIGHT = new AtomicInteger();
     /** 生成完成、但还没在主线程读过的区块；下个 tick 由服务器线程统一取数据。 */
     private static final java.util.concurrent.ConcurrentLinkedQueue<ChunkPos> READY =
@@ -204,6 +206,7 @@ public final class LodGenQueue {
         // 三张表分开，避免近处 32 格 tile 用粗值画出规则网格。
         int cheb = Math.max(Math.abs(pos.x - lastCenterX), Math.abs(pos.z - lastCenterZ));
         int step = cheb <= 24 ? 1 : (cheb <= 64 ? 2 : 8);
+        STEP.put(ChunkPos.asLong(pos.x, pos.z), step);
         int shift = cheb <= 24 ? 0 : (cheb <= 64 ? 1 : 3);
         Map<Long, Long> target = cheb <= 24 ? GEN1 : (cheb <= 64 ? GEN2 : GEN);
         for (int cz = 0; cz < 16; cz += step) {
@@ -249,6 +252,8 @@ public final class LodGenQueue {
                 extractWrites++;
             }
         }
+        // 数据变了：让对应 tile 重读（否则 8 格旧值看起来永远不变）。
+        com.lodview.render.LodRuntime.chunkLoaded(pos.x, pos.z);
     }
 
     /** GEN 取色：优先贴图平均色×tint（与 region/L2 一致），取不到才退回地图色。 */
@@ -264,6 +269,19 @@ public final class LodGenQueue {
         }
         int c = state.getMapColor(level, new BlockPos(x, y, z)).col & 0x00FFFFFF;
         return c == 0 ? 0x6A8F5A : c;
+    }
+
+    /** 丢掉某个区块已抽的全部列（GEN/GEN2/GEN1），用于“走近后重抽更细”。 */
+    private static void dropChunkData(int cx, int cz) {
+        int bx = cx << 4;
+        int bz = cz << 4;
+        for (int x = bx; x < bx + 16; x++) {
+            for (int z = bz; z < bz + 16; z++) {
+                GEN.remove(cellKey(x, z, 3));
+                GEN2.remove(cellKey(x, z, 1));
+                GEN1.remove(cellKey(x, z, 0));
+            }
+        }
     }
 
     private static void refill(ChunkPos center) {
@@ -282,9 +300,22 @@ public final class LodGenQueue {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) < skipChunks()) {
                         continue;
                     }
-                    if (!SEEN.add(ChunkPos.asLong(cx, cz))) {
+                    final long key = ChunkPos.asLong(cx, cz);
+                    final int desired = ring <= 24 ? 1 : (ring <= 64 ? 2 : 8);
+                    if (!SEEN.add(key)) {
+                        // 走近了但表里还是粗采样：丢掉这份数据、重新排队，按更细步长再抽一次。
+                        Integer old = STEP.get(key);
+                        if (old != null && old > desired) {
+                            dropChunkData(cx, cz);
+                            STEP.remove(key);
+                            PENDING.add(new ChunkPos(cx, cz));
+                            if (++added >= REFILL_CAP) {
+                                return;
+                            }
+                        }
                         continue;
                     }
+                    STEP.put(key, desired);
                     PENDING.add(new ChunkPos(cx, cz));
                     if (++added >= REFILL_CAP) {
                         return;
@@ -384,6 +415,7 @@ public final class LodGenQueue {
     public static void reset() {
         PENDING.clear();
         SEEN.clear();
+        STEP.clear();
         GEN.clear();
         GEN2.clear();
         GEN1.clear();
