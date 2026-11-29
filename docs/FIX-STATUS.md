@@ -108,3 +108,10 @@
   于是它停在默认 0，光照查到别的纹理 ⇒ 几何正常画出（帧率反而更高）但整片发黑。
 - 修法：arena 的 draw 改走 shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, view, proj, mc.getWindow())，
   再补 DepthA/DepthB，最后 apply()。属性布局/缓冲类型都不用改。
+## 1.2.46：P0 观测（HUD + 首次绘制日志 + BENCH）
+
+- HUD 追加 rena=已用/总量MB 与 job=构建中/待上传：把内存与 worker 队列变成可读数。
+- 首次成功画出 tile 时打一行 [LodView] first draw ok: tiles=… drawn=… arena=…MB/…MB，
+  用于确认 arena 路径真的在跑（而不是退回旧路径还“看着正常”）。
+- 新增 docs/BENCH.md：记录表 + 取数步骤 + 判读规则（job 堆积、arena 增长、draw 差距）。
+- 只改观测，不动数据/绘制；六份 scratch 检查仍全 PASS。

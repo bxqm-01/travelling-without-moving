@@ -126,6 +126,8 @@ public final class LodRuntime {
     /** F12 洞取证节流。 */
     private int holeTick;
     private int tickCounter;
+    /** 只在第一次成功画出 tile 时打一行日志（P0 观测：确认 arena/平铺路径真的在跑）。 */
+    private boolean firstDrawLogged;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -243,7 +245,9 @@ public final class LodRuntime {
                 + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                 + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE)
                 + " boost=" + MeshOptions.LIGHT_BOOST
-                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
+                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + " arena=" + mb(rt.backend.usedBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
+                + " job=" + rt.building.size() + "/" + rt.meshResults.size();
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }
@@ -657,6 +661,12 @@ public final class LodRuntime {
 
     private void render(FrustumInfo frustum) {
         backend.draw(frustum, 1.0f);
+        if (!firstDrawLogged && backend.drawnTiles() > 0) {
+            firstDrawLogged = true;
+            LOG.info("[LodView] first draw ok: tiles={} drawn={} arena={}MB/{}MB",
+                    backend.tileCount(), backend.drawnTiles(),
+                    backend.usedBytes() / 1048576, backend.capacityBytes() / 1048576);
+        }
     }
 
     // ------------------------------------------------------------------ 相机辅助
@@ -813,5 +823,9 @@ public final class LodRuntime {
         } catch (Throwable ignored) {
             // shutdown 自己已经兜底
         }
+    }
+    /** HUD 用的 MB 显示（一位小数）。 */
+    private static String mb(int bytes) {
+        return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
     }
 }
