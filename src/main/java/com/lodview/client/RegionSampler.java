@@ -159,10 +159,10 @@ public final class RegionSampler {
         int h = minY + relH;
         int rgb;
         if (water) {
-            rgb = LodRenderer.regionWaterColor(Math.max(1, depth));
+            rgb = regionWaterColor(Math.max(1, depth));
         } else {
             BlockState state = Block.stateById(stateId);
-            rgb = LodRenderer.colorForRegion(state);
+            rgb = colorForRegion(state);
         }
         if (DBG.getAndIncrement() < 8) {
             BlockState dbgState = Block.stateById(stateId);
@@ -174,6 +174,22 @@ public final class RegionSampler {
         // 不能直接让调用方 region & 2 判断——那会撞上 rgb 的蓝通道最低位，导致整片变亮
         long emissive = (col & 2L) != 0L ? (1L << 24) : 0L;
         return ((long) h << 32) | emissive | (rgb & 0x00FFFFFFL);
+    }
+
+    /** 深水压暗（与旧 LodRenderer 一致，保证 region 与 GEN 水面同色系）。 */
+    private static int regionWaterColor(int depth) {
+        float f = 0.45f + 0.15f * (float) Math.exp(-depth / 10.0);
+        int r = (int) (0x3F * f);
+        int g = (int) (0x76 * f);
+        int b = (int) (0xE4 * f);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    /** 无贴图色可用时的兜底：地图色；地图色为 0（玻璃/空气等）用中灰。 */
+    private static int colorForRegion(BlockState state) {
+        int c = state.getMapColor(net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
+                net.minecraft.core.BlockPos.ZERO).col & 0x00FFFFFF;
+        return c == 0 ? 0x808080 : c;
     }
 
     private static long[] chunk(int cx, int cz) {

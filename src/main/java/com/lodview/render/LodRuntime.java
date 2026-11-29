@@ -75,30 +75,14 @@ public final class LodRuntime {
     /** 超出「当前半径 + 4」的 VBO 直接释放，避免跑图后显存只增不减。 */
     private static final int EVICT_MARGIN_TILES = 4;
 
-    /** 生效开关：由 {@code LodSystem.applyMode()} 维护（USE_V2 && mode 不是 2/3）。 */
+    /** 生效开关：v2 是唯一路径，保留它只用于“异常后自关断”。 */
     public static boolean enabled = false;
+
+    /** 唯一的调试开关（F12）：只在为 true 时画右下角那一行 HUD。 */
+    public static volatile boolean debugHud = false;
 
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
-    /** F7 诊断：0=事件矩阵 1=JOML lookAt 2=事件矩阵、bob 放回投影（默认，实测正确）3=只平移。 */
-    public static volatile int VIEW_MODE = 2;
-
-    public static void cycleViewMode() {
-        VIEW_MODE = (VIEW_MODE + 1) % 4;
-        System.out.println("[LodView] view mode = " + VIEW_MODE);
-    }
-
-    /** 自检：相机正前方 100 格的 NDC 与相机 yaw/pitch（F3 HUD 显示）。 */
-    private static volatile float DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH;
-    private static volatile float DBG_M00, DBG_M02, DBG_M20, DBG_M22;
-    private static volatile float DBG_E, DBG_W, DBG_N, DBG_S;
-
-    /** 世界点投影后的 NDC x（镜像自检：面北时 +X 应得正、-X 应得负）。 */
-    private static float ndcX(Matrix4f proj, Matrix4f mv, double x, double y, double z) {
-        final org.joml.Vector4f p = new org.joml.Vector4f((float) x, (float) y, (float) z, 1.0f)
-                .mul(new Matrix4f(proj).mul(mv));
-        return p.w == 0.0f ? Float.NaN : p.x / p.w;
-    }
 
     private final MapLodStore store = new MapLodStore();
     private final ColumnPipeline pipeline = new ColumnPipeline();
@@ -122,7 +106,7 @@ public final class LodRuntime {
 
     /** 客户端 tick：mc.level 为 null 时清空并退出；任何异常都关掉 v2 而不是每帧刷屏。 */
     public static void onClientTick(ClientTickEvent.Post event) {
-        if (!LodSystem.USE_V2 || !enabled) {
+        if (!enabled) {
             return;
         }
         final Minecraft mc = Minecraft.getInstance();
@@ -149,7 +133,7 @@ public final class LodRuntime {
 
     /** AFTER_SKY：先开合成 pass，再画 v2，最后把主 framebuffer 绑回来。 */
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (!LodSystem.USE_V2 || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             return;
         }
         final LodRuntime rt = instance;
@@ -165,53 +149,14 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                final org.joml.Vector3f look = event.getCamera().getLookVector();
                 // 与旧路径（已验证可用）完全同一条：AFTER_SOLID 的事件矩阵已含相机旋转，
                 // 只补一层 translate(-cam) 就得到相机相对视图。
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
                 final Matrix4f bob = viewBobbing(event);
-                if (bob != null && VIEW_MODE != 2) {
-                    mv.set(bob.mul(mv)); // 原版把 bob 左乘进 view：mv = B · (R · T(-cam))
-                }
-                // F7 诊断：切换四种视图源，逐一排除“矩阵没进 shader / 顶点空间错位”。
-                switch (VIEW_MODE) {
-                    case 1 -> mv.set(new Matrix4f().lookAt(
-                            (float) cam.x, (float) cam.y, (float) cam.z,
-                            (float) (cam.x + look.x), (float) (cam.y + look.y), (float) (cam.z + look.z),
-                            0.0f, 1.0f, 0.0f));
-                    case 3 -> mv.set(new Matrix4f().translate((float) -cam.x, (float) -cam.y, (float) -cam.z));
-                    default -> {
-                    }
-                }
                 final Matrix4f proj0 = wideProjection(unbobbedProjection(event, bob));
-                // F7 view=2 定为默认：bob 不再左乘进 view，而是按原版放回投影（P' = P × B），
-                // 避免“手写 bob 空间”与 MC 的约定打架；view=2 实测是唯一方向正确的组合。
-                final Matrix4f proj = (VIEW_MODE == 2 && bob != null) ? new Matrix4f(proj0).mul(bob) : proj0;
-                // 自检：把“相机正前方 100 格”投影一次，NDC 应接近 (0,0,-某值)。
-                // 若这里正常而画面仍摊平，就不是视图矩阵的问题，而是绘制/合成阶段。
-                {
-                    final float sx = (float) (cam.x + look.x * 100.0);
-                    final float sy = (float) (cam.y + look.y * 100.0);
-                    final float sz = (float) (cam.z + look.z * 100.0);
-                    final org.joml.Vector4f p = new org.joml.Vector4f(sx, sy, sz, 1.0f)
-                            .mul(new Matrix4f(proj).mul(mv));
-                    if (p.w != 0.0f) {
-                        DBG_NDC_X = p.x / p.w;
-                        DBG_NDC_Y = p.y / p.w;
-                        DBG_NDC_Z = p.z / p.w;
-                    }
-                    DBG_YAW = event.getCamera().getYRot();
-                    DBG_PITCH = event.getCamera().getXRot();
-                    DBG_M00 = mv.m00();
-                    DBG_M02 = mv.m02();
-                    DBG_M20 = mv.m20();
-                    DBG_M22 = mv.m22();
-                    DBG_E = ndcX(proj, mv, cam.x + 50, cam.y, cam.z);
-                    DBG_W = ndcX(proj, mv, cam.x - 50, cam.y, cam.z);
-                    DBG_N = ndcX(proj, mv, cam.x, cam.y, cam.z - 50);
-                    DBG_S = ndcX(proj, mv, cam.x, cam.y, cam.z + 50);
-                }
+                // 原版把 bob 乘在投影上（P' = P × B）；view 里不能再乘一次（实测会把远景摊平）。
+                final Matrix4f proj = bob != null ? new Matrix4f(proj0).mul(bob) : proj0;
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -226,17 +171,13 @@ public final class LodRuntime {
         }
     }
 
-    /** 仅 USE_V2 时多一行诊断：tiles/valid/interp/none 直接来自 store.stats()。 */
+    /** F12 打开时的一行诊断：tiles/valid/interp/none/draw。 */
     public static void onRenderGui(RenderGuiEvent.Post event) {
-        if (!LodSystem.USE_V2) {
+        if (!debugHud) {
             return;
         }
         final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
-            return;
-        }
-        // 只在 F3 调试屏显示，避免和整合包自带的 HUD 互相遮挡
-        if (!mc.getDebugOverlay().showDebugScreen()) {
             return;
         }
         final LodRuntime rt = instance;
@@ -245,19 +186,12 @@ public final class LodRuntime {
         }
         final LodStats stats = rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
-        // draw=本帧实际提交/被径向剔除跳过（P5e）；两个计数都由 GlRenderBackend.draw 每帧重置
-        final String line = "v2 tiles=" + stats.tiles()
-                + " valid=" + stats.validColumns()
-                + " interp=" + stats.count(State.INTERP)
+        final String line = "TWM " + stats.tiles()
+                + " tiles, " + stats.validColumns() + " cols, interp=" + stats.count(State.INTERP)
                 + " none=" + stats.count(State.NONE)
                 + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
         g.drawString(mc.font, line,
-                g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
-        final String dbg = String.format(java.util.Locale.ROOT,
-                "view=%d ndc=(%.2f,%.2f,%.2f) yaw=%.0f E=%.2f W=%.2f N=%.2f S=%.2f",
-                VIEW_MODE, DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_E, DBG_W, DBG_N, DBG_S);
-        g.drawString(mc.font, dbg,
-                g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 5, 0xFF66FF99, true);
+                g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -393,49 +327,6 @@ public final class LodRuntime {
 
     // ------------------------------------------------------------------ 相机辅助
 
-    /**
-     * F7 诊断用红标记：在相机正前方 20 格放一个 2×2 的面片，走与 LOD 完全相同的
-     * shader/矩阵路径。矩阵正确时它永远压在准星上；矩阵少了旋转时它会随转头跑到侧面。
-     */
-    private static void drawMarker(Matrix4f mv, Matrix4f proj, Vec3 cam, org.joml.Vector3f look) {
-        final ShaderInstance shader = LodView.getTerrainShader();
-        if (shader == null) {
-            return;
-        }
-        final float cx = (float) (cam.x + look.x * 20.0);
-        final float cy = (float) (cam.y + look.y * 20.0);
-        final float cz = (float) (cam.z + look.z * 20.0);
-        final org.joml.Vector3f up = new org.joml.Vector3f(0, 1, 0);
-        final org.joml.Vector3f right = new org.joml.Vector3f(look).cross(up, new org.joml.Vector3f());
-        if (right.lengthSquared() < 1e-6f) {
-            right.set(1, 0, 0);
-        } else {
-            right.normalize();
-        }
-        final org.joml.Vector3f upv = new org.joml.Vector3f();
-        new org.joml.Vector3f(look).cross(right, upv).normalize();
-        final ByteBufferBuilder bytes = new ByteBufferBuilder(256);
-        try {
-            final BufferBuilder b = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES,
-                    DefaultVertexFormat.POSITION_COLOR);
-            final int argb = 0x0FFF0000;
-            final float[] quad = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1};
-            for (int i = 0; i < quad.length; i += 2) {
-                b.addVertex(cx + right.x * quad[i] + upv.x * quad[i + 1],
-                                cy + right.y * quad[i] + upv.y * quad[i + 1],
-                                cz + right.z * quad[i] + upv.z * quad[i + 1])
-                        .setColor(argb);
-            }
-            final MeshData data = b.build();
-            if (data != null) {
-                com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(data);
-                data.close();
-            }
-        } finally {
-            bytes.close();
-        }
-    }
-
 
     /**
      * 视角晃动矩阵 B（相机空间）。原版是 {@code projection.mul(bobPose)}，即 P' = P × B；
@@ -486,22 +377,15 @@ public final class LodRuntime {
 
     // ------------------------------------------------------------------ 失败处理
 
-    /** 一次异常就永久关掉 v2（并打完整栈），避免每帧刷屏把日志写爆。 */
+    /** 一次异常就关掉 v2（并打完整栈），避免每帧刷屏把日志写爆。 */
     private static void fail(String where, Throwable t) {
-        LOG.error("[LodView] v2 {} 异常，已关闭 USE_V2（重启用需 F10 重新打开）：{}", where, t.toString());
+        LOG.error("[LodView] v2 {} 异常，已关闭：{}", where, t.toString());
         LOG.error("[LodView] v2 failure", t);
-        LodSystem.USE_V2 = false;
         enabled = false;
         try {
             shutdown();
         } catch (Throwable ignored) {
-            // shutdown 自己已经兜底，这里不再掩盖原始异常
-        }
-        try {
-            // 把旧路径的开关重新推一遍：否则 LodRenderer.enabled 会停在 false，两层一起没
-            LodSystem.applyMode();
-        } catch (Throwable ignored) {
-            // 回退失败也不该让原始异常被吞掉之外的后果放大
+            // shutdown 自己已经兜底
         }
     }
 }

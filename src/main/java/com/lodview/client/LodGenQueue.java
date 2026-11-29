@@ -230,21 +230,21 @@ public final class LodGenQueue {
                     state = lc.getBlockState(new BlockPos(x, stateY, z));
                     fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
                 }
-                int rgb;
-                try {
-                    rgb = LodRenderer.extractColor(level, new BlockPos(x, stateY, z), state) & 0x00FFFFFF;
-                } catch (Throwable t) {
-                    rgb = state.getMapColor(level, new BlockPos(x, stateY, z)).col & 0x00FFFFFF;
-                }
+                int rgb = colorOf(level, state, x, stateY, z);
                 if (rgb == 0) {
                     continue;
                 }
                 target.put(cellKey(x, z, shift), ((long) h << 32) | rgb);
-                FarTiers.markDirty(x, z);
-                LodRenderer.markDirty(x, z);
                 extractWrites++;
             }
         }
+    }
+
+    /** GEN 取色：地图色兜底（贴图平均色依赖渲染线程的 BakedModel，不能在这里取）。 */
+    private static int colorOf(net.minecraft.world.level.Level level,
+                               BlockState state, int x, int y, int z) {
+        int c = state.getMapColor(level, new BlockPos(x, y, z)).col & 0x00FFFFFF;
+        return c == 0 ? 0x6A8F5A : c;
     }
 
     private static void refill(ChunkPos center) {

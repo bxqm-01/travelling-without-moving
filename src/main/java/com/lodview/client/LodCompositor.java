@@ -129,7 +129,7 @@ public final class LodCompositor {
         Matrix4f identity = new Matrix4f();
         float lodNear = 0.05f;
         float lodFar = 12000.0f;
-        Matrix4f p = LodRenderer.unbobbedProjection(event);
+        Matrix4f p = new Matrix4f(event.getProjectionMatrix());
         float vanNear = 0.05f;
         float vanFar = 512.0f;
         float denomNear = p.m22() - 1.0f;

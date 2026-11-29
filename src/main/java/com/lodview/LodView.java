@@ -21,10 +21,6 @@ public final class LodView {
         return LodSystem.terrainShader();
     }
 
-    public static ShaderInstance getTexShader() {
-        return LodSystem.texShader();
-    }
-
     public static ShaderInstance getCompositeShader() {
         return LodSystem.compositeShader();
     }
