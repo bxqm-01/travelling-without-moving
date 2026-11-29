@@ -112,6 +112,11 @@ public final class LodRuntime {
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
     private final Map<Long, Integer> builtVersion = new HashMap<>();
+    /**
+     * 构建抛异常的那一版：记下来，避免同一份数据每 tick 再提交一次。
+     * （不记的话，失败 tile 的 builtVersion 永远空着，会一直占着 8 个/ tick 的名额。）
+     */
+    private final Map<Long, Integer> failedVersion = new HashMap<>();
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -261,6 +266,7 @@ public final class LodRuntime {
         final LodRuntime rt = instance;
         if (rt != null) {
             rt.builtVersion.clear();
+            rt.failedVersion.clear();
         }
         LOG.info("[LodView] light boost = {}", next);
     }
@@ -278,6 +284,7 @@ public final class LodRuntime {
             rt.meshResults.clear();
             rt.store.clear();
             rt.builtVersion.clear();
+            rt.failedVersion.clear();
             rt.backend.disposeAll();
             // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
             RegionSampler.reset();
@@ -410,6 +417,10 @@ public final class LodRuntime {
                 if (seen != null && seen.intValue() == version) {
                     continue; // 已是最新
                 }
+                final Integer failed = failedVersion.get(k);
+                if (failed != null && failed.intValue() == version) {
+                    continue; // 这一版构建过并失败了：等数据变了再试
+                }
                 if (!building.add(k)) {
                     continue; // 已在构建：等它上传/丢弃后，下一轮再判断
                 }
@@ -493,11 +504,14 @@ public final class LodRuntime {
             building.remove(r.key());
             final Mesh mesh = r.mesh();
             if (mesh == null) {
-                continue; // 构建失败：不记 builtVersion，等下轮版本变化再试
+                // 构建失败：记下这一版，避免每 tick 反复提交同一份坏数据。
+                failedVersion.put(r.key(), r.version());
+                continue;
             }
             if (store.version(r.tx(), r.tz()) != r.version()) {
                 continue; // 构建期间数据又变了：这份过期，交给新一轮
             }
+            failedVersion.remove(r.key());
             backend.upload(r.tx(), r.tz(), mesh);
             builtVersion.put(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
@@ -639,6 +653,7 @@ public final class LodRuntime {
             final int tz = (int) k;
             if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
                 builtVersion.remove(k);
+                failedVersion.remove(k);
                 backend.dispose(tx, tz);
                 store.removeTile(tx, tz);
                 filler.forget(tx, tz);
