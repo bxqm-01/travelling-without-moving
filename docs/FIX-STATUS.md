@@ -115,3 +115,14 @@
   用于确认 arena 路径真的在跑（而不是退回旧路径还“看着正常”）。
 - 新增 docs/BENCH.md：记录表 + 取数步骤 + 判读规则（job 堆积、arena 增长、draw 差距）。
 - 只改观测，不动数据/绘制；六份 scratch 检查仍全 PASS。
+## 1.2.47：P2 磁盘 LOD 缓存（编解码 + 接线）
+
+- 新增 core/LodCache：magic/version/world/tx,tz/count + 1024 位 bitmap + 每列 7 字节
+  （short height + rgb24 + light + state）；截断/魔数错/世界不符/计数不符一律返回 null。
+- 新增 client/LodCacheStore：单线程 IO（LodView-cache），目录
+  {@code <gameDir>/lodview-cache/<worldKey>/<tx>_<tz>.bin}。
+- 接线：没有数据的 tile 先请求读缓存 → 读回按 State.GEN 灌进 store（写入口等级守卫让
+  REGION/LIVE 覆盖它，所以缓存永远盖不过真值）→ 触发重建；成功上传的 tile 每 tick 最多写 4 份缓存。
+- 离线：scratch/LodCacheCheck 15 项 PASS（含负高度、截断、魔数、世界不符、bitmap/count 不符）；
+  其余六份检查仍 PASS。
+- 预期：第一次进世界边玩边写盘；之后再进，已有缓存的地方不用等 region 解析就能先出地形。

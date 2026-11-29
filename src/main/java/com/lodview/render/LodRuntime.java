@@ -7,6 +7,7 @@ import java.util.Map;
 
 import com.lodview.client.BlockColor;
 import com.lodview.client.LodCompositor;
+import com.lodview.client.LodCacheStore;
 import com.lodview.client.LodGenQueue;
 import com.lodview.client.LodSystem;
 import com.lodview.client.RegionSampler;
@@ -128,6 +129,8 @@ public final class LodRuntime {
     private int tickCounter;
     /** 只在第一次成功画出 tile 时打一行日志（P0 观测：确认 arena/平铺路径真的在跑）。 */
     private boolean firstDrawLogged;
+    /** 每 tick 最多写几个缓存文件（避免一次性 IO 抖动）。 */
+    private int savesThisTick;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -369,7 +372,11 @@ public final class LodRuntime {
         final int innerTiles = Math.max(1, rd / 2);
 
         // 0) 先把 worker 上一轮构建好的 mesh 上传（GL 只能在客户端线程做）。
+        savesThisTick = 0;
         drainMeshResults();
+        // 0b) 磁盘缓存：换世界换目录；读回的 tile 按 GEN 灌进 store（真值仍可覆盖）
+        LodCacheStore.ensureWorld(mc);
+        applyCacheLoads();
 
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
@@ -404,6 +411,8 @@ public final class LodRuntime {
                             gate.forget(k);
                             backend.dispose(tx, tz);
                         }
+                        // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
+                        LodCacheStore.requestLoad(tx, tz);
                         continue;
                     }
                 }
@@ -513,6 +522,13 @@ public final class LodRuntime {
             gate.markBuilt(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
                 rebuiltAcc++;
+                if (savesThisTick < 4) {
+                    final TileSnapshot done = store.snapshot(r.tx(), r.tz());
+                    if (done != null) {
+                        LodCacheStore.submitSave(done);
+                        savesThisTick++;
+                    }
+                }
             } else {
                 emptyAcc++;
             }
@@ -827,5 +843,22 @@ public final class LodRuntime {
     /** HUD 用的 MB 显示（一位小数）。 */
     private static String mb(int bytes) {
         return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
+    }
+    /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
+    private void applyCacheLoads() {
+        for (final TileSnapshot s : LodCacheStore.drainLoaded(4)) {
+            final int baseX = s.tx() * LodStore.TILE_SIZE;
+            final int baseZ = s.tz() * LodStore.TILE_SIZE;
+            for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
+                for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
+                    if (!s.present(lx, lz)) {
+                        continue;
+                    }
+                    store.setColumn(baseX + lx, baseZ + lz, s.heightAt(lx, lz),
+                            s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN);
+                }
+            }
+            gate.forget(MapLodStore.key(s.tx(), s.tz()));
+        }
     }
 }
