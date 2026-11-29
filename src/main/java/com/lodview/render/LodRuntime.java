@@ -303,6 +303,7 @@ public final class LodRuntime {
             if (Math.abs(etx - ctx) > evictR || Math.abs(etz - ctz) > evictR) {
                 backend.dispose(etx, etz);
                 store.removeTile(etx, etz);
+                filler.forget(etx, etz);
                 evictIt.remove();
             }
         }

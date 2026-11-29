@@ -241,6 +241,11 @@ public final class LodTileFiller {
         return filled.contains(key(tx, tz));
     }
 
+    /** 与淘汰配对：tile 被丢弃后必须忘掉“已填”标记，否则飞回来再也不会重填（V6）。 */
+    public void forget(int tx, int tz) {
+        filled.remove(key(tx, tz));
+    }
+
     /** 本实例累计填过的 tile 数。 */
     public int filledTiles() {
         return filled.size();
