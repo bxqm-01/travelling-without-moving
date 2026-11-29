@@ -324,14 +324,20 @@ public final class RegionSampler {
                 lamps[i] = emission;
                 boolean water = state != null && state.getFluidState().is(Fluids.WATER);
                 int depth = 1;
+                // 高度必须跟取色方块一致：下探过建筑后按新地表重算，否则哨站还是屋顶高度的平台。
+                int relOut = stateY + 1 - minY;
                 if (water && floorHm.length > 0) {
                     int frel = (int) ((floorHm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
-                    depth = Math.max(1, rel - frel);
+                    depth = Math.max(1, relOut - frel);
+                }
+                if (state == null) {
+                    out[i] = 0L;
+                    continue;
                 }
                 // 方块状态 id 必须是 24 位：大型整合包里 Block.getId 很容易超过 65535，
                 // 截成 16 位会解出完全不相干的方块（典型现象：水面变成石头的灰色）。
                 int stateId = Block.getId(state) & 0xFFFFFF;
-                out[i] = ((long) rel << 40)
+                out[i] = ((long) relOut << 40)
                         | ((long) stateId << 16)
                         | ((long) Math.min(255, depth) << 8)
                         | (water ? 1L : 0L)

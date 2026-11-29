@@ -299,7 +299,8 @@ public final class LodRuntime {
             sky = 15;
         }
         final int light = ((block & 0xF) << 4) | (sky & 0xF);
-        return ((long) h << 40) | ((long) light << 32) | rgb;
+        // 高度必须跟取色用同一个方块：surfaceY 可能下探过建筑/花草，仍用 h 会把建筑画成屋顶高度的平台。
+        return ((long) (surface + 1) << 40) | ((long) light << 32) | rgb;
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =

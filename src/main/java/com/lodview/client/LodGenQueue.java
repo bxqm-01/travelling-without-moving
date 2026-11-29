@@ -250,7 +250,7 @@ public final class LodGenQueue {
                 int block = Math.max(level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
                                 new BlockPos(x, stateY, z)),
                         state.getLightEmission());
-                target.put(cellKey(x, z, shift), ((long) h << 40)
+                target.put(cellKey(x, z, shift), ((long) (stateY + 1) << 40)
                         | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)
                         | (rgb & 0x00FFFFFFL));
                 if (STATE_HIST.size() < 64) {
