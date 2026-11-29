@@ -1,4 +1,4 @@
-# LodView 违反点修复状态（1.2.25-beta）
+﻿# LodView 违反点修复状态（1.2.25-beta）
 
 来源：`docs/MECHANISM-v1.2.18.md` 的 V1–V9 / R1–R10。
 每个“已修”都对应一次 git 提交；标“待实机”的项只有代码/离线证据，没有画面证据。
@@ -38,3 +38,12 @@
 - 填充预算：isCovered（全 LIVE/REGION）的 tile 直接跳过；written 只统计真正变化的列；扫描上限防饿死。
 - refreshNearest 加环游标；方块破坏/放置/邻居更新事件 → tile 标脏重读；淘汰移到最后仍每 tick 执行（数据+VBO+filled 三清）。
 - 离线证据：scratch/StoreTierCheck PASS（等级守卫 5 项 + 覆盖跳过 2 项）。
+## 1.2.38：S2 状态位合一 + meshing 挪 worker
+
+- LodTileFiller：filled/covered 两个 Set 合并为 Map<Long,Integer> tileState（FILLED=1 / COVERED=2），
+  fillSome 语义不变（先记 FILLED 再填，异常不重试）。FillerCheck PASS（180 项）。
+- LodRuntime：snapshot→顶点 的 pipeline.build 移出客户端线程，改到守护线程 LodView-mesh；
+  tick 只提交（≤8/tick），结果在下一 tick 开头 drainMeshResults 回主线程上传；上传前校验
+  store.version == 提交时版本，过期直接丢弃；shutdown 关闭线程池并清队列。
+- 离线：ColumnCheck / RecipeCheck / StoreTierCheck / FillerCheck 全 PASS。
+  线程路径只能在游戏内观察（LodView-mesh 线程存在、tick 日志 building= 收敛）。
