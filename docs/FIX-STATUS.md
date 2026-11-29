@@ -30,3 +30,11 @@
 
 - 1.0.0：`build/libs/lodview-1.0.0.jar`（SHA256 见 `docs/ROLLBACK-v1.0.1.md`）。
 - 当前部署：`mods/lodview-1.2.25-beta.jar`。
+
+## 1.2.30 数据管线修复（2026-11-29）
+
+- 写入口等级守卫：LIVE(4) > REGION(3) > GEN2(2) > GEN(1) > INTERP(0)，低来源不得覆盖高来源；同来源允许刷新。
+- REGION：读盘完成回调标脏（此前永不回填）；MISSING 每 200 tick 过期；reset 清 tried/regionDir 并按世界路径键控（修换存档读错 mca）。
+- 填充预算：isCovered（全 LIVE/REGION）的 tile 直接跳过；written 只统计真正变化的列；扫描上限防饿死。
+- refreshNearest 加环游标；方块破坏/放置/邻居更新事件 → tile 标脏重读；淘汰移到最后仍每 tick 执行（数据+VBO+filled 三清）。
+- 离线证据：scratch/StoreTierCheck PASS（等级守卫 5 项 + 覆盖跳过 2 项）。
