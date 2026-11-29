@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 
+import com.lodview.client.BlockColor;
 import com.lodview.client.LodCompositor;
 import com.lodview.client.LodGenQueue;
 import com.lodview.client.LodSystem;
