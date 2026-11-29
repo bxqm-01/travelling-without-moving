@@ -1,4 +1,4 @@
-package com.lodview.client;
+﻿package com.lodview.client;
 
 import com.lodview.render.LodRuntime;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -14,12 +14,10 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * 唯一装配点：事件注册、shader 持有、唯一的 F12 调试 HUD 开关。
- *
- * <p>v1（LodRenderer/Lod2Renderer/FarTiers）已在 1.2.0 删除，只剩 v2 一条路径：
- * {@link LodGenQueue} 供货 → {@code LodRuntime} 建 mesh → {@code GlRenderBackend} 画进
- * {@link LodCompositor} 的 FBO，再按原版深度合成。
- */
+ * 鍞竴瑁呴厤鐐癸細浜嬩欢娉ㄥ唽銆乻hader 鎸佹湁銆佸敮涓€鐨?F12 璋冭瘯 HUD 寮€鍏炽€? *
+ * <p>v1锛圠odRenderer/Lod2Renderer/FarTiers锛夊凡鍦?1.2.0 鍒犻櫎锛屽彧鍓?v2 涓€鏉¤矾寰勶細
+ * {@link LodGenQueue} 渚涜揣 鈫?{@code LodRuntime} 寤?mesh 鈫?{@code GlRenderBackend} 鐢昏繘
+ * {@link LodCompositor} 鐨?FBO锛屽啀鎸夊師鐗堟繁搴﹀悎鎴愩€? */
 public final class LodSystem {
     private static final String MODID = "lodview";
 
@@ -36,8 +34,7 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener(LodRuntime::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(LodRuntime::onRenderGui);
         NeoForge.EVENT_BUS.addListener(LodGenQueue::onServerTick);
-        // 必须排在所有 LOD 层之后：把主 framebuffer 绑回来，否则原版地形会画进 LOD 的 FBO。
-        NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
+        // 蹇呴』鎺掑湪鎵€鏈?LOD 灞備箣鍚庯細鎶婁富 framebuffer 缁戝洖鏉ワ紝鍚﹀垯鍘熺増鍦板舰浼氱敾杩?LOD 鐨?FBO銆?        NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
         NeoForge.EVENT_BUS.addListener(LodSystem::onClientTick);
         NeoForge.EVENT_BUS.addListener(LodRuntime::onClientTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e) -> {
@@ -45,8 +42,7 @@ public final class LodSystem {
                 LodRuntime.chunkLoaded(e.getChunk().getPos().x, e.getChunk().getPos().z);
             }
         });
-        // 玩家改方块后 LOD 必须跟着改，否则远处的建筑/坑洞永远停在旧样子。
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) ->
+        // 鐜╁鏀规柟鍧楀悗 LOD 蹇呴』璺熺潃鏀癸紝鍚﹀垯杩滃鐨勫缓绛?鍧戞礊姘歌繙鍋滃湪鏃ф牱瀛愩€?        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) ->
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) ->
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
@@ -57,13 +53,11 @@ public final class LodSystem {
     }
 
     private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
-        // 唯一保留的按键：F12 显隐调试 HUD。它不改变任何渲染行为，只是看得见/看不见。
-        debugKey = new KeyMapping("key.lodview.debug", InputConstants.Type.KEYSYM,
+        // 鍞竴淇濈暀鐨勬寜閿細F12 鏄鹃殣璋冭瘯 HUD銆傚畠涓嶆敼鍙樹换浣曟覆鏌撹涓猴紝鍙槸鐪嬪緱瑙?鐪嬩笉瑙併€?        debugKey = new KeyMapping("key.lodview.debug", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F12, "key.categories.lodview");
         event.register(debugKey);
-        // F11：采样列的天光补偿（夜里远景太黑时手动加亮，0/2/4/6 循环）。
-        lightKey = new KeyMapping("key.lodview.light", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F11, "key.categories.lodview");
+        // F11锛氶噰鏍峰垪鐨勫ぉ鍏夎ˉ鍋匡紙澶滈噷杩滄櫙澶粦鏃舵墜鍔ㄥ姞浜紝0/2/4/6 寰幆锛夈€?        lightKey = new KeyMapping("key.lodview.light", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F6, "key.categories.lodview");
         event.register(lightKey);
     }
 
@@ -105,13 +99,14 @@ public final class LodSystem {
         }
     }
 
-    /** 地形 shader；未加载成功时为 null，调用方不画而不是画半成品。 */
+    /** 鍦板舰 shader锛涙湭鍔犺浇鎴愬姛鏃朵负 null锛岃皟鐢ㄦ柟涓嶇敾鑰屼笉鏄敾鍗婃垚鍝併€?*/
     public static ShaderInstance terrainShader() {
         return terrainShader;
     }
 
-    /** 合成 shader；null 时合成器不工作。 */
+    /** 鍚堟垚 shader锛沶ull 鏃跺悎鎴愬櫒涓嶅伐浣溿€?*/
     public static ShaderInstance compositeShader() {
         return compositeShader;
     }
 }
+
