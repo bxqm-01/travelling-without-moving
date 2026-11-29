@@ -42,6 +42,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -94,9 +95,6 @@ public final class LodRuntime {
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
-
-    /** F11 切换的三种矩阵写法，用于定位“bob 不同步”的剩余一种可能。0=事件矩阵直用 1=B×V 2=P×B。 */
-    public static volatile int matrixMode = 1;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -158,24 +156,13 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // 与旧路径（已验证可用）完全同一条：AFTER_SOLID 的事件矩阵已含相机旋转，
-                // 只补一层 translate(-cam) 就得到相机相对视图。
-                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
-                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
+                // 与旧路径（已验证可用）完全同一条：事件矩阵已含相机旋转，只补 translate(-cam)。
+                final Matrix4f mvBase = new Matrix4f(event.getModelViewMatrix());
+                mvBase.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
                 final Matrix4f bob = viewBobbing(event);
-                final Matrix4f projWide = wideProjection(unbobbedProjection(event, bob));
-                final Matrix4f projBobbed = wideProjection(new Matrix4f(event.getProjectionMatrix()));
-                Matrix4f proj;
-                if (matrixMode == 0) {
-                    proj = projBobbed; // 事件投影本身就带 bob，mv 不再补
-                } else if (matrixMode == 2) {
-                    proj = bob != null ? new Matrix4f(projWide).mul(bob) : projWide;
-                } else {
-                    if (bob != null) {
-                        mv.set(new Matrix4f(bob).mul(mv));
-                    }
-                    proj = projWide;
-                }
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                final Matrix4f mv = bob != null ? new Matrix4f(bob).mul(mvBase) : new Matrix4f(mvBase);
+                probeBob(event, mvBase, mv, proj, cam, bob);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -208,8 +195,7 @@ public final class LodRuntime {
         final String line = "TWM " + stats.tiles()
                 + " tiles, " + stats.validColumns() + " cols, interp=" + stats.count(State.INTERP)
                 + " none=" + stats.count(State.NONE)
-                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                + " mx=" + matrixMode;
+                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }
@@ -461,8 +447,35 @@ public final class LodRuntime {
      * <p>与 {@code LodRenderer.viewBobbing} 逐行一致（那边是包私有，render 包调不到；
      * 不为了复用而扩大旧文件可见性）。
      */
-    private static Matrix4f viewBobbing(RenderLevelStageEvent event) {
-        final Minecraft mc = Minecraft.getInstance();
+    /**
+     * 视角晃动的数值探针：把“玩家正前方 150 格、眼高 70”的固定世界点，分别用
+     * ①原版精确变换 {@code P_event × R × T(-cam)} 与 ②我们实际用的 {@code P_wide × B × R × T(-cam)}
+     * 投到 NDC，打印两者屏幕 Y 的差。晃动若来自矩阵，dy 会随 bob 周期振荡；若 dy≈0，矩阵是对的。
+     */
+    private static int bobProbeCounter;
+
+    private static void probeBob(RenderLevelStageEvent event, Matrix4f mvBase, Matrix4f mv,
+                                 Matrix4f proj, Vec3 cam, Matrix4f bob) {
+        if ((++bobProbeCounter % 20) != 0) {
+            return;
+        }
+        final org.joml.Vector3f look = event.getCamera().getLookVector();
+        final Vec3 p = new Vec3(cam.x + look.x * 150.0, 70.0, cam.z + look.z * 150.0);
+        final Matrix4f van = new Matrix4f(event.getProjectionMatrix()).mul(mvBase);
+        final Vector4f a = new Vector4f();
+        final Vector4f b = new Vector4f();
+        van.transform(new Vector4f((float) p.x, (float) p.y, (float) p.z, 1.0f), a);
+        new Matrix4f(proj).mul(mv).transform(new Vector4f((float) p.x, (float) p.y, (float) p.z, 1.0f), b);
+        if (Math.abs(a.w) < 1e-6f || Math.abs(b.w) < 1e-6f) {
+            return;
+        }
+        final float ay = a.y / a.w;
+        final float by = b.y / b.w;
+        LOG.info("[LodView] bob ty={} camY={} ndcVan={} ndcOurs={} dy={}",
+                bob == null ? 0.0f : bob.m31(), cam.y, ay, by, by - ay);
+    }
+
+    private static Matrix4f viewBobbing(RenderLevelStageEvent event) {        final Minecraft mc = Minecraft.getInstance();
         if (!mc.options.bobView().get() || !(mc.getCameraEntity() instanceof Player p)) {
             return null;
         }
