@@ -57,3 +57,13 @@
 - 现在记 failedVersion(key → version)：同版本不再提交；数据版本一变（或亮度重建、
   换世界、淘汰）就自动清掉重试。
 - 顺带：shutdown / 淘汰 / 亮度循环都会清 failedVersion，避免残留。
+## 1.2.40：重建闸门独立成类（可离线测）
+
+- 把 1.2.39 的 builtVersion / failedVersion 两张表合并成 core/RebuildGate：
+  stale(key,version) 一个判断回答“要不要提交”，失败/成功/淘汰/换世界四条路径共用。
+- LodRuntime 里内圈挖空、tile 消失、drain、reload、邻居重排、淘汰六处改用闸门；
+  逻辑不变，只是不再散在两个 Map 和四处 if 里。
+- 新增 scratch/RebuildGateCheck（13 项）：新 tile 提交、已建不提交、换版本提交、
+  失败同版本不提交、失败后新版本提交、成功后清失败、forget 可重建、空网格算已建、
+  builtKeys 并集、clear 全清。
+- 六份检查全 PASS（Column/Recipe/StoreTier/Filler/RebuildGate/ThreadBuild）。

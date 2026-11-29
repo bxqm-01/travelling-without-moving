@@ -111,12 +111,11 @@ public final class LodRuntime {
 
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
-    private final Map<Long, Integer> builtVersion = new HashMap<>();
     /**
-     * 构建抛异常的那一版：记下来，避免同一份数据每 tick 再提交一次。
-     * （不记的话，失败 tile 的 builtVersion 永远空着，会一直占着 8 个/ tick 的名额。）
+     * 重建闸门：记住“哪一版已建好 / 哪一版构建失败过”。
+     * 失败也记，避免同一份坏数据每 tick 重占 8 个重建名额；纯逻辑，见 {@link com.lodview.core.RebuildGate}。
      */
-    private final Map<Long, Integer> failedVersion = new HashMap<>();
+    private final com.lodview.core.RebuildGate gate = new com.lodview.core.RebuildGate();
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -251,7 +250,7 @@ public final class LodRuntime {
 
     /**
      * F11：循环采样列的天光补偿（0 → 2 → 4 → 6 → 0）。只改顶点光照、不动数据，
-     * 清一次 builtVersion 让所有 tile 在接下来几 tick 内按新亮度重建。
+     * 清一次重建闸门，让所有 tile 在接下来几 tick 内按新亮度重建。
      */
     public static void cycleLightBoost() {
         final int[] steps = {0, 2, 4, 6};
@@ -265,8 +264,7 @@ public final class LodRuntime {
         MeshOptions.LIGHT_BOOST = next;
         final LodRuntime rt = instance;
         if (rt != null) {
-            rt.builtVersion.clear();
-            rt.failedVersion.clear();
+            rt.gate.clear();
         }
         LOG.info("[LodView] light boost = {}", next);
     }
@@ -283,8 +281,7 @@ public final class LodRuntime {
             rt.building.clear();
             rt.meshResults.clear();
             rt.store.clear();
-            rt.builtVersion.clear();
-            rt.failedVersion.clear();
+            rt.gate.clear();
             rt.backend.disposeAll();
             // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
             RegionSampler.reset();
@@ -399,7 +396,8 @@ public final class LodRuntime {
                     final long ddx = cx - px;
                     final long ddz = cz - pz;
                     if (ddx * ddx + ddz * ddz < (long) innerTiles * LodStore.TILE_SIZE * innerTiles * LodStore.TILE_SIZE) {
-                        if (builtVersion.remove(k) != null) {
+                        if (gate.hasBuilt(k)) {
+                            gate.forget(k);
                             backend.dispose(tx, tz);
                         }
                         continue;
@@ -408,18 +406,14 @@ public final class LodRuntime {
                 final int version = store.version(tx, tz);
                 if (version < 0) {
                     // tile 不存在：顺手清掉可能残留的 VBO（store.clear 之外的擦除路径）
-                    if (builtVersion.remove(k) != null) {
+                    if (gate.hasBuilt(k)) {
+                        gate.forget(k);
                         backend.dispose(tx, tz);
                     }
                     continue;
                 }
-                final Integer seen = builtVersion.get(k);
-                if (seen != null && seen.intValue() == version) {
-                    continue; // 已是最新
-                }
-                final Integer failed = failedVersion.get(k);
-                if (failed != null && failed.intValue() == version) {
-                    continue; // 这一版构建过并失败了：等数据变了再试
+                if (!gate.stale(k, version)) {
+                    continue; // 已是最新，或这一版构建过并失败了（等数据变了再试）
                 }
                 if (!building.add(k)) {
                     continue; // 已在构建：等它上传/丢弃后，下一轮再判断
@@ -505,15 +499,14 @@ public final class LodRuntime {
             final Mesh mesh = r.mesh();
             if (mesh == null) {
                 // 构建失败：记下这一版，避免每 tick 反复提交同一份坏数据。
-                failedVersion.put(r.key(), r.version());
+                gate.markFailed(r.key(), r.version());
                 continue;
             }
             if (store.version(r.tx(), r.tz()) != r.version()) {
                 continue; // 构建期间数据又变了：这份过期，交给新一轮
             }
-            failedVersion.remove(r.key());
             backend.upload(r.tx(), r.tz(), mesh);
-            builtVersion.put(r.key(), mesh.version());
+            gate.markBuilt(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
                 rebuiltAcc++;
             } else {
@@ -575,10 +568,10 @@ public final class LodRuntime {
     private void reloadTile(int tx, int tz) {
         filler.forget(tx, tz);
         filler.fillTile(tx, tz);
-        builtVersion.remove(MapLodStore.key(tx, tz));
+        gate.forget(MapLodStore.key(tx, tz));
     }
 
-    /** 每 tick 最多重读 6 个脏 tile；重读后清掉 builtVersion，下一帧按新版本重建。 */
+    /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
     private void drainDirtyTiles() {
         for (int n = 0; n < 6; n++) {
             final Long k = DIRTY_TILES.poll();
@@ -605,7 +598,7 @@ public final class LodRuntime {
                 MapLodStore.key(tx, tz + 1), MapLodStore.key(tx, tz - 1)
         };
         for (long nk : ns) {
-            if (builtVersion.containsKey(nk)) {
+            if (gate.hasBuilt(nk)) {
                 enqueueTile(nk);
             }
         }
@@ -647,13 +640,12 @@ public final class LodRuntime {
         final int limit = radiusTiles + 2;
         // 已建 VBO 的 + 仅填充/覆盖过的，都要按同一半径淘汰；否则后两类永远留在集合里。
         final java.util.LinkedHashSet<Long> tracked = new java.util.LinkedHashSet<>(filler.trackedTiles());
-        tracked.addAll(builtVersion.keySet());
+        tracked.addAll(gate.builtKeys());
         for (long k : tracked) {
             final int tx = (int) (k >> 32);
             final int tz = (int) k;
             if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
-                builtVersion.remove(k);
-                failedVersion.remove(k);
+                gate.forget(k);
                 backend.dispose(tx, tz);
                 store.removeTile(tx, tz);
                 filler.forget(tx, tz);
