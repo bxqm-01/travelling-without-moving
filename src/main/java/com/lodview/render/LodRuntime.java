@@ -157,9 +157,13 @@ public final class LodRuntime {
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
                 final Matrix4f bob = viewBobbing(event);
-                final Matrix4f proj0 = wideProjection(unbobbedProjection(event, bob));
-                // 原版把 bob 乘在投影上（P' = P × B）；view 里不能再乘一次（实测会把远景摊平）。
-                final Matrix4f proj = bob != null ? new Matrix4f(proj0).mul(bob) : proj0;
+                // 原版是 P' = P × B（bob 乘在投影上）。等价写法是 (P × B) × V = P × (B × V)：
+                // 把 B 左乘进 mv、投影只保留“去 bob 的宽投影”，避免 B 的平移被 far=12000
+                // 的投影缩放后与相机位置重复叠加（跑动时远景上下漂移）。
+                if (bob != null) {
+                    mv.set(new Matrix4f(bob).mul(mv));
+                }
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
