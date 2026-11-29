@@ -95,6 +95,9 @@ public final class LodRuntime {
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
+    private int rebuiltAcc;
+    private int emptyAcc;
+    private int tickCounter;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -373,8 +376,18 @@ public final class LodRuntime {
         evictFar(ctx, ctz);
 
         if (rebuilt + empty > 0) {
+            rebuiltAcc += rebuilt;
+            emptyAcc += empty;
             LOG.debug("[LodView] v2 center={} radius={} rebuilt={} empty={} vbo={}",
                     centerTile, radiusTiles, rebuilt, empty, backend.tileCount());
+        }
+        // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
+        if ((++tickCounter % 100) == 0) {
+            LOG.info("[LodView] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
+                    store.stats().tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
+                    store.stats().validColumns());
+            rebuiltAcc = 0;
+            emptyAcc = 0;
         }
     }
 
