@@ -235,10 +235,14 @@ public final class ColumnPipeline implements MeshBuilder {
         }
         int nidx = nz * SIZE + nx;
         if (states[nidx] == NONE) {
-            if (skirtDepth <= 0) {
+            // 快照内部的 NONE 只是“这一列暂时没数据”，很快就会补上（V4 的跨 tile 插值也会填边）。
+            // 若按 border 的 24 格深裙边处理，四个缺失区会围成箱形/十字框（V3），所以内部只下探 2 格；
+            // 深裙边只留给快照外、真正没有邻 tile 的边界。
+            final int inner = Math.min(skirtDepth, 2);
+            if (inner <= 0) {
                 return Float.NaN;
             }
-            return h - skirtDepth + yOffset;
+            return h - inner + yOffset;
         }
         int nh = heights[nidx];
         if (nh >= h) {
