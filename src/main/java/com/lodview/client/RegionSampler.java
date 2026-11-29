@@ -190,10 +190,7 @@ public final class RegionSampler {
             BlockState state = Block.stateById(stateId);
             rgb = colorForRegion(state);
         }
-        // 自发光方块与 GEN 同口径压暗：否则 region 路径的岩浆是整块亮橙，改 GEN 看不出来。
-        if ((col & 2L) != 0L) {
-            rgb = BlockColor.emissive(rgb & 0x00FFFFFF);
-        }
+        // 自发光方块保留真实贴图色；亮不亮交给光照（白天不加、夜里 block light 顶起来）。
         if (DBG.getAndIncrement() < 8) {
             BlockState dbgState = Block.stateById(stateId);
             org.slf4j.LoggerFactory.getLogger("LodView").info(

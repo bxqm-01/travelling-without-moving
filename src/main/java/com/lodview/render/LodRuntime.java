@@ -300,9 +300,9 @@ public final class LodRuntime {
             sky = 15;
         }
         final int emission = state.getLightEmission();
-        block = Math.max(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos),
-                Math.min(emission, 12));
-        final int rgb = (emission > 0 && sky >= 14) ? BlockColor.emissive(rgbRaw) : rgbRaw;
+        block = BlockColor.emissiveLight(
+                mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos), emission, sky);
+        final int rgb = rgbRaw;
         final int light = ((block & 0xF) << 4) | (sky & 0xF);
         // 取证：region 与 live 对同一列的高度若差 1 格，就是"顶层草方块被剔掉"的来源。
         if (DIFF_DBG.getAndIncrement() < 24) {

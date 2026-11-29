@@ -148,12 +148,15 @@ public final class BlockColor {
                 ? net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState() : s;
     }
 
-    /** 自发光方块（岩浆/萤石）在远景观感里的统一压暗：别让它们糊成一整块亮橙。 */
-    public static final int EMISSIVE_DIM_NUM = 180;
-    public static final int EMISSIVE_DIM_DEN = 255;
+    /** 环境光阈值：天光达到这个值就算“白天够亮”，不再给自发光列追加光源强度。 */
+    public static final int EMISSION_AMBIENT_CUTOFF = 12;
 
-    public static int emissive(int rgb) {
-        return dim(rgb, EMISSIVE_DIM_NUM, EMISSIVE_DIM_DEN);
+    /** 自发光列的光照：环境越亮越不加，天黑才让它亮起来。 */
+    public static int emissiveLight(int realBlock, int emission, int sky) {
+        if (emission <= 0 || sky >= EMISSION_AMBIENT_CUTOFF) {
+            return realBlock;
+        }
+        return Math.max(realBlock, Math.min(emission, 12));
     }
 
     /** 按比例压暗颜色（自发光方块在白天过亮时用）。 */
