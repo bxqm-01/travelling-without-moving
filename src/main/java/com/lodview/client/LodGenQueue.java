@@ -235,7 +235,7 @@ public final class LodGenQueue {
                 int z = baseZ + lz;
                 int stateY = BlockColor.surfaceY(level, x, z, h);
                 BlockState state = lc.getBlockState(new BlockPos(x, stateY, z));
-                boolean fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
+                state = BlockColor.grassIfDirt(state);
                 int rgb = colorOf(level, state, x, stateY, z);
                 if (rgb == 0) {
                     continue;
@@ -247,9 +247,14 @@ public final class LodGenQueue {
                 if (sky == 0) {
                     sky = 15; // 地表列露天；生成后光照尚未刷新时兜底，避免远景整片发黑
                 }
+                int emission = state.getLightEmission();
                 int block = Math.max(level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
                                 new BlockPos(x, stateY, z)),
-                        state.getLightEmission());
+                        Math.min(emission, 12));
+                if (emission > 0 && sky >= 14) {
+                    // 白天岩浆/萤石按满亮度画会像"自发光贴片"；压暗一档，夜里仍靠 block light 发亮。
+                    rgb = BlockColor.dim(rgb, 200, 255);
+                }
                 target.put(cellKey(x, z, shift), ((long) (stateY + 1) << 40)
                         | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)
                         | (rgb & 0x00FFFFFFL));

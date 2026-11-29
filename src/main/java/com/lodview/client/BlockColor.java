@@ -35,11 +35,6 @@ public final class BlockColor {
         if (state.getFluidState().is(Fluids.WATER)) {
             return water(depthAt(level, pos));
         }
-        // 露天的土在 LOD 里会被看成"整片土色平台"；用户要求把裸露土一律按草色画。
-        // 只改土方块本身，耕地/土径/砂土保留原色。
-        if (state.is(net.minecraft.world.level.block.Blocks.DIRT)) {
-            state = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
-        }
         Minecraft mc = Minecraft.getInstance();
         BakedModel model = mc.getBlockRenderer().getBlockModel(state);
         List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
@@ -69,10 +64,6 @@ public final class BlockColor {
             return water(3);
         }
         Minecraft mc = Minecraft.getInstance();
-        // 与 of() 同口径：裸土按草色画（region 没有群系，用默认草色）。
-        if (state.is(net.minecraft.world.level.block.Blocks.DIRT)) {
-            state = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
-        }
         BakedModel model = mc.getBlockRenderer().getBlockModel(state);
         List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
         if (quads.isEmpty()) {
@@ -151,7 +142,22 @@ public final class BlockColor {
         return y;
     }
 
-    /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */    public static int water(int depth) {
+    /** 粗采样（GEN）专用：粗采样跳过草方块常采到土，按草色画避免大片土色；真数据路径不替换。 */
+    public static BlockState grassIfDirt(BlockState s) {
+        return s.is(net.minecraft.world.level.block.Blocks.DIRT)
+                ? net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState() : s;
+    }
+
+    /** 按比例压暗颜色（自发光方块在白天过亮时用）。 */
+    public static int dim(int rgb, int num, int den) {
+        int r = ((rgb >> 16) & 0xFF) * num / den;
+        int g = ((rgb >> 8) & 0xFF) * num / den;
+        int b = (rgb & 0xFF) * num / den;
+        return (r << 16) | (g << 8) | b;
+    }
+
+    /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */
+    public static int water(int depth) {
         float f = 0.45f + 0.15f * (float) Math.exp(-Math.max(1, depth) / 10.0);
         int r = (int) (0x3F * f);
         int g = (int) (0x76 * f);
