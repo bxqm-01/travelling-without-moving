@@ -156,12 +156,14 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // 原版地形 = P_event × (R × T(-cam))：投影里已经带了 bob/视角晃动。
-                // 我们要做的只是把 far 拉长，**不能重建投影**（重建会丢掉 bob 的旋转/平移项，
-                // 表现就是整片 LOD 相对地形上下晃）。这里只改深度两项，其余元素原样保留。
-                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
-                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f proj = refitFar(new Matrix4f(event.getProjectionMatrix()), 0.05f, 12000.0f);
+                // 回到 1.2.11 的渲染路径：宽投影 + B×V。1.2.12 的“只改 far”会让整片消失，
+                // 说明事件投影不能直接复用（它并不是我们在 chunk 阶段看到的那一份）。
+                final Matrix4f mvBase = new Matrix4f(event.getModelViewMatrix());
+                mvBase.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
+                final Matrix4f bob = viewBobbing(event);
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                final Matrix4f mv = bob != null ? new Matrix4f(bob).mul(mvBase) : new Matrix4f(mvBase);
+                probeBob(event, mvBase, mv, proj, cam, bob);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
