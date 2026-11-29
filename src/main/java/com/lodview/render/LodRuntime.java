@@ -306,14 +306,14 @@ public final class LodRuntime {
         if (DIFF_DBG.getAndIncrement() < 24) {
             long rs = RegionSampler.sample(mc, x, z);
             if (rs > 0) {
-                int rh = (int) (rs >>> 40);
+                int rh = com.lodview.core.Column.height(rs);
                 if (rh != surface + 1) {
                     LOG.info("[LodView] height diff live={} region={} at ({},{})", surface + 1, rh, x, z);
                 }
             }
         }
         // 高度与取色必须取同一个方块：surfaceY 会跳花草/雪，仍用 h 会把花草画到地面上方。
-        return ((long) (surface + 1) << 40) | ((long) light << 32) | rgb;
+        return com.lodview.core.Column.pack(surface + 1, light, rgb);
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =

@@ -205,16 +205,12 @@ public final class RegionSampler {
         if (packed == 0) {
             packed = 0x0F;
         }
-        return ((long) h << 40) | ((long) packed << 32) | emissive | (rgb & 0x00FFFFFFL);
+        return com.lodview.core.Column.pack(h, packed, (int) (emissive | (rgb & com.lodview.core.Column.RGB_MASK)));
     }
 
-    /** 深水压暗（与旧 LodRenderer 一致，保证 region 与 GEN 水面同色系）。 */
+    /** 深水压暗：与 LIVE/GEN 共用 {@link BlockColor#water(int)}，三路同色。 */
     private static int regionWaterColor(int depth) {
-        float f = 0.45f + 0.15f * (float) Math.exp(-depth / 10.0);
-        int r = (int) (0x3F * f);
-        int g = (int) (0x76 * f);
-        int b = (int) (0xE4 * f);
-        return (r << 16) | (g << 8) | b;
+        return BlockColor.water(depth);
     }
 
     /** 无贴图色可用时的兜底：贴图平均色×默认 tint；失败再退地图色/中灰。 */

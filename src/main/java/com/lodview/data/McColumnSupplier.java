@@ -1,6 +1,5 @@
 package com.lodview.data;
 
-import java.lang.reflect.Method;
 import java.util.Objects;
 
 import com.lodview.client.LodGenQueue;
@@ -37,9 +36,6 @@ public final class McColumnSupplier implements ColumnSupplier {
     public static final int NEAR_RADIUS_CHUNKS = 64;
 
     private static final int CHUNK = 16;
-    private static final int RGB_MASK = 0x00FFFFFF;
-    /** 旧数据源没有光照：统一按“天空光 15 / 方块光 0”编码（真实光照待 provider 升级）。 */
-    private static final int LIGHT_UNKNOWN = ColumnView.DEFAULT_LIGHT;
 
     /** 旧编码的原始取值函数：{@code (wx, wz) -> (h<<32)|rgb}，-1 表示无数据。 */
     @FunctionalInterface
@@ -70,17 +66,12 @@ public final class McColumnSupplier implements ColumnSupplier {
     }
 
     /**
-     * 旧数据源直连：Gen 侧 {@code LodGenQueue.dataAt} 是 public，直接方法引用；
-     * region 侧 {@code RegionSampler.sample} 是包私有 static，data 包不能直接调用、
-     * 又不允许改旧文件，因此用反射（见 {@link #regionBridge}）。
-     *
-     * <p>P4 接线时应改用注入式构造器（从 client 包把方法引用传进来），然后删除本方法。
-     *
-     * @throws IllegalStateException region 侧方法缺失（被重命名/裁掉）时，不静默降级
+     * 旧数据源直连：region 用 {@code RegionSampler.sample}（已是 public），Gen 用
+     * {@code LodGenQueue.dataAt}，两者都是纯方法引用，不需要反射。
      */
     public static McColumnSupplier of(Minecraft mc) {
         Objects.requireNonNull(mc, "mc");
-        return new McColumnSupplier(mc, regionBridge(mc), LodGenQueue::dataAt);
+        return new McColumnSupplier(mc, (wx, wz) -> RegionSampler.sample(mc, wx, wz), LodGenQueue::dataAt);
     }
 
     @Override
@@ -114,38 +105,10 @@ public final class McColumnSupplier implements ColumnSupplier {
     }
 
     private static ColumnView unpack(long raw, State state) {
-        final int height = (int) (raw >>> 40);
-        final int rgb = (int) (raw & RGB_MASK);
-        int light = (int) ((raw >>> 32) & 0xFF);
-        return new ColumnView(height, rgb, light, state);
-    }
-
-    // ---------------------------------------------------------------- 反射桥
-
-    private static RawSource regionBridge(Minecraft mc) {
-        final Method sample = packagePrivate(RegionSampler.class, "sample",
-                Minecraft.class, int.class, int.class);
-        return (wx, wz) -> invoke(sample, mc, wx, wz);
-    }
-
-    private static Method packagePrivate(Class<?> owner, String name, Class<?>... params) {
-        try {
-            final Method method = owner.getDeclaredMethod(name, params);
-            method.setAccessible(true);
-            return method;
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(
-                    "无法桥接 " + owner.getName() + "#" + name + "：P3 用反射调用包内旧实现，"
-                            + "P4 应改为把方法引用注入 McColumnSupplier 构造器", e);
-        }
-    }
-
-    private static long invoke(Method method, Minecraft mc, int wx, int wz) {
-        try {
-            return (Long) method.invoke(null, mc, wx, wz);
-        } catch (ReflectiveOperationException e) {
-            // 数据源不可用等价于“这一列没数据”，不打断整个 tile 的填充
-            return -1L;
-        }
+        return new ColumnView(
+                com.lodview.core.Column.height(raw),
+                com.lodview.core.Column.rgb(raw),
+                com.lodview.core.Column.light(raw),
+                state);
     }
 }
