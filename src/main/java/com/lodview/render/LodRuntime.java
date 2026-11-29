@@ -159,12 +159,17 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // 旧 v1 的已验证配方：事件 modelview 里已经含了 bob（相机姿态），
-                // 只补 translate(-cam)；投影只做“宽 far”，不再自己重建 bob。
-                // 之前把 B 又乘进 mv，等于 bob 做了两遍 → 跑动时整片 LOD 上下来回浮。
+                // 1.0.11 验证过的原版配方：
+                //   地形 = P' × V，其中 P' = P × B（bob 乘在投影上），V 只含相机旋转与 -cam。
+                // 我们宽投影会丢掉 B，所以必须先剥掉事件投影里的 B、加宽，再把 B 乘回去。
+                // 1.2.15 少了最后这一步 → bob 完全丢失，跑动时 LOD 相对地形上下浮。
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f proj = wideProjection(new Matrix4f(event.getProjectionMatrix()));
+                final Matrix4f bob = viewBobbing(event);
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                if (bob != null) {
+                    proj.mul(bob); // proj = P_wide × B
+                }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
