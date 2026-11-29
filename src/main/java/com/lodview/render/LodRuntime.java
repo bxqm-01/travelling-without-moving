@@ -489,6 +489,17 @@ public final class LodRuntime {
         }
     }
 
+    /**
+     * 重读一个 tile 的唯一入口：解除已填标记 → 重读整块列 → 作废旧版本触发重建。
+     * <p>事件/区块到达走 {@link #drainDirtyTiles()}，定期复检走 {@link #refreshNearest(int,int,int)}，
+     * 两者都只调这里，避免“两套重读逻辑各改一半”。
+     */
+    private void reloadTile(int tx, int tz) {
+        filler.forget(tx, tz);
+        filler.fillTile(tx, tz);
+        builtVersion.remove(MapLodStore.key(tx, tz));
+    }
+
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉 builtVersion，下一帧按新版本重建。 */
     private void drainDirtyTiles() {
         for (int n = 0; n < 6; n++) {
@@ -500,9 +511,7 @@ public final class LodRuntime {
             final int tx = (int) (k >> 32);
             final int tz = (int) (long) k;
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
-            filler.forget(tx, tz);
-            filler.fillTile(tx, tz);
-            builtVersion.remove(k);
+            reloadTile(tx, tz);
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
             // 每 tick 都被 6 个无意义的 fill 占满，新区域反而永远轮不到（“不加载新 LOD”）。
         }
@@ -544,7 +553,7 @@ public final class LodRuntime {
                     }
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
-                    filler.fillTile(tx, tz);
+                    reloadTile(tx, tz);
                     markNeighborTiles(tx, tz);
                     done++;
                 }
