@@ -49,23 +49,22 @@ public final class McColumnSupplier implements ColumnSupplier {
     }
 
     private final Minecraft mc;
+    private final RawSource liveFetch;
     private final RawSource regionFetch;
     private final RawSource genFetch;
 
-    /**
-     * 注入式构造（P4 推荐用法，无需反射）：
-     * <pre>
-     * new McColumnSupplier(mc,
-     *         (x, z) -&gt; RegionSampler.sample(mc, x, z),   // client 包内可直接引用
-     *         LodGenQueue::dataAt);
-     * </pre>
-     *
-     * @param mc          仅用于判断近场中心（可为 {@code null}，此时一律按远场 {@link State#GEN}）
-     * @param regionFetch 原始取值函数，-1 无数据
-     * @param genFetch    原始取值函数，-1 无数据
-     */
     public McColumnSupplier(Minecraft mc, RawSource regionFetch, RawSource genFetch) {
+        this(mc, null, regionFetch, genFetch);
+    }
+
+    /**
+     * @param liveFetch   已加载区块的活数据（可为 null）；有它 LOD 才能即时跟上玩家眼前
+     * @param regionFetch 已写盘 region 数据
+     * @param genFetch    生成队列的候选数据
+     */
+    public McColumnSupplier(Minecraft mc, RawSource liveFetch, RawSource regionFetch, RawSource genFetch) {
         this.mc = mc;
+        this.liveFetch = liveFetch;
         this.regionFetch = Objects.requireNonNull(regionFetch, "regionFetch");
         this.genFetch = Objects.requireNonNull(genFetch, "genFetch");
     }
@@ -86,6 +85,12 @@ public final class McColumnSupplier implements ColumnSupplier {
 
     @Override
     public ColumnView column(int wx, int wz) {
+        if (liveFetch != null) {
+            final long live = liveFetch.columnRaw(wx, wz);
+            if (live >= 0L) {
+                return unpack(live, State.LIVE);
+            }
+        }
         final long region = regionFetch.columnRaw(wx, wz);
         if (region >= 0L) {
             return unpack(region, State.REGION);

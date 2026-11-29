@@ -97,6 +97,7 @@ public final class LodRuntime {
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
         // 状态机（REGION/GEN/GEN2/INTERP）由 McColumnSupplier 决定，store 只负责落库。
         this.supplier = new McColumnSupplier(mc,
+                (x, z) -> liveColumn(mc, x, z),
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 LodGenQueue::dataAt);
         this.filler = new LodTileFiller(store, supplier, INTERP_PASSES);
@@ -213,6 +214,39 @@ public final class LodRuntime {
             LOG.error("[LodView] v2 shutdown 失败：{}", t.toString());
         }
     }
+
+    /**
+     * 已加载区块直接读活数据：这是 LOD 能“即时跟上”的唯一可靠来源。
+     * region 要等区块写盘、GEN 只是候选数据，都不该覆盖玩家眼前的已加载区。
+     */
+    private static long liveColumn(Minecraft mc, int x, int z) {
+        if (mc.level == null) {
+            return -1L;
+        }
+        if (!(mc.level.getChunkSource().getChunkNow(x >> 4, z >> 4)
+                instanceof net.minecraft.world.level.chunk.LevelChunk lc)) {
+            return -1L;
+        }
+        int h = lc.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                x & 15, z & 15);
+        if (h <= mc.level.getMinBuildHeight() + 1) {
+            return -1L;
+        }
+        final net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(x, h - 1, z);
+        final net.minecraft.world.level.block.state.BlockState state = lc.getBlockState(pos);
+        final int rgb = BlockColor.of(mc.level, pos, state) & 0x00FFFFFF;
+        if (rgb == 0) {
+            return -1L;
+        }
+        if (LIVE_DBG.getAndIncrement() < 10) {
+            LOG.info("[LodView] live column ({},{}) h={} state={} rgb={}",
+                    x, z, h, state, Integer.toHexString(rgb));
+        }
+        return ((long) h << 32) | rgb;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     // ------------------------------------------------------------------ 每 tick
 
