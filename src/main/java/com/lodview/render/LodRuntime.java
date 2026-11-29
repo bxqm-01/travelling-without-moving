@@ -246,7 +246,12 @@ public final class LodRuntime {
         }
         // 编码：h<<40 | light<<32 | rgb，light=(block<<4)|sky，供 ColumnPipeline 写进顶点 alpha。
         final int block = mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
-        final int sky = mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos);
+        int sky = Math.max(mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos),
+                mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos.above()));
+        if (sky == 0) {
+            // 地表列必定露天：光照引擎还没更新时兜底成天空 15，避免整片变黑
+            sky = 15;
+        }
         final int light = ((block & 0xF) << 4) | (sky & 0xF);
         return ((long) h << 40) | ((long) light << 32) | rgb;
     }
@@ -302,10 +307,18 @@ public final class LodRuntime {
                 final int tz = ctz + dz;
                 final long k = MapLodStore.key(tx, tz);
                 if (Math.max(Math.abs(dx), Math.abs(dz)) < innerTiles) {
-                    if (builtVersion.remove(k) != null) {
-                        backend.dispose(tx, tz);
+                    // 原版覆盖判定用圆形（欧氏）而不是方形：方形会在圆-方之间留出三角空带，
+                    // 那条带既被我们挖空、又不在原版的实际渲染范围内。
+                    final int cx = (tx * LodStore.TILE_SIZE + LodStore.TILE_SIZE / 2);
+                    final int cz = (tz * LodStore.TILE_SIZE + LodStore.TILE_SIZE / 2);
+                    final long ddx = cx - px;
+                    final long ddz = cz - pz;
+                    if (ddx * ddx + ddz * ddz < (long) innerTiles * LodStore.TILE_SIZE * innerTiles * LodStore.TILE_SIZE) {
+                        if (builtVersion.remove(k) != null) {
+                            backend.dispose(tx, tz);
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 final int version = store.version(tx, tz);
                 if (version < 0) {

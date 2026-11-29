@@ -234,11 +234,17 @@ public final class LodGenQueue {
                 if (rgb == 0) {
                     continue;
                 }
+                int sky = Math.max(level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
+                                new BlockPos(x, stateY, z)),
+                        level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
+                                new BlockPos(x, stateY + 1, z)));
+                if (sky == 0) {
+                    sky = 15; // 地表列露天；生成后光照尚未刷新时兜底，避免远景整片发黑
+                }
+                int block = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
+                        new BlockPos(x, stateY, z));
                 target.put(cellKey(x, z, shift), ((long) h << 40)
-                        | ((long) (((level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
-                                new BlockPos(x, stateY, z)) & 0xF) << 4)
-                                | (level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
-                                new BlockPos(x, stateY, z)) & 0xF)) << 32)
+                        | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)
                         | (rgb & 0x00FFFFFFL));
                 extractWrites++;
             }
