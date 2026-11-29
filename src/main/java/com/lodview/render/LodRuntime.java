@@ -98,6 +98,8 @@ public final class LodRuntime {
     private int refreshCounter;
     private int rebuiltAcc;
     private int emptyAcc;
+    /** F12 洞取证节流。 */
+    private int holeTick;
     private int tickCounter;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
@@ -397,6 +399,37 @@ public final class LodRuntime {
                     store.stats().validColumns());
             rebuiltAcc = 0;
             emptyAcc = 0;
+        }
+        if (debugHud && (++holeTick % 100 == 0) && Minecraft.getInstance().player != null) {
+            final var p = Minecraft.getInstance().player.blockPosition();
+            logHoles(Math.floorDiv(p.getX(), 32), Math.floorDiv(p.getZ(), 32));
+        }
+    }
+
+    /** F12 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
+    private void logHoles(int ctx, int ctz) {
+        int logged = 0;
+        for (int dz = -6; dz <= 6 && logged < 6; dz++) {
+            for (int dx = -6; dx <= 6 && logged < 6; dx++) {
+                final com.lodview.core.TileSnapshot snap = store.snapshot(ctx + dx, ctz + dz);
+                if (snap == null) {
+                    continue;
+                }
+                int none = 0;
+                for (int lz = 0; lz < com.lodview.core.TileSnapshot.SIZE; lz++) {
+                    for (int lx = 0; lx < com.lodview.core.TileSnapshot.SIZE; lx++) {
+                        if (!snap.present(lx, lz)) {
+                            none++;
+                        }
+                    }
+                }
+                if (none > 0) {
+                    LOG.info("[LodView] holes tile=({},{}) none={}/1024 dist={}",
+                            ctx + dx, ctz + dz, none,
+                            Math.round(Math.hypot(dx * 32.0, dz * 32.0)));
+                    logged++;
+                }
+            }
         }
     }
 
