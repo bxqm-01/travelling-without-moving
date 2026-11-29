@@ -117,11 +117,7 @@ public final class McColumnSupplier implements ColumnSupplier {
         final int height = (int) (raw >>> 40);
         final int rgb = (int) (raw & RGB_MASK);
         int light = (int) ((raw >>> 32) & 0xFF);
-        // 旧 region 数据在 bit24 用“发光列”标记：当作方块光 15 / 天空光 15
-        if ((rgb & 0x01000000) != 0) {
-            light = 0xFF;
-        }
-        return new ColumnView(height, rgb & RGB_MASK, light, state);
+        return new ColumnView(height, rgb, light, state);
     }
 
     // ---------------------------------------------------------------- 反射桥

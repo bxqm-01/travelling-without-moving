@@ -233,7 +233,7 @@ public final class LodGenQueue {
                 }
                 int x = baseX + lx;
                 int z = baseZ + lz;
-                int stateY = BlockColor.surfaceY(level, x, z, h);
+                int stateY = BlockColor.surfaceBlockY(level, x, z);
                 BlockState state = lc.getBlockState(new BlockPos(x, stateY, z));
                 state = BlockColor.grassIfDirt(state);
                 int rgb = colorOf(level, state, x, stateY, z);

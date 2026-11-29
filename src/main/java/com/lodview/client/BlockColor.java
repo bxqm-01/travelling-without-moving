@@ -121,25 +121,16 @@ public final class BlockColor {
     }
 
     /**
-     * 统一的“地表方块 y”：WORLD_SURFACE 会把花草/雪层算进高度，往下找到第一个挡人的方块
-     * （树叶、水、雪不下探）。live 与 GEN 必须共用这一套，否则交界处一边是草色一边是花草色。
+     * 地表方块 y：直接用原版高度图，不再自己下探。
+     * MOTION_BLOCKING = “站得住的方块”（跳过花草/雪层/水），WORLD_SURFACE 只用来保雪顶。
      */
-    public static int surfaceY(Level level, int x, int z, int h) {
-        int y = h - 1;
-        try {
-            BlockState s = level.getBlockState(new BlockPos(x, y, z));
-            boolean fluid = s.getFluidState().is(Fluids.WATER);
-            for (int k = 0; k < 4 && !fluid && !s.blocksMotion()
-                    && !(s.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)
-                    && !s.is(net.minecraft.world.level.block.Blocks.SNOW); k++) {
-                y--;
-                s = level.getBlockState(new BlockPos(x, y, z));
-                fluid = s.getFluidState().is(Fluids.WATER);
-            }
-        } catch (Throwable ignored) {
-            // 未加载区块：保持原高度
+    public static int surfaceBlockY(Level level, int x, int z) {
+        int world = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) - 1;
+        if (level.getBlockState(new BlockPos(x, world, z)).is(net.minecraft.world.level.block.Blocks.SNOW)) {
+            return world;
         }
-        return y;
+        return Math.max(level.getMinBuildHeight(),
+                level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z) - 1);
     }
 
     /** 粗采样（GEN）专用：粗采样跳过草方块常采到土，按草色画避免大片土色；真数据路径不替换。 */

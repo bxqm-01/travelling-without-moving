@@ -178,7 +178,7 @@ public final class RegionSampler {
             return -1L;
         }
         int minY = mc.level.getMinBuildHeight();
-        int relH = (int) (col >>> 40);
+        int relH = (int) (col >>> 48);
         int stateId = (int) ((col >>> 16) & 0xFFFFFF);
         int depth = (int) ((col >>> 8) & 0xFF);
         boolean water = (col & 1L) != 0L;
@@ -200,8 +200,8 @@ public final class RegionSampler {
         // bit 24 单独存「这一列有光源方块」标记（rgb 只占 0..23），
         // 不能直接让调用方 region & 2 判断——那会撞上 rgb 的蓝通道最低位，导致整片变亮
         long emissive = (col & 2L) != 0L ? (1L << 24) : 0L;
-        // bits 32..39 是读盘时铺好的方块光（岩浆/光源 0..15）；0 表示没有，退回旧口径天空 15。
-        int packed = (int) ((col >>> 32) & 0xFF);
+        // bits 40..47 是读盘时铺好的方块光（岩浆/光源 0..15）；0 表示没有，退回旧口径天空 15。
+        int packed = (int) ((col >>> 40) & 0xFF);
         if (packed == 0) {
             packed = 0x0F;
         }
@@ -270,51 +270,38 @@ public final class RegionSampler {
             if (tag == null) {
                 return null;
             }
-            long[] hm = tag.getCompound("Heightmaps").getLongArray("WORLD_SURFACE");
-            if (hm.length == 0) {
+            CompoundTag heightmaps = tag.getCompound("Heightmaps");
+            long[] hm = heightmaps.getLongArray("WORLD_SURFACE");
+            long[] motion = heightmaps.getLongArray("MOTION_BLOCKING");
+            if (hm.length == 0 && motion.length == 0) {
                 return null;
             }
-            long[] floorHm = tag.getCompound("Heightmaps").getLongArray("OCEAN_FLOOR");
+            long[] floorHm = heightmaps.getLongArray("OCEAN_FLOOR");
             int perLong = 64 / 9;
             long[] out = new long[256];
             int[] lamps = new int[256];
             for (int i = 0; i < 256; i++) {
-                int rel = (int) ((hm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
                 int lx = i & 15;
                 int lz = i >> 4;
-                // rel 是相对 minY 的高度；取"地表方块"要传绝对 y，否则会查到地表上方 64 格（空气→灰）
-                int stateY = minY + rel - 1;
+                // 地表方块按原版高度图取，自己不再下探：MOTION_BLOCKING 已经跳过花草/雪层/水。
+                int yMotion = motion.length > 0 ? minY + heightAt(motion, i, perLong) - 1 : minY;
+                int yWorld = hm.length > 0 ? minY + heightAt(hm, i, perLong) - 1 : yMotion;
+                int stateY = yMotion;
+                BlockState topState = blockAt(tag, lx, yWorld, lz);
+                if (topState != null && topState.is(net.minecraft.world.level.block.Blocks.SNOW)) {
+                    stateY = yWorld;
+                }
                 BlockState state = blockAt(tag, lx, stateY, lz);
                 if (state == null) {
                     out[i] = 0L;
                     continue;
                 }
-                // WORLD_SURFACE 会把花草也算进高度；花草没有顶面，取色会退成灰。
-                // 往下找到第一个"挡人"的方块：树叶虽然不遮挡光但挡人，必须保留（否则会穿过树冠掉进空气变灰）；
-                // 雪层自己保留（顶面是白的）。最多下探 4 格。
-                // 水面不能下探：水底下探会把整片海渲染成海底方块（沙子/石头）
-                boolean fluidSurface = state.getFluidState().is(Fluids.WATER);
                 // 顺手记录这一列有没有光源方块（火把/灯笼/岩浆…）：region 里没有光照数据，
                 // 但夜里远处的灯光是玩家定位的重要线索，L3 会按这个标记自己铺一圈光
                 int emission = state.getLightEmission();
-                for (int k = 0; k < 4 && !fluidSurface && state != null
-                        && !state.blocksMotion()
-                        && !(state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)
-                        && !state.is(net.minecraft.world.level.block.Blocks.SNOW); k++) {
-                    stateY--;
-                    state = blockAt(tag, lx, stateY, lz);
-                    if (state != null) {
-                        emission = Math.max(emission, state.getLightEmission());
-                    }
-                }
-                if (state == null) {
-                    out[i] = 0L;
-                    continue;
-                }
                 lamps[i] = emission;
-                boolean water = state != null && state.getFluidState().is(Fluids.WATER);
+                boolean water = state.getFluidState().is(Fluids.WATER);
                 int depth = 1;
-                // 高度必须跟取色方块一致：下探过建筑后按新地表重算，否则哨站还是屋顶高度的平台。
                 int relOut = stateY + 1 - minY;
                 if (water && floorHm.length > 0) {
                     int frel = (int) ((floorHm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
@@ -326,8 +313,9 @@ public final class RegionSampler {
                 }
                 // 方块状态 id 必须是 24 位：大型整合包里 Block.getId 很容易超过 65535，
                 // 截成 16 位会解出完全不相干的方块（典型现象：水面变成石头的灰色）。
+                // 布局：relOut 48..56 | 光照 40..47 | stateId 16..39 | depth 8..15 | flags 0..7。
                 int stateId = Block.getId(state) & 0xFFFFFF;
-                out[i] = ((long) relOut << 40)
+                out[i] = ((long) relOut << 48)
                         | ((long) stateId << 16)
                         | ((long) Math.min(255, depth) << 8)
                         | (water ? 1L : 0L)
@@ -365,7 +353,7 @@ public final class RegionSampler {
                     // 与 GEN 同口径：block light 上限 12，避免光源在夜里顶成白块。
                     best = Math.min(12, best);
                     // 打包成 block<<4 | sky，兼容 sample() 与顶点 alpha 的口径。
-                    out[i] |= (((long) (best & 0xF) << 4) | 0x0FL) << 32;
+                    out[i] |= (((long) (best & 0xF) << 4) | 0x0FL) << 40;
                 }
             }
             return out;
@@ -420,6 +408,11 @@ public final class RegionSampler {
         try (DataInputStream dis = new DataInputStream(in)) {
             return NbtIo.read(dis);
         }
+    }
+
+    /** 从 9 bits/格、64 格/长度的原版高度图里取一格（相对 minY）。 */
+    private static int heightAt(long[] hm, int i, int perLong) {
+        return (int) ((hm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
     }
 
     private static BlockState blockAt(CompoundTag tag, int lx, int y, int lz) {

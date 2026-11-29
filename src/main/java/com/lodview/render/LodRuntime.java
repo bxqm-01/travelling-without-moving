@@ -275,12 +275,10 @@ public final class LodRuntime {
                 instanceof net.minecraft.world.level.chunk.LevelChunk lc)) {
             return -1L;
         }
-        int h = lc.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
-                x & 15, z & 15);
-        if (h <= mc.level.getMinBuildHeight() + 1) {
+        final int surface = BlockColor.surfaceBlockY(mc.level, x, z);
+        if (surface <= mc.level.getMinBuildHeight()) {
             return -1L;
         }
-        final int surface = BlockColor.surfaceY(mc.level, x, z, h);
         final net.minecraft.core.BlockPos statePos = new net.minecraft.core.BlockPos(x, surface, z);
         final net.minecraft.core.BlockPos pos = statePos;
         final net.minecraft.world.level.block.state.BlockState state = lc.getBlockState(statePos);
@@ -290,7 +288,7 @@ public final class LodRuntime {
         }
         if (LIVE_DBG.getAndIncrement() < 10) {
             LOG.info("[LodView] live column ({},{}) h={} state={} rgb={}",
-                    x, z, h, state, Integer.toHexString(rgbRaw));
+                    x, z, surface, state, Integer.toHexString(rgbRaw));
         }
         final int block;
         int sky = Math.max(mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos),
