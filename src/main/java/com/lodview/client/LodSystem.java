@@ -26,6 +26,7 @@ public final class LodSystem {
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
     private static KeyMapping debugKey;
+    private static KeyMapping matrixKey;
 
     private LodSystem() {
     }
@@ -39,6 +40,11 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
         NeoForge.EVENT_BUS.addListener(LodSystem::onClientTick);
         NeoForge.EVENT_BUS.addListener(LodRuntime::onClientTick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.chunkLoaded(e.getChunk().getPos().x, e.getChunk().getPos().z);
+            }
+        });
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener(LodSystem::onRegisterKeys);
     }
@@ -48,12 +54,22 @@ public final class LodSystem {
         debugKey = new KeyMapping("key.lodview.debug", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F12, "key.categories.lodview");
         event.register(debugKey);
+        // F11：循环三种矩阵写法，用于定位 bob 不同步；不改变数据与几何。
+        matrixKey = new KeyMapping("key.lodview.matrix", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F11, "key.categories.lodview");
+        event.register(matrixKey);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
         if (debugKey != null) {
             while (debugKey.consumeClick()) {
                 LodRuntime.debugHud = !LodRuntime.debugHud;
+            }
+        }
+        if (matrixKey != null) {
+            while (matrixKey.consumeClick()) {
+                LodRuntime.matrixMode = (LodRuntime.matrixMode + 1) % 3;
+                System.out.println("[LodView] matrix mode = " + LodRuntime.matrixMode);
             }
         }
     }

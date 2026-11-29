@@ -95,6 +95,12 @@ public final class LodRuntime {
     private int radiusTiles;
     private int refreshCounter;
 
+    /** F11 切换的三种矩阵写法，用于定位“bob 不同步”的剩余一种可能。0=事件矩阵直用 1=B×V 2=P×B。 */
+    public static volatile int matrixMode = 1;
+
+    /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
+    private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
     private LodRuntime(Minecraft mc) {
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
         // 状态机（REGION/GEN/GEN2/INTERP）由 McColumnSupplier 决定，store 只负责落库。
@@ -157,13 +163,19 @@ public final class LodRuntime {
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
                 final Matrix4f bob = viewBobbing(event);
-                // 原版是 P' = P × B（bob 乘在投影上）。等价写法是 (P × B) × V = P × (B × V)：
-                // 把 B 左乘进 mv、投影只保留“去 bob 的宽投影”，避免 B 的平移被 far=12000
-                // 的投影缩放后与相机位置重复叠加（跑动时远景上下漂移）。
-                if (bob != null) {
-                    mv.set(new Matrix4f(bob).mul(mv));
+                final Matrix4f projWide = wideProjection(unbobbedProjection(event, bob));
+                final Matrix4f projBobbed = wideProjection(new Matrix4f(event.getProjectionMatrix()));
+                Matrix4f proj;
+                if (matrixMode == 0) {
+                    proj = projBobbed; // 事件投影本身就带 bob，mv 不再补
+                } else if (matrixMode == 2) {
+                    proj = bob != null ? new Matrix4f(projWide).mul(bob) : projWide;
+                } else {
+                    if (bob != null) {
+                        mv.set(new Matrix4f(bob).mul(mv));
+                    }
+                    proj = projWide;
                 }
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -196,7 +208,8 @@ public final class LodRuntime {
         final String line = "TWM " + stats.tiles()
                 + " tiles, " + stats.validColumns() + " cols, interp=" + stats.count(State.INTERP)
                 + " none=" + stats.count(State.NONE)
-                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
+                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + " mx=" + matrixMode;
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }
@@ -297,9 +310,12 @@ public final class LodRuntime {
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
+        // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
+        //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {
             refreshNearest(ctx, ctz, 4);
         }
+        drainDirtyTiles();
 
         // 2) 版本变了就重建：snapshot -> pipeline -> VBO
         int rebuilt = 0;
@@ -372,6 +388,25 @@ public final class LodRuntime {
         if (rebuilt + empty > 0) {
             LOG.debug("[LodView] v2 center={} radius={} rebuilt={} empty={} vbo={}",
                     centerTile, radiusTiles, rebuilt, empty, backend.tileCount());
+        }
+    }
+
+    /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
+    public static void chunkLoaded(int cx, int cz) {
+        DIRTY_TILES.offer(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
+    }
+
+    /** 每 tick 最多重读 6 个脏 tile；重读后清掉 builtVersion，下一帧按新版本重建。 */
+    private void drainDirtyTiles() {
+        for (int n = 0; n < 6; n++) {
+            final Long k = DIRTY_TILES.poll();
+            if (k == null) {
+                return;
+            }
+            final int tx = (int) (k >> 32);
+            final int tz = (int) (long) k;
+            filler.fillTile(tx, tz);
+            builtVersion.remove(k);
         }
     }
 
