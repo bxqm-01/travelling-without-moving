@@ -240,9 +240,17 @@ public final class LodGenQueue {
         }
     }
 
-    /** GEN 取色：地图色兜底（贴图平均色依赖渲染线程的 BakedModel，不能在这里取）。 */
+    /** GEN 取色：优先贴图平均色×tint（与 region/L2 一致），取不到才退回地图色。 */
     private static int colorOf(net.minecraft.world.level.Level level,
                                BlockState state, int x, int y, int z) {
+        try {
+            int c = BlockColor.of(level, new BlockPos(x, y, z), state) & 0x00FFFFFF;
+            if (c != 0) {
+                return c;
+            }
+        } catch (Throwable ignored) {
+            // 落到地图色
+        }
         int c = state.getMapColor(level, new BlockPos(x, y, z)).col & 0x00FFFFFF;
         return c == 0 ? 0x6A8F5A : c;
     }

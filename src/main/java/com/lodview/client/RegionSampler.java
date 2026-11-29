@@ -185,8 +185,16 @@ public final class RegionSampler {
         return (r << 16) | (g << 8) | b;
     }
 
-    /** 无贴图色可用时的兜底：地图色；地图色为 0（玻璃/空气等）用中灰。 */
+    /** 无贴图色可用时的兜底：贴图平均色×默认 tint；失败再退地图色/中灰。 */
     private static int colorForRegion(BlockState state) {
+        try {
+            int c = BlockColor.region(state) & 0x00FFFFFF;
+            if (c != 0) {
+                return c;
+            }
+        } catch (Throwable ignored) {
+            // 落到地图色
+        }
         int c = state.getMapColor(net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
                 net.minecraft.core.BlockPos.ZERO).col & 0x00FFFFFF;
         return c == 0 ? 0x808080 : c;
