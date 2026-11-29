@@ -73,6 +73,8 @@ public final class LodRuntime {
 
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
+    /** 自检：相机正前方 100 格的 NDC 与相机 yaw/pitch（F3 HUD 显示）。 */
+    private static volatile float DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH;
 
     private final MapLodStore store = new MapLodStore();
     private final ColumnPipeline pipeline = new ColumnPipeline();
@@ -153,6 +155,22 @@ public final class LodRuntime {
                     mv.set(bob.mul(mv)); // 原版把 bob 左乘进 view：mv = B · (R · T(-cam))
                 }
                 final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                // 自检：把“相机正前方 100 格”投影一次，NDC 应接近 (0,0,-某值)。
+                // 若这里正常而画面仍摊平，就不是视图矩阵的问题，而是绘制/合成阶段。
+                {
+                    final float sx = (float) (cam.x + look.x * 100.0);
+                    final float sy = (float) (cam.y + look.y * 100.0);
+                    final float sz = (float) (cam.z + look.z * 100.0);
+                    final org.joml.Vector4f p = new org.joml.Vector4f(sx, sy, sz, 1.0f)
+                            .mul(new Matrix4f(proj).mul(mv));
+                    if (p.w != 0.0f) {
+                        DBG_NDC_X = p.x / p.w;
+                        DBG_NDC_Y = p.y / p.w;
+                        DBG_NDC_Z = p.z / p.w;
+                    }
+                    DBG_YAW = event.getCamera().getYRot();
+                    DBG_PITCH = event.getCamera().getXRot();
+                }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -192,6 +210,11 @@ public final class LodRuntime {
                 + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
+        final String dbg = String.format(java.util.Locale.ROOT,
+                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f pitch=%.0f",
+                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH);
+        g.drawString(mc.font, dbg,
+                g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 4, 0xFF66FF99, true);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
