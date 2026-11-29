@@ -75,8 +75,8 @@ public final class LodRuntime {
     /** 超出「当前半径 + 4」的 VBO 直接释放，避免跑图后显存只增不减。 */
     private static final int EVICT_MARGIN_TILES = 4;
 
-    /** 生效开关：v2 是唯一路径，保留它只用于“异常后自关断”。 */
-    public static boolean enabled = false;
+    /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
+    public static boolean enabled = true;
 
     /** 唯一的调试开关（F12）：只在为 true 时画右下角那一行 HUD。 */
     public static volatile boolean debugHud = false;
