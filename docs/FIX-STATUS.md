@@ -47,3 +47,6 @@
   store.version == 提交时版本，过期直接丢弃；shutdown 关闭线程池并清队列。
 - 离线：ColumnCheck / RecipeCheck / StoreTierCheck / FillerCheck 全 PASS。
   线程路径只能在游戏内观察（LodView-mesh 线程存在、tick 日志 building= 收敛）。
+- 新增 scratch/ThreadBuildCheck.java：同一快照 4 线程并发 build 16 次，输出与单线程基线
+  逐字节一致（verts=15402 / bytes=246432）；单次 build 平均 197 µs ⇒ 8 tile/tick ≈ 1.6 ms，
+  放在 worker 上不再占主线程。
