@@ -253,7 +253,7 @@ public final class LodGenQueue {
                         Math.min(emission, 12));
                 if (emission > 0 && sky >= 14) {
                     // 白天岩浆/萤石按满亮度画会像"自发光贴片"；压暗一档，夜里仍靠 block light 发亮。
-                    rgb = BlockColor.dim(rgb, 200, 255);
+                    rgb = BlockColor.emissive(rgb);
                 }
                 target.put(cellKey(x, z, shift), ((long) (stateY + 1) << 40)
                         | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)

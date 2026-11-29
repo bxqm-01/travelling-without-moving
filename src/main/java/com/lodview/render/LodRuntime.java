@@ -213,8 +213,10 @@ public final class LodRuntime {
         final LodStats stats = rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
         final String line = "TWM " + stats.tiles()
-                + " tiles, " + stats.validColumns() + " cols, interp=" + stats.count(State.INTERP)
-                + " none=" + stats.count(State.NONE)
+                + " tiles, " + stats.validColumns() + " cols"
+                + " live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
+                + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
+                + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE)
                 + " boost=" + MeshOptions.LIGHT_BOOST
                 + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
         g.drawString(mc.font, line,
@@ -282,28 +284,43 @@ public final class LodRuntime {
         final net.minecraft.core.BlockPos statePos = new net.minecraft.core.BlockPos(x, surface, z);
         final net.minecraft.core.BlockPos pos = statePos;
         final net.minecraft.world.level.block.state.BlockState state = lc.getBlockState(statePos);
-        final int rgb = BlockColor.of(mc.level, statePos, state) & 0x00FFFFFF;
-        if (rgb == 0) {
+        final int rgbRaw = BlockColor.of(mc.level, statePos, state) & 0x00FFFFFF;
+        if (rgbRaw == 0) {
             return -1L;
         }
         if (LIVE_DBG.getAndIncrement() < 10) {
             LOG.info("[LodView] live column ({},{}) h={} state={} rgb={}",
-                    x, z, h, state, Integer.toHexString(rgb));
+                    x, z, h, state, Integer.toHexString(rgbRaw));
         }
-        // 编码：h<<40 | light<<32 | rgb，light=(block<<4)|sky，供 ColumnPipeline 写进顶点 alpha。
-        final int block = mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        final int block;
         int sky = Math.max(mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos),
                 mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos.above()));
         if (sky == 0) {
             // 地表列必定露天：光照引擎还没更新时兜底成天空 15，避免整片变黑
             sky = 15;
         }
+        final int emission = state.getLightEmission();
+        block = Math.max(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos),
+                Math.min(emission, 12));
+        final int rgb = (emission > 0 && sky >= 14) ? BlockColor.emissive(rgbRaw) : rgbRaw;
         final int light = ((block & 0xF) << 4) | (sky & 0xF);
+        // 取证：region 与 live 对同一列的高度若差 1 格，就是"顶层草方块被剔掉"的来源。
+        if (DIFF_DBG.getAndIncrement() < 24) {
+            long rs = RegionSampler.sample(mc, x, z);
+            if (rs > 0) {
+                int rh = (int) (rs >>> 40);
+                if (rh != surface + 1) {
+                    LOG.info("[LodView] height diff live={} region={} at ({},{})", surface + 1, rh, x, z);
+                }
+            }
+        }
         // 高度与取色必须取同一个方块：surfaceY 会跳花草/雪，仍用 h 会把花草画到地面上方。
         return ((long) (surface + 1) << 40) | ((long) light << 32) | rgb;
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger DIFF_DBG =
             new java.util.concurrent.atomic.AtomicInteger();
 
     // ------------------------------------------------------------------ 每 tick

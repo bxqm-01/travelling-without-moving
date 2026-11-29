@@ -190,6 +190,10 @@ public final class RegionSampler {
             BlockState state = Block.stateById(stateId);
             rgb = colorForRegion(state);
         }
+        // 自发光方块与 GEN 同口径压暗：否则 region 路径的岩浆是整块亮橙，改 GEN 看不出来。
+        if ((col & 2L) != 0L) {
+            rgb = BlockColor.emissive(rgb & 0x00FFFFFF);
+        }
         if (DBG.getAndIncrement() < 8) {
             BlockState dbgState = Block.stateById(stateId);
             org.slf4j.LoggerFactory.getLogger("LodView").info(
@@ -361,6 +365,8 @@ public final class RegionSampler {
                     }
                 }
                 if (best > 0) {
+                    // 与 GEN 同口径：block light 上限 12，避免光源在夜里顶成白块。
+                    best = Math.min(12, best);
                     // 打包成 block<<4 | sky，兼容 sample() 与顶点 alpha 的口径。
                     out[i] |= (((long) (best & 0xF) << 4) | 0x0FL) << 32;
                 }
