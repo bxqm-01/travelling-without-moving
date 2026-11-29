@@ -1,4 +1,4 @@
-﻿package com.lodview.client;
+package com.lodview.client;
 
 import com.lodview.render.LodRuntime;
 import com.mojang.blaze3d.platform.InputConstants;
