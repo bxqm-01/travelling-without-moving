@@ -80,8 +80,8 @@ public final class LodRuntime {
 
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
-    /** F7 诊断：0=事件矩阵（默认）1=JOML lookAt 2=事件矩阵但不加 bob 3=只平移。 */
-    public static volatile int VIEW_MODE = 0;
+    /** F7 诊断：0=事件矩阵 1=JOML lookAt 2=事件矩阵、bob 放回投影（默认，实测正确）3=只平移。 */
+    public static volatile int VIEW_MODE = 2;
 
     public static void cycleViewMode() {
         VIEW_MODE = (VIEW_MODE + 1) % 4;
@@ -184,7 +184,10 @@ public final class LodRuntime {
                     default -> {
                     }
                 }
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                final Matrix4f proj0 = wideProjection(unbobbedProjection(event, bob));
+                // F7 view=2 定为默认：bob 不再左乘进 view，而是按原版放回投影（P' = P × B），
+                // 避免“手写 bob 空间”与 MC 的约定打架；view=2 实测是唯一方向正确的组合。
+                final Matrix4f proj = (VIEW_MODE == 2 && bob != null) ? new Matrix4f(proj0).mul(bob) : proj0;
                 // 自检：把“相机正前方 100 格”投影一次，NDC 应接近 (0,0,-某值)。
                 // 若这里正常而画面仍摊平，就不是视图矩阵的问题，而是绘制/合成阶段。
                 {
