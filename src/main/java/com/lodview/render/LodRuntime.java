@@ -169,9 +169,12 @@ public final class LodRuntime {
                 // modelview is identity at this stage, so it must not be used here.
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f proj = new Matrix4f(event.getProjectionMatrix());
-                final float vanFar = Math.max(64.0f, mc.options.getEffectiveRenderDistance() * 16.0f);
-                setDepthRemap(vanFar, 0.05f, 12000.0f, 0.05f);
+                // 自建宽投影（far=12000），bob 乘在投影上，与原版 P×B 同构；
+                // 深度已是 12000 约定，不做 z 重映射（源 far=目标 far ⇒ A=1,B=0）。
+                final Matrix4f bob = viewBobbing(event);
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                proj.mul(bob);
+                setDepthRemap(12000.0f, 0.05f, 12000.0f, 0.05f);
                 matrixLog(mv, proj);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {

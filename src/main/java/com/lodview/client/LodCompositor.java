@@ -129,19 +129,10 @@ public final class LodCompositor {
         Matrix4f identity = new Matrix4f();
         float lodNear = 0.05f;
         float lodFar = 12000.0f;
-        Matrix4f p = new Matrix4f(event.getProjectionMatrix());
+        // 原版投影 far = rd(区块) × 64；直接用常量，避免从 P×B 反解（会被 bob 污染）。
+        int rdChunks = Minecraft.getInstance().options.getEffectiveRenderDistance();
         float vanNear = 0.05f;
-        float vanFar = 512.0f;
-        float denomNear = p.m22() - 1.0f;
-        float denomFar = p.m22() + 1.0f;
-        if (Math.abs(denomNear) > 1.0e-6f && Math.abs(denomFar) > 1.0e-6f) {
-            vanNear = p.m32() / denomNear;
-            vanFar = p.m32() / denomFar;
-        }
-        if (!(vanNear > 0.0f) || !(vanFar > vanNear)) {
-            vanNear = 0.05f;
-            vanFar = 512.0f;
-        }
+        float vanFar = Math.max(64.0f, rdChunks * 64.0f);
 
         if (fullscreen == null) {
             fullscreen = buildFullscreenTriangle();
