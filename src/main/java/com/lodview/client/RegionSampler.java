@@ -173,7 +173,7 @@ public final class RegionSampler {
         // bit 24 单独存「这一列有光源方块」标记（rgb 只占 0..23），
         // 不能直接让调用方 region & 2 判断——那会撞上 rgb 的蓝通道最低位，导致整片变亮
         long emissive = (col & 2L) != 0L ? (1L << 24) : 0L;
-        return ((long) h << 32) | emissive | (rgb & 0x00FFFFFFL);
+        return ((long) h << 40) | ((long) (0x0F) << 32) | emissive | (rgb & 0x00FFFFFFL);
     }
 
     /** 深水压暗（与旧 LodRenderer 一致，保证 region 与 GEN 水面同色系）。 */

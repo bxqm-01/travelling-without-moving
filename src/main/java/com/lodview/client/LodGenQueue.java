@@ -234,7 +234,12 @@ public final class LodGenQueue {
                 if (rgb == 0) {
                     continue;
                 }
-                target.put(cellKey(x, z, shift), ((long) h << 32) | rgb);
+                target.put(cellKey(x, z, shift), ((long) h << 40)
+                        | ((long) (((level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
+                                new BlockPos(x, stateY, z)) & 0xF) << 4)
+                                | (level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
+                                new BlockPos(x, stateY, z)) & 0xF)) << 32)
+                        | (rgb & 0x00FFFFFFL));
                 extractWrites++;
             }
         }

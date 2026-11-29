@@ -174,12 +174,12 @@ public final class LodRuntime {
         }
     }
 
-    /** F12 打开时的一行诊断：tiles/valid/interp/none/draw。 */
+    /** F12 或 F3 打开时的一行诊断：tiles/valid/interp/none/draw。 */
     public static void onRenderGui(RenderGuiEvent.Post event) {
-        if (!debugHud) {
+        final Minecraft mc = Minecraft.getInstance();
+        if (!debugHud && !mc.getDebugOverlay().showDebugScreen()) {
             return;
         }
-        final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             return;
         }
@@ -244,7 +244,11 @@ public final class LodRuntime {
             LOG.info("[LodView] live column ({},{}) h={} state={} rgb={}",
                     x, z, h, state, Integer.toHexString(rgb));
         }
-        return ((long) h << 32) | rgb;
+        // 编码：h<<40 | light<<32 | rgb，light=(block<<4)|sky，供 ColumnPipeline 写进顶点 alpha。
+        final int block = mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        final int sky = mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos);
+        final int light = ((block & 0xF) << 4) | (sky & 0xF);
+        return ((long) h << 40) | ((long) light << 32) | rgb;
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =
@@ -284,8 +288,8 @@ public final class LodRuntime {
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
-        if ((++refreshCounter % 20) == 0) {
-            refreshNearest(ctx, ctz, 2);
+        if ((++refreshCounter % 5) == 0) {
+            refreshNearest(ctx, ctz, 4);
         }
 
         // 2) 版本变了就重建：snapshot -> pipeline -> VBO

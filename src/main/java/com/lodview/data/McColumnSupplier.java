@@ -114,10 +114,14 @@ public final class McColumnSupplier implements ColumnSupplier {
     }
 
     private static ColumnView unpack(long raw, State state) {
-        final int height = (int) (raw >>> 32);
+        final int height = (int) (raw >>> 40);
         final int rgb = (int) (raw & RGB_MASK);
-        // TODO(P5c+)：region/GEN 的 raw 目前没有光照位；provider 升级后把 light 从这里透传。
-        return new ColumnView(height, rgb, LIGHT_UNKNOWN, state);
+        int light = (int) ((raw >>> 32) & 0xFF);
+        // 旧 region 数据在 bit24 用“发光列”标记：当作方块光 15 / 天空光 15
+        if ((rgb & 0x01000000) != 0) {
+            light = 0xFF;
+        }
+        return new ColumnView(height, rgb & RGB_MASK, light, state);
     }
 
     // ---------------------------------------------------------------- 反射桥
