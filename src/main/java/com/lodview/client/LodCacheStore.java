@@ -42,6 +42,8 @@ public final class LodCacheStore {
 
     /** 已请求、尚未读回的 tile（避免重复排队）。 */
     private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
+    /** 换世界计数：LodRuntime 用它重置“从近到远”的预热游标。 */
+    private static final java.util.concurrent.atomic.AtomicInteger EPOCH = new java.util.concurrent.atomic.AtomicInteger();
     /** 观测计数：请求过多少、真正读到多少、跳过多少（文件不存在/过期/坏）。 */
     private static final java.util.concurrent.atomic.AtomicInteger REQUESTS = new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicInteger HITS = new java.util.concurrent.atomic.AtomicInteger();
@@ -83,6 +85,7 @@ public final class LodCacheStore {
             return;
         }
         world = w;
+        EPOCH.incrementAndGet();
         REQUESTED.clear();
         LOADED.clear();
         dir = mc.gameDirectory.toPath().resolve("lodview-cache")
@@ -164,6 +167,11 @@ public final class LodCacheStore {
     /** 该 tile 是否已经请求过（HUD 诊断用）。 */
     public static int pendingLoads() {
         return REQUESTED.size();
+    }
+
+    /** 换世界计数（0 表示还没进过世界）。 */
+    public static int epoch() {
+        return EPOCH.get();
     }
 
     /** HUD 用：命中/请求 + 写入数。 */

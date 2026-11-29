@@ -17,6 +17,7 @@ import com.lodview.core.LodStats;
 import com.lodview.core.LodStore;
 import com.lodview.core.Mesh;
 import com.lodview.core.MeshOptions;
+import com.lodview.core.RingWalker;
 import com.lodview.core.State;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
@@ -131,6 +132,9 @@ public final class LodRuntime {
     private boolean firstDrawLogged;
     /** 每 tick 最多写几个缓存文件（避免一次性 IO 抖动）。 */
     private int savesThisTick;
+    /** 进世界后“由近到远”请求磁盘缓存的游标。 */
+    private RingWalker preheat;
+    private int preheatEpoch = -1;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -378,6 +382,7 @@ public final class LodRuntime {
         // 0b) 磁盘缓存：换世界换目录；读回的 tile 按 GEN 灌进 store（真值仍可覆盖）
         LodCacheStore.ensureWorld(mc);
         applyCacheLoads();
+        preheatCache();
 
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
@@ -860,6 +865,25 @@ public final class LodRuntime {
                 }
             }
             gate.forget(MapLodStore.key(s.tx(), s.tz()));
+        }
+    }
+    /** 每 tick 从内到外请求一小批缓存，保证“近处先成形”。 */
+    private void preheatCache() {
+        final int epoch = LodCacheStore.epoch();
+        if (epoch == 0) {
+            return;
+        }
+        if (epoch != preheatEpoch || preheat == null) {
+            preheatEpoch = epoch;
+            preheat = new RingWalker(radiusTiles);
+        }
+        final int ctx = (int) (centerTile >> 32);
+        final int ctz = (int) centerTile;
+        final int[] p = new int[2];
+        int budget = 12;
+        while (budget > 0 && preheat.next(p)) {
+            LodCacheStore.requestLoad(ctx + p[0], ctz + p[1]);
+            budget--;
         }
     }
 }
