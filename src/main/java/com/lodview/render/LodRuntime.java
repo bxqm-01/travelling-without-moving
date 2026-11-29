@@ -88,6 +88,27 @@ public final class LodRuntime {
     private final MapLodStore store = new MapLodStore();
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend = new GlRenderBackend();
+    /** 每 tick 最多提交多少个 tile 去构建（异步后限额按“提交”算，不再卡上传）。 */
+    private static final int REBUILD_SUBMIT_BUDGET = 8;
+
+    /**
+     * snapshot→顶点 的单线程构建器：把主线程上最贵的一段挪走。
+     * 纯计算（只读快照 + 环高数组 + 静态常量），不碰 GL、不碰 store。
+     */
+    private final java.util.concurrent.ExecutorService meshPool =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                final Thread t = new Thread(r, "LodView-mesh");
+                t.setDaemon(true);
+                return t;
+            });
+    /** 已提交、尚未上传的 tile：防止同一 tile 被重复排队。 */
+    private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** worker 构建完成、等客户端线程上传的结果。 */
+    private final java.util.Queue<MeshResult> meshResults = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** 一次 build 的产物；{@code mesh == null} 表示构建抛异常（该版本不再重试）。 */
+    private record MeshResult(long key, int tx, int tz, int version, Mesh mesh) {}
+
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
     private final Map<Long, Integer> builtVersion = new HashMap<>();
@@ -252,6 +273,9 @@ public final class LodRuntime {
             return;
         }
         try {
+            rt.meshPool.shutdownNow();
+            rt.building.clear();
+            rt.meshResults.clear();
             rt.store.clear();
             rt.builtVersion.clear();
             rt.backend.disposeAll();
@@ -336,6 +360,9 @@ public final class LodRuntime {
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);
 
+        // 0) 先把 worker 上一轮构建好的 mesh 上传（GL 只能在客户端线程做）。
+        drainMeshResults();
+
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
@@ -349,9 +376,8 @@ public final class LodRuntime {
         }
         drainDirtyTiles();
 
-        // 2) 版本变了就重建：snapshot -> pipeline -> VBO
-        int rebuilt = 0;
-        int empty = 0;
+        // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
+        int submitted = 0;
         outer:
         for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
             for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
@@ -384,8 +410,12 @@ public final class LodRuntime {
                 if (seen != null && seen.intValue() == version) {
                     continue; // 已是最新
                 }
+                if (!building.add(k)) {
+                    continue; // 已在构建：等它上传/丢弃后，下一轮再判断
+                }
                 final TileSnapshot snap = store.snapshot(tx, tz);
                 if (snap == null) {
+                    building.remove(k);
                     continue;
                 }
                 // v2 默认 LIGHTMAP：生成器把每列 packed light 写进顶点 alpha，GL 侧原样上传。
@@ -406,16 +436,21 @@ public final class LodRuntime {
                     }
                 }
                 final BorderHeights borders = (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
-                final Mesh mesh = pipeline.build(snap, MeshOptions.DEFAULT, borders);
-                backend.upload(tx, tz, mesh);
-                builtVersion.put(k, mesh.version());
-                if (mesh.vertexCount() > 0) {
-                    rebuilt++;
-                } else {
-                    empty++;
-                }
-                // 每 tick 只重建有限个 tile，避免一次补 2400 个把一帧拖死
-                if (rebuilt + empty >= 8) {
+                // 构建交给单线程 worker：快照、环高数组、options 都是不可变输入，
+                // pipeline 只读它们 + 静态常量，所以不需要加锁。
+                final int ver = version;
+                meshPool.execute(() -> {
+                    Mesh built = null;
+                    try {
+                        built = pipeline.build(snap, MeshOptions.DEFAULT, borders);
+                    } catch (Throwable t) {
+                        LOG.error("[LodView] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
+                    }
+                    meshResults.add(new MeshResult(k, tx, tz, ver, built));
+                });
+                submitted++;
+                // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
+                if (submitted >= REBUILD_SUBMIT_BUDGET) {
                     break outer;
                 }
             }
@@ -430,11 +465,9 @@ public final class LodRuntime {
             RegionSampler.expireMissing();
         }
 
-        if (rebuilt + empty > 0) {
-            rebuiltAcc += rebuilt;
-            emptyAcc += empty;
-            LOG.debug("[LodView] v2 center={} radius={} rebuilt={} empty={} vbo={}",
-                    centerTile, radiusTiles, rebuilt, empty, backend.tileCount());
+        if (submitted > 0) {
+            LOG.debug("[LodView] v2 center={} radius={} submitted={} building={} vbo={}",
+                    centerTile, radiusTiles, submitted, building.size(), backend.tileCount());
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
         if ((++tickCounter % 100) == 0) {
@@ -450,9 +483,33 @@ public final class LodRuntime {
         }
     }
 
+    /**
+     * 把 worker 构建好的 mesh 在客户端线程上传；版本变了或数据没了就丢弃。
+     * 上传必须在这里（客户端线程 = 渲染线程），不能在 worker 里碰 GL。
+     */
+    private void drainMeshResults() {
+        MeshResult r;
+        while ((r = meshResults.poll()) != null) {
+            building.remove(r.key());
+            final Mesh mesh = r.mesh();
+            if (mesh == null) {
+                continue; // 构建失败：不记 builtVersion，等下轮版本变化再试
+            }
+            if (store.version(r.tx(), r.tz()) != r.version()) {
+                continue; // 构建期间数据又变了：这份过期，交给新一轮
+            }
+            backend.upload(r.tx(), r.tz(), mesh);
+            builtVersion.put(r.key(), mesh.version());
+            if (mesh.vertexCount() > 0) {
+                rebuiltAcc++;
+            } else {
+                emptyAcc++;
+            }
+        }
+    }
+
     /** F12 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
-    private void logHoles(int ctx, int ctz) {
-        LOG.info("[LodView] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
+    private void logHoles(int ctx, int ctz) {        LOG.info("[LodView] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
         int logged = 0;
         for (int dz = -6; dz <= 6 && logged < 6; dz++) {
             for (int dx = -6; dx <= 6 && logged < 6; dx++) {

@@ -29,19 +29,22 @@ GEN    LodGenQueue.dataAt    ─┘   (tier 守卫)      (快照)          (纯�
 | 覆盖判据 | `MapLodStore.isCovered` | LIVE+REGION 填满 1024 列 ⇒ 跳过填充 |
 | 数据生产 | `LodRuntime.liveColumn` / `RegionSampler` / `LodGenQueue` | 三条路，各自只负责“拿到本列数据” |
 | 补洞 | `LodTileFiller`（INTERP） | 只填空列，不覆盖高等级 |
-| 几何 | `ColumnPipeline` | 纯函数：快照 → 顶点；主线程调用 |
-| 调度 | `LodRuntime.tick` | 填充 6 / 重读 6 / 重建 ≤8 / 淘汰 R+2（含未建 VBO 的已填 tile） |
+| 几何 | `ColumnPipeline` | 纯函数：快照 → 顶点；在 `LodView-mesh` 单线程 worker 上跑 |
+| 调度 | `LodRuntime.tick` | 填充 6 / 重读 6 / 提交构建 ≤8 / 淘汰 R+2（含未建 VBO 的已填 tile） |
+| 上传 | `LodRuntime.drainMeshResults` | worker 结果在 tick 开头回主线程上传；版本变了就丢弃 |
 | 重读 | `LodRuntime.reloadTile` | 事件队列（drain）与定期复检（refreshNearest）共用的唯一重读入口 |
 | GL | `GlRenderBackend` | 上传/释放/绘制，只在渲染线程 |
 
-## 三、当前仍存在的重复（v2.0 S1 要合并的）
+## 三、v2.0 进度
 
-1. **三条路各算一遍** `height/color/light`：`liveColumn`、`RegionSampler.readChunkData`、
-   `LodGenQueue.extract`。规则已经收敛（都调 BlockColor），但调用顺序与兜底仍各写一份。
-2. **`ColumnPipeline.build` 的 `BorderHeights` 闭包**在 build 内读 `store.column`，
-   而 worker 线程读的是普通 `ConcurrentHashMap` ⇒ 跨线程不安全。S1 时改为主线程预采
-   34×34 环高成 `short[]` 再传入。
-3. tile 泄漏：`removeTile` 只由 `evictBeyond` 遍历 `builtVersion` 触发，已填未建的 tile 不会回收。
+1. **三条路各算一遍** `height/color/light`：最终裁决已收敛到 `core/Column.build`
+   （三路都调它），但调用顺序与兜底仍各写一份——再合就要把“取数”和“产列”分层。
+2. ~~`BorderHeights` 闭包在 build 内读 `store`~~：已改为主线程预采 34×34 环高 `int[]`，
+   worker 只读数组（S1b）。
+3. ~~tile 泄漏~~：淘汰改为遍历 `filler.trackedTiles() ∪ builtVersion`（S2）。
+4. 已完成：S1（`Column.build` 三路统一）、S1b（环高预采）、S2（状态位合一 + 泄漏）、
+   S3（`reloadTile` 单入口）、S4（事件/跨存档）、meshing 挪 `LodView-mesh` worker。
+   未做：合批（每层一个 arena VBO，multiDraw 需实机确认）。
 
 ## 四、常见症状 → 该查哪
 
