@@ -105,6 +105,9 @@ public final class LodRuntime {
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
+    /** 与 DIRTY_TILES 配对的去重集合，防止同一 tile 被重复排队或邻居乒乓。 */
+    private static final java.util.Set<Long> QUEUED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private LodRuntime(Minecraft mc) {
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
         // 状态机（REGION/GEN/GEN2/INTERP）由 McColumnSupplier 决定，store 只负责落库。
@@ -436,7 +439,14 @@ public final class LodRuntime {
 
     /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
     public static void chunkLoaded(int cx, int cz) {
-        DIRTY_TILES.offer(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
+        enqueueTile(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
+    }
+
+    /** 入队去重：同一 tile 在队列里只留一份，避免邻居互相重排导致无限乒乓。 */
+    private static void enqueueTile(long k) {
+        if (QUEUED.add(k)) {
+            DIRTY_TILES.offer(k);
+        }
     }
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉 builtVersion，下一帧按新版本重建。 */
@@ -446,11 +456,13 @@ public final class LodRuntime {
             if (k == null) {
                 return;
             }
+            QUEUED.remove(k);
             final int tx = (int) (k >> 32);
             final int tz = (int) (long) k;
             filler.fillTile(tx, tz);
             builtVersion.remove(k);
-            markNeighborTiles(tx, tz);
+            // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
+            // 每 tick 都被 6 个无意义的 fill 占满，新区域反而永远轮不到（“不加载新 LOD”）。
         }
     }
 
@@ -465,7 +477,7 @@ public final class LodRuntime {
         };
         for (long nk : ns) {
             if (builtVersion.containsKey(nk)) {
-                DIRTY_TILES.offer(nk);
+                enqueueTile(nk);
             }
         }
     }
@@ -486,8 +498,7 @@ public final class LodRuntime {
                     }
                     filler.fillTile(ctx + dx, ctz + dz);
                     markNeighborTiles(ctx + dx, ctz + dz);
-                    done++;
-                }
+                    done++;                }
             }
         }
     }
