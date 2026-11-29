@@ -69,9 +69,9 @@ public final class LodRuntime {
     /** 与 {@code LodTileFiller} 的三参构造对齐：3 轮 INTERP 扩散，边界过渡更连续。 */
     private static final int INTERP_PASSES = 3;
     /** 每客户端 tick 最多新填 2 个 tile：单帧建 mesh 预算 ≤3ms 的一半留给重建。 */
-    private static final int FILL_BUDGET_TILES = 2;
+    private static final int FILL_BUDGET_TILES = 6;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
-    private static final int MAX_RADIUS_TILES = 10;
+    private static final int MAX_RADIUS_TILES = 24;
     /** 超出「当前半径 + 4」的 VBO 直接释放，避免跑图后显存只增不减。 */
     private static final int EVICT_MARGIN_TILES = 4;
 
@@ -213,7 +213,6 @@ public final class LodRuntime {
                     DBG_S = ndcX(proj, mv, cam.x, cam.y, cam.z + 50);
                 }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
-                drawMarker(mv, proj, cam, look);
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
                 }
@@ -314,6 +313,7 @@ public final class LodRuntime {
         // 2) 版本变了就重建：snapshot -> pipeline -> VBO
         int rebuilt = 0;
         int empty = 0;
+        outer:
         for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
             for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
                 final int tx = ctx + dx;
@@ -353,6 +353,10 @@ public final class LodRuntime {
                     rebuilt++;
                 } else {
                     empty++;
+                }
+                // 每 tick 只重建有限个 tile，避免一次补 2400 个把一帧拖死
+                if (rebuilt + empty >= 8) {
+                    break outer;
                 }
             }
         }

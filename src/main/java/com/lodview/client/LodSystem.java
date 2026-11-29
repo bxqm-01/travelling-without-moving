@@ -35,7 +35,7 @@ public final class LodSystem {
      * P4 新执行层总开关（F10 切换；F9 被整合包小地图占用）。默认 false：旧 L2/L3/FarTiers 路径行为与 0.4.8 完全一致。
      * 打开后 {@link LodRenderer#enabled} 被置 false，旧路径与 FarTiers 一起停，v2 接管。
      */
-    public static boolean USE_V2 = false;
+    public static boolean USE_V2 = true;
 
     /** P0：L2 贴图层暂时停用（片元成本 ~2.3ms，且是 bug 主要来源）。 */
     private static final boolean ENABLE_L2 = false;
