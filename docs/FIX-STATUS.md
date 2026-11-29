@@ -98,3 +98,13 @@
   为避免继续盲改，先把 GlRenderBackend 退回 1.2.40 的逐 tile VertexBuffer 实现。
 - 保留：改名、meshing worker、失败记忆、RebuildGate、1.2.30–1.2.37 的所有数据/颜色修复。
 - 性能回到 1.2.40 基线（约 350fps@32）；合批方案留在 docs/BATCH-PLAN.md，等能在游戏内迭代时再做。
+## 1.2.45：黑屏真正根因——缺 setDefaultUniforms（Sampler2 没绑 lightmap）
+
+- 反汇编 VertexBuffer._drawWithShader：它先调 shader.setDefaultUniforms(mode, view, proj, window)，
+  再 shader.apply()，最后 draw()（draw 里才 ormat.setupBufferState()）。
+- setDefaultUniforms 里有个循环：把 Sampler0..11 逐个设成 RenderSystem.getShaderTexture(i)。
+  Sampler2 = 原版 lightmap。
+- 1.2.41–1.2.43 的 arena 路径只手动设了 ModelViewMat/ProjMat/ColorModulator，**从未设 Sampler2**，
+  于是它停在默认 0，光照查到别的纹理 ⇒ 几何正常画出（帧率反而更高）但整片发黑。
+- 修法：arena 的 draw 改走 shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, view, proj, mc.getWindow())，
+  再补 DepthA/DepthB，最后 apply()。属性布局/缓冲类型都不用改。
