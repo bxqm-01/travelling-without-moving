@@ -10,7 +10,7 @@
 | V2 | tile 边界竖缝/旧墙 | 墙读邻列，只按本 tile 版本重建 | 已修 `b9c035d` | 邻列变化触发四周 tile 重建；待实机 |
 | V3 | 十字框/箱形 | 内部缺列也按 24 格深裙边 | 已修 `efa4a1a` | `scratch/SkirtCheck`：verts=6162，skirt2=12，skirt24=0（PASS） |
 | V5 | 近景 8×8 板 | 远处按 8 格抽取的数据被近处复用 | 已修 `8cfee0d` | STEP 记录 + 走近重抽；待实机 |
-| V6 | 飞远回来不重填 | `filled` 只增不清 + 半径淘汰 | 已修 `92a3c97` | 淘汰时 `filler.forget`；待实机 |
+| V6 | 飞远回来不重填 | `filled` 只增不清 + 半径淘汰 | 已修 `92a3c97` | `scratch/V6Check`：v1=1024→remove v=-1 filled=false→refill v=1024（PASS） |
 | — | 跑动翻层 | 合成端 VanFar 从含 bob 的投影反解 | 已修 `fc61f53` | VanFar 常量 `max(64, rd×64)`；待实机 |
 | — | 边界带压盖 | LOD 源 far 误用 `rd×16`（应为 `rd×64`） | 已修 `fc61f53` | 深度解码距离对齐；待实机 |
 | V4 | 沿 tile 边竖缝 | INTERP 只在本 tile 内 | 已修 `d9c16b6` | `scratch/V4Check`：written=1024，edge=INTERP h=72（64/80 均值，PASS） |
