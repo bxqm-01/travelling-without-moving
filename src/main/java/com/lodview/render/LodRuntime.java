@@ -75,6 +75,7 @@ public final class LodRuntime {
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
     /** 自检：相机正前方 100 格的 NDC 与相机 yaw/pitch（F3 HUD 显示）。 */
     private static volatile float DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH;
+    private static volatile float DBG_M00, DBG_M02, DBG_M20, DBG_M22;
 
     private final MapLodStore store = new MapLodStore();
     private final ColumnPipeline pipeline = new ColumnPipeline();
@@ -170,6 +171,10 @@ public final class LodRuntime {
                     }
                     DBG_YAW = event.getCamera().getYRot();
                     DBG_PITCH = event.getCamera().getXRot();
+                    DBG_M00 = mv.m00();
+                    DBG_M02 = mv.m02();
+                    DBG_M20 = mv.m20();
+                    DBG_M22 = mv.m22();
                 }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
@@ -211,10 +216,11 @@ public final class LodRuntime {
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
         final String dbg = String.format(java.util.Locale.ROOT,
-                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f pitch=%.0f",
-                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH);
+                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f pitch=%.0f mv=[%.2f %.2f | %.2f %.2f]",
+                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH,
+                DBG_M00, DBG_M02, DBG_M20, DBG_M22);
         g.drawString(mc.font, dbg,
-                g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 4, 0xFF66FF99, true);
+                g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 5, 0xFF66FF99, true);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
