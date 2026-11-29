@@ -226,6 +226,9 @@ public final class LodRuntime {
         final int rd = Math.max(2, mc.options.getEffectiveRenderDistance());
         // 比原版视距多 2 个 tile：保证 LOD 至少有一圈露在真地形之外（否则被合成器全让位，等于没画）
         radiusTiles = Math.min(MAX_RADIUS_TILES, rd + 2);
+        // 原版方形视距内不建 LOD：靠深度让位只对“高度完全一致”成立，GEN 高度有误差时
+        // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
+        final int innerTiles = Math.max(1, rd / 2);
 
         // 0) 半径外淘汰：数据与 GL 资源一起丢，避免长距离飞行时无限堆积
         final int evictR = radiusTiles + 2;
@@ -253,6 +256,12 @@ public final class LodRuntime {
                 final int tx = ctx + dx;
                 final int tz = ctz + dz;
                 final long k = MapLodStore.key(tx, tz);
+                if (Math.max(Math.abs(dx), Math.abs(dz)) < innerTiles) {
+                    if (builtVersion.remove(k) != null) {
+                        backend.dispose(tx, tz);
+                    }
+                    continue;
+                }
                 final int version = store.version(tx, tz);
                 if (version < 0) {
                     // tile 不存在：顺手清掉可能残留的 VBO（store.clear 之外的擦除路径）
