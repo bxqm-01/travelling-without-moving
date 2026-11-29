@@ -28,6 +28,8 @@ public final class LodSystem {
     public static int mode = 0;
     private static KeyMapping cycleKey;
     private static KeyMapping v2Key;
+    private static KeyMapping compositorKey;
+    private static KeyMapping viewKey;
 
     /**
      * P4 新执行层总开关（F10 切换；F9 被整合包小地图占用）。默认 false：旧 L2/L3/FarTiers 路径行为与 0.4.8 完全一致。
@@ -70,9 +72,27 @@ public final class LodSystem {
         v2Key = new KeyMapping("key.lodview.v2toggle", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_G, "key.categories.lodview");
         event.register(v2Key);
+        // F6/F7：视角诊断——绕过合成、切换视图源，用于定位“摊平/镜像”。
+        compositorKey = new KeyMapping("key.lodview.compositor", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F6, "key.categories.lodview");
+        event.register(compositorKey);
+        viewKey = new KeyMapping("key.lodview.viewmode", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F7, "key.categories.lodview");
+        event.register(viewKey);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
+        if (compositorKey != null) {
+            while (compositorKey.consumeClick()) {
+                LodCompositor.enabled = !LodCompositor.enabled;
+                System.out.println("[LodView] compositor = " + (LodCompositor.enabled ? "ON" : "OFF(F6)"));
+            }
+        }
+        if (viewKey != null) {
+            while (viewKey.consumeClick()) {
+                com.lodview.render.LodRuntime.cycleViewMode();
+            }
+        }
         if (v2Key != null) {
             while (v2Key.consumeClick()) {
                 USE_V2 = !USE_V2;

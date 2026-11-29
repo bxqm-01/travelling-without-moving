@@ -26,6 +26,13 @@ import com.lodview.store.MapLodStore;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.ShaderInstance;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.lodview.LodView;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -73,6 +80,14 @@ public final class LodRuntime {
 
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
+    /** F7 诊断：0=事件矩阵（默认）1=JOML lookAt 2=事件矩阵但不加 bob 3=只平移。 */
+    public static volatile int VIEW_MODE = 0;
+
+    public static void cycleViewMode() {
+        VIEW_MODE = (VIEW_MODE + 1) % 4;
+        System.out.println("[LodView] view mode = " + VIEW_MODE);
+    }
+
     /** 自检：相机正前方 100 格的 NDC 与相机 yaw/pitch（F3 HUD 显示）。 */
     private static volatile float DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH;
     private static volatile float DBG_M00, DBG_M02, DBG_M20, DBG_M22;
@@ -151,14 +166,24 @@ public final class LodRuntime {
             }
             try {
                 final Vec3 cam = event.getCamera().getPosition();
+                final org.joml.Vector3f look = event.getCamera().getLookVector();
                 // 与旧路径（已验证可用）完全同一条：AFTER_SOLID 的事件矩阵已含相机旋转，
                 // 只补一层 translate(-cam) 就得到相机相对视图。
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final org.joml.Vector3f look = event.getCamera().getLookVector();
                 final Matrix4f bob = viewBobbing(event);
-                if (bob != null) {
+                if (bob != null && VIEW_MODE != 2) {
                     mv.set(bob.mul(mv)); // 原版把 bob 左乘进 view：mv = B · (R · T(-cam))
+                }
+                // F7 诊断：切换四种视图源，逐一排除“矩阵没进 shader / 顶点空间错位”。
+                switch (VIEW_MODE) {
+                    case 1 -> mv.set(new Matrix4f().lookAt(
+                            (float) cam.x, (float) cam.y, (float) cam.z,
+                            (float) (cam.x + look.x), (float) (cam.y + look.y), (float) (cam.z + look.z),
+                            0.0f, 1.0f, 0.0f));
+                    case 3 -> mv.set(new Matrix4f().translate((float) -cam.x, (float) -cam.y, (float) -cam.z));
+                    default -> {
+                    }
                 }
                 final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
                 // 自检：把“相机正前方 100 格”投影一次，NDC 应接近 (0,0,-某值)。
@@ -225,8 +250,8 @@ public final class LodRuntime {
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
         final String dbg = String.format(java.util.Locale.ROOT,
-                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f E=%.2f W=%.2f N=%.2f S=%.2f",
-                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_E, DBG_W, DBG_N, DBG_S);
+                "view=%d ndc=(%.2f,%.2f,%.2f) yaw=%.0f E=%.2f W=%.2f N=%.2f S=%.2f",
+                VIEW_MODE, DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_E, DBG_W, DBG_N, DBG_S);
         g.drawString(mc.font, dbg,
                 g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 5, 0xFF66FF99, true);
     }
@@ -358,6 +383,50 @@ public final class LodRuntime {
     }
 
     // ------------------------------------------------------------------ 相机辅助
+
+    /**
+     * F7 诊断用红标记：在相机正前方 20 格放一个 2×2 的面片，走与 LOD 完全相同的
+     * shader/矩阵路径。矩阵正确时它永远压在准星上；矩阵少了旋转时它会随转头跑到侧面。
+     */
+    private static void drawMarker(Matrix4f mv, Matrix4f proj, Vec3 cam, org.joml.Vector3f look) {
+        final ShaderInstance shader = LodView.getTerrainShader();
+        if (shader == null) {
+            return;
+        }
+        final float cx = (float) (cam.x + look.x * 20.0);
+        final float cy = (float) (cam.y + look.y * 20.0);
+        final float cz = (float) (cam.z + look.z * 20.0);
+        final org.joml.Vector3f up = new org.joml.Vector3f(0, 1, 0);
+        final org.joml.Vector3f right = new org.joml.Vector3f(look).cross(up, new org.joml.Vector3f());
+        if (right.lengthSquared() < 1e-6f) {
+            right.set(1, 0, 0);
+        } else {
+            right.normalize();
+        }
+        final org.joml.Vector3f upv = new org.joml.Vector3f();
+        new org.joml.Vector3f(look).cross(right, upv).normalize();
+        final ByteBufferBuilder bytes = new ByteBufferBuilder(256);
+        try {
+            final BufferBuilder b = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES,
+                    DefaultVertexFormat.POSITION_COLOR);
+            final int argb = 0x0FFF0000;
+            final float[] quad = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1};
+            for (int i = 0; i < quad.length; i += 2) {
+                b.addVertex(cx + right.x * quad[i] + upv.x * quad[i + 1],
+                                cy + right.y * quad[i] + upv.y * quad[i + 1],
+                                cz + right.z * quad[i] + upv.z * quad[i + 1])
+                        .setColor(argb);
+            }
+            final MeshData data = b.build();
+            if (data != null) {
+                com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(data);
+                data.close();
+            }
+        } finally {
+            bytes.close();
+        }
+    }
+
 
     /**
      * 视角晃动矩阵 B（相机空间）。原版是 {@code projection.mul(bobPose)}，即 P' = P × B；
