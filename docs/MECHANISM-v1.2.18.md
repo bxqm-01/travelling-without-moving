@@ -53,7 +53,8 @@ RenderLevelStage (AFTER_SOLID_BLOCKS 或当前注册阶段) → LodRuntime.onRen
 | 迟到的数据不出现 | MISSING 永不过期；异步结果只进 CACHE 不触发重建 | RS:73,203-227 |
 | 上传失败留空白 | 上传失败仍写 versions/builtVersion，无版本变化则永不重试 | GRB:142-145；LR:368 |
 | 高度/颜色抖动 | INTERP 覆盖已有 LIVE/REGION；数据源切换 ±1 格 | LF:105-184 |
-| 跑动时 LOD 上下浮 | bob 参考系（P×B 在投影、V 只含旋转）；见渲染报告 TODO | 待补 |
+| 跑动时整层上下浮/翻层 | 合成阶段从含 bob 的投影反解 near/far，VanFar 随步频在 2046–9321 摆动，阈值每步翻转 | `LodCompositor:132-144`（1.2.19 已改常量） |
+| 边界带 LOD 压地形 | 原版 far=rd×64，深度重映射/解码误用 rd×16，LOD 距离被压在 ~512 | `LodRuntime:173`（1.2.19 已改） |
 
 ## 5. 不变量（下一步修复的验收条件）
 

@@ -140,7 +140,21 @@ public final class LodTileFiller {
                         final int nx = lx + DIR_X[dir];
                         final int nz = lz + DIR_Z[dir];
                         if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) {
-                            continue; // 不跨 tile 借邻居：只在本 tile 内判定
+                            // 跨 tile 借邻居：边列不再一律 NONE（否则邻 tile 会把它当空洞画裙边）。
+                            final ColumnView adj = store.column(baseX + nx, baseZ + nz);
+                            if (adj == null || !adj.present()) {
+                                continue;
+                            }
+                            n++;
+                            sumHeight += adj.height();
+                            final int rgb = adj.rgb();
+                            sumR += (rgb >>> 16) & 0xFF;
+                            sumG += (rgb >>> 8) & 0xFF;
+                            sumB += rgb & 0xFF;
+                            final int light = adj.light() & 0xFF;
+                            sumBlock += (light >>> 4) & 0x0F;
+                            sumSky += light & 0x0F;
+                            continue;
                         }
                         final int nidx = nz * SIZE + nx;
                         if (states[nidx] == NONE) {
