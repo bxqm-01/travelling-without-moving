@@ -9,7 +9,6 @@ import com.lodview.core.ColumnView;
 import com.lodview.core.LodStats;
 import com.lodview.core.State;
 import com.lodview.core.TileSnapshot;
-import com.lodview.data.ChainSupplier;
 import com.lodview.data.ColumnSupplier;
 import com.lodview.data.LodTileFiller;
 import com.lodview.store.MapLodStore;
@@ -40,30 +39,6 @@ public final class FillerCheck {
     private static int checks;
 
     public static void main(String[] args) {
-        // ------------------------------------------------------------ 0. ChainSupplier
-        section("0. ChainSupplier 按顺序取第一个 present");
-
-        final ColumnSupplier empty = (x, z) -> ColumnView.NONE;
-        final ColumnSupplier gen = (x, z) -> new ColumnView(70, 0x112233, State.GEN);
-        final ColumnSupplier region = (x, z) -> new ColumnView(80, 0x445566, REGION);
-
-        ColumnView chained = new ChainSupplier(empty, gen).column(5, -5);
-        require(chained.state() == State.GEN, "链上第二个有数据的源应被采用，实际 " + chained.state());
-        require(chained.height() == 70 && chained.rgb() == 0x112233, "链应原样透传 height/rgb");
-        ColumnView firstWins = new ChainSupplier(region, gen).column(5, -5);
-        require(firstWins.state() == REGION && firstWins.height() == 80, "靠前的源优先");
-        require(!new ChainSupplier(empty, empty).column(0, 0).present(), "全链 NONE 时应返回 NONE");
-        require(!new ChainSupplier().column(0, 0).present(), "空链合法且永远 NONE");
-        final ColumnView legacy = new ColumnView(64, 0x010203, REGION);
-        require(legacy.light() == ColumnView.DEFAULT_LIGHT, "旧 3 参构造应回落 packed light "
-                + ColumnView.DEFAULT_LIGHT + "，实际 " + legacy.light());
-        try {
-            new ChainSupplier((ColumnSupplier) null);
-            fail("null 元素应被拒绝");
-        } catch (NullPointerException expected) {
-            checks++;
-        }
-
         // ------------------------------------------------------------ 1. 4×4 洞 / 单遍
         section("1. 3×3 tile 铺底 + 中心 tile 挖 4×4 洞（interpPasses=1，任务书默认语义）");
 

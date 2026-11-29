@@ -1,7 +1,9 @@
 package com.lodview.data;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -44,10 +46,12 @@ public final class LodTileFiller {
     private final MapLodStore store;
     private final ColumnSupplier supplier;
     private final int interpPasses;
-    /** 已填过的 tile（fillSome 的“尚未填过”判据；fillTile 也会记入）。 */
-    private final Set<Long> filled = new HashSet<>();
-    /** 已全部是真实数据（LIVE/REGION）的 tile：填不进去东西，跳过扫描以省预算。 */
-    private final Set<Long> covered = new HashSet<>();
+    /** tile 状态位：一个 tile 只留一条记录，取代原来 filled/covered 两个集合。 */
+    private static final int FILLED = 1;
+    private static final int COVERED = 2;
+
+    /** tile → 状态位（FILLED / COVERED）。 */
+    private final Map<Long, Integer> tileState = new HashMap<>();
 
     // 本地缓冲：一次 fillTile 内复用，避免每 tile 分配 3 个 1024 元素数组
     private final short[] heights = new short[COLUMNS];
@@ -104,8 +108,7 @@ public final class LodTileFiller {
         // 真实数据已铺满：任何更低来源都改进不了它，直接记“已覆盖”并返回。
         // 这是“已加载区域不反复重读、预算花在没数据的地方”的第一道闸。
         if (store.isCovered(tx, tz)) {
-            covered.add(tk);
-            filled.add(tk);
+            tileState.merge(tk, COVERED | FILLED, (a, b) -> a | b);
             return 0;
         }
 
@@ -212,7 +215,7 @@ public final class LodTileFiller {
             }
         }
 
-        filled.add(key(tx, tz));
+        tileState.merge(key(tx, tz), FILLED, (a, b) -> a | b);
         return written;
     }
 
@@ -243,12 +246,15 @@ public final class LodTileFiller {
                     final int tx = centerTX + dx;
                     final int tz = centerTZ + dz;
                     final long k = key(tx, tz);
-                    if (covered.contains(k)) {
+                    final int st = tileState.getOrDefault(k, 0);
+                    if ((st & COVERED) != 0) {
                         continue; // 全是 LIVE/REGION，谁也改进不了它
                     }
-                    if (!filled.add(k)) {
+                    if ((st & FILLED) != 0) {
                         continue; // 已经填过；新数据由 chunkLoaded/region 回调 forget 后再来
                     }
+                    // 先记“已填”再填：即使 fillTile 抛异常，这一轮也不会无限重试同一个 tile。
+                    tileState.put(k, st | FILLED);
                     if (++attempts > maxAttempts) {
                         return produced;
                     }
@@ -263,29 +269,31 @@ public final class LodTileFiller {
 
     /** 该 tile 是否被本实例填过。 */
     public boolean isFilled(int tx, int tz) {
-        return filled.contains(key(tx, tz));
+        return (tileState.getOrDefault(key(tx, tz), 0) & FILLED) != 0;
     }
 
     /** 与淘汰配对：tile 被丢弃后必须忘掉“已填”标记，否则飞回来再也不会重填（V6）。 */
     public void forget(int tx, int tz) {
-        final long k = key(tx, tz);
-        filled.remove(k);
-        covered.remove(k);
+        tileState.remove(key(tx, tz));
     }
 
     /** 本实例累计填过的 tile 数。 */
     public int filledTiles() {
-        return filled.size();
+        int n = 0;
+        for (int st : tileState.values()) {
+            if ((st & FILLED) != 0) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
      * 卸载要清的 tile 全集：已填充/已覆盖但可能还没建过 VBO 的 tile 不在
-     * {@code LodRuntime.builtVersion} 里，只按后者淘汰会让这两个集合只增不减（tile 泄漏）。
+     * {@code LodRuntime.builtVersion} 里，只按后者淘汰会让状态表只增不减（tile 泄漏）。
      */
     public Set<Long> trackedTiles() {
-        final Set<Long> all = new HashSet<>(filled);
-        all.addAll(covered);
-        return all;
+        return new HashSet<>(tileState.keySet());
     }
 
     /** 四舍五入的整数除法（height/gain 都用它，避免通道间串色、避免向下取整偏一）。 */
