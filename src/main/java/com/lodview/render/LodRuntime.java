@@ -159,14 +159,12 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // 回到 1.2.11 的渲染路径：宽投影 + B×V。1.2.12 的“只改 far”会让整片消失，
-                // 说明事件投影不能直接复用（它并不是我们在 chunk 阶段看到的那一份）。
-                final Matrix4f mvBase = new Matrix4f(event.getModelViewMatrix());
-                mvBase.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f bob = viewBobbing(event);
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
-                final Matrix4f mv = bob != null ? new Matrix4f(bob).mul(mvBase) : new Matrix4f(mvBase);
-                probeBob(event, mvBase, mv, proj, cam, bob);
+                // 旧 v1 的已验证配方：事件 modelview 里已经含了 bob（相机姿态），
+                // 只补 translate(-cam)；投影只做“宽 far”，不再自己重建 bob。
+                // 之前把 B 又乘进 mv，等于 bob 做了两遍 → 跑动时整片 LOD 上下来回浮。
+                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
+                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
+                final Matrix4f proj = wideProjection(new Matrix4f(event.getProjectionMatrix()));
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
