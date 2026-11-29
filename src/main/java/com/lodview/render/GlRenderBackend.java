@@ -19,7 +19,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL31;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,15 +26,11 @@ import org.slf4j.LoggerFactory;
  * P4 执行层：所有 tile 的顶点写进**同一块 arena VBO**，绘制时只设一次 uniform、
  * 只切一次 VAO，然后逐 tile {@code glDrawArrays(first,count)}。
  *
- * <p>相比 v1.2.40 的“每 tile 一个 VertexBuffer”：
- * <ul>
- *   <li>draw 前不再每 tile 一次 {@code drawWithShader}（那是 390 次 program/uniform 设置）；</li>
- *   <li>顶点上传仍是“一块一块追加”，格式不变（3×float + 4×ubyte，16 B/顶点，
- *       与 {@code DefaultVertexFormat.POSITION_COLOR} 完全一致），所以 shader 不用改；</li>
- *   <li>淘汰只摘掉区间、不搬动其它 tile（空洞留着，下次 arena 扩容时自然重排）。</li>
- * </ul>
+ * <p>内存管理：arena 只追加、不回收空洞；扩容时把仍然有效的 tile 重排（compact）进新 buffer。
+ * 为此保留每 tile 的 CPU 副本（≈24 KB/tile，933 tile ≈ 22 MB），否则无法重排。
  *
- * <p>边界：全部方法必须在本线程（渲染线程）调用；非渲染线程只丢一次警告，不抛异常。
+ * <p>注意（踩过的坑）：替换同一 tile 时**不能**把旧区间还回 used——旧字节还在 buffer 里，
+ * 还回去会让下一次追加覆盖别的 tile 的数据（表现为远景变黑/错位）。
  */
 public final class GlRenderBackend implements RenderBackend {
 
@@ -55,6 +50,8 @@ public final class GlRenderBackend implements RenderBackend {
 
     /** key → {offsetBytes, vertexCount}。 */
     private final Map<Long, int[]> ranges = new HashMap<>();
+    /** key → 该 tile 的顶点原始字节（用于扩容重排）。 */
+    private final Map<Long, byte[]> copies = new HashMap<>();
     /** 已处理的 mesh 版本；空网格也记，避免每帧重建“什么都不画”的 tile。 */
     private final Map<Long, Integer> versions = new HashMap<>();
 
@@ -90,20 +87,22 @@ public final class GlRenderBackend implements RenderBackend {
             versions.put(k, version);
             return;
         }
+
         final int bytes = vertices * VERTEX_BYTES;
+        final byte[] copy = new byte[bytes];
+        src.get(copy);
+
         try {
             ensureCapacity(used + bytes);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-            GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, used, src);
+            write(used, copy);
         } catch (RuntimeException e) {
             versions.put(k, version);
             LOG.error("[LodView] arena upload({},{}) 失败（该版本不再重试）：{}", tx, tz, e.toString());
             return;
         }
-        final int[] old = ranges.put(k, new int[] {used, vertices});
-        if (old != null) {
-            used -= old[1] * VERTEX_BYTES;
-        }
+        // 旧区间直接作废（字节留在 buffer 里，等扩容重排时清掉），used 只增不减。
+        ranges.put(k, new int[] {used, vertices});
+        copies.put(k, copy);
         used += bytes;
         versions.put(k, version);
     }
@@ -118,6 +117,11 @@ public final class GlRenderBackend implements RenderBackend {
         return copy.remaining() >= VERTEX_BYTES ? copy : null;
     }
 
+    private void write(int offset, byte[] data) {
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, ByteBuffer.wrap(data));
+    }
+
     private void ensureCapacity(int need) {
         if (vao == 0) {
             createObjects();
@@ -130,21 +134,27 @@ public final class GlRenderBackend implements RenderBackend {
             next = next * 2;
         }
         final int oldVbo = vbo;
-        final int nextVbo = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, nextVbo);
+        vbo = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, next, GL15.GL_DYNAMIC_DRAW);
-        if (oldVbo != 0 && used > 0) {
-            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, oldVbo);
-            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, nextVbo);
-            GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, 0, 0, used);
-            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
-            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
+        capacity = next;
+
+        // 重排：把仍然有效的 tile 依次写进新 buffer，顺手丢掉旧空洞。
+        int cursor = 0;
+        for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
+            final long key = entry.getKey();
+            final byte[] copy = copies.get(key);
+            if (copy == null) {
+                continue;
+            }
+            write(cursor, copy);
+            entry.getValue()[0] = cursor;
+            cursor += copy.length;
         }
+        used = cursor;
         if (oldVbo != 0) {
             GL15.glDeleteBuffers(oldVbo);
         }
-        vbo = nextVbo;
-        capacity = next;
         bindAttributes();
     }
 
@@ -301,15 +311,15 @@ public final class GlRenderBackend implements RenderBackend {
         capacity = 0;
         used = 0;
         ranges.clear();
+        copies.clear();
         versions.clear();
     }
 
     private void release(long key) {
-        final int[] range = ranges.remove(key);
+        ranges.remove(key);
+        copies.remove(key);
         versions.remove(key);
-        if (range != null) {
-            used -= range[1] * VERTEX_BYTES;
-        }
+        // 不回收 used：该区间留在 buffer 里，等扩容重排时清掉。
     }
 
     private boolean requireRenderThread(String what) {

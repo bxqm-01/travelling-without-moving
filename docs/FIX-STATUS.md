@@ -76,3 +76,11 @@
   一次，然后逐 tile glDrawArrays(first,count)。uniform 设置 390 次 → 1 次。
 - 顶点格式与 DefaultVertexFormat.POSITION_COLOR 一致，shader 未改；淘汰只摘区间不搬数据。
 - ⚠️ 只能在游戏内验证画面；回滚：mods 换回 build/libs/travelling_without_moving-1.2.40-beta.jar。
+## 1.2.42：修 arena 覆盖（远景变黑的根因）
+
+- 1.2.41 在替换同一 tile 时执行了 used -= oldBytes，但旧区间并没有从 buffer 里释放，
+  于是下一次追加会写到旧区间上，把别的 tile 的顶点覆盖成垃圾（表现：远景全黑、或形状错乱），
+  而且帧率会“虚高”（很多 tile 的 draw 区间已无有效数据）。
+- 现在：used 只增不减；每 tile 保留一份 CPU 顶点副本，扩容时把仍然有效的 tile
+  重排进新 buffer（compact），空洞在这一刻清掉；释放只摘引用，不还空间。
+- 代价：每 tile ≈24 KB 主机内存（933 tile ≈22 MB）。
