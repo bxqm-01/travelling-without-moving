@@ -33,7 +33,7 @@ public final class BlockColor {
     /** 世界内取色（草/树叶会带群系 tint）。可能被生成线程调用，调用方要 catch。 */
     public static int of(Level level, BlockPos pos, BlockState state) {
         if (state.getFluidState().is(Fluids.WATER)) {
-            return 0x3F76E4;
+            return water(depthAt(level, pos));
         }
         Minecraft mc = Minecraft.getInstance();
         BakedModel model = mc.getBlockRenderer().getBlockModel(state);
@@ -60,7 +60,8 @@ public final class BlockColor {
     /** 没有世界/群系时取色（region 路径）：用默认 tint。 */
     public static int region(BlockState state) {
         if (state.getFluidState().is(Fluids.WATER)) {
-            return 0x3F76E4;
+            // region 路径的水在 RegionSampler 里按深度单独算；这里只作兜底。
+            return water(3);
         }
         Minecraft mc = Minecraft.getInstance();
         BakedModel model = mc.getBlockRenderer().getBlockModel(state);
@@ -74,6 +75,10 @@ public final class BlockColor {
         if (tintIndex >= 0) {
             try {
                 int tint = mc.getBlockColors().getColor(state, null, null, tintIndex);
+                if (tint == -1) {
+                    // 无坐标时草/树叶拿不到群系色，用主世界默认值，避免整片发灰
+                    tint = defaultTint(state);
+                }
                 if (tint != -1) {
                     rgb = multiply(rgb, tint);
                 }
@@ -82,6 +87,46 @@ public final class BlockColor {
             }
         }
         return rgb;
+    }
+
+    /** region 无群系时的默认 tint：主世界平原草色 / 橡树叶色。 */
+    private static int defaultTint(BlockState state) {
+        var block = state.getBlock();
+        if (block == net.minecraft.world.level.block.Blocks.GRASS_BLOCK
+                || block == net.minecraft.world.level.block.Blocks.TALL_GRASS
+                || block == net.minecraft.world.level.block.Blocks.SHORT_GRASS
+                || block == net.minecraft.world.level.block.Blocks.FERN
+                || block == net.minecraft.world.level.block.Blocks.LARGE_FERN) {
+            return 0x91BD59;
+        }
+        if (block instanceof net.minecraft.world.level.block.LeavesBlock
+                || block == net.minecraft.world.level.block.Blocks.VINE) {
+            return 0x77AB2F;
+        }
+        return -1;
+    }
+
+    /** 水深（水面格数）：水面方块高度 − OCEAN_FLOOR 高度 + 1；拿不到按 3 格。 */
+    private static int depthAt(Level level, BlockPos pos) {
+        try {
+            if (level != null && pos != null) {
+                int floorY = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR,
+                        pos.getX(), pos.getZ());
+                return Math.max(1, pos.getY() - floorY + 1);
+            }
+        } catch (Throwable ignored) {
+            // 无世界时退回默认深度
+        }
+        return 3;
+    }
+
+    /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */
+    public static int water(int depth) {
+        float f = 0.45f + 0.15f * (float) Math.exp(-Math.max(1, depth) / 10.0);
+        int r = (int) (0x3F * f);
+        int g = (int) (0x76 * f);
+        int b = (int) (0xE4 * f);
+        return (r << 16) | (g << 8) | b;
     }
 
     private static int fallback(Level level, BlockPos pos, BlockState state) {
