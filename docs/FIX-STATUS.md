@@ -91,3 +91,10 @@
   （hs_err 的 Java 栈：GlRenderBackend.write → upload）。
 - 现在副本是 ByteBuffer.allocateDirect(bytes)，上传时 duplicate().rewind()，
   重排用 capacity() 计算长度。
+## 1.2.44：回滚 arena 合批，恢复逐 tile 绘制
+
+- 1.2.41–1.2.43 的 arena 路径在实机下远景仍是黑的（1.2.42 还崩过一次驱动）。
+  黑屏原因不能只靠离线推断定位（属性布局与 shader 绑定都只能画面验证），
+  为避免继续盲改，先把 GlRenderBackend 退回 1.2.40 的逐 tile VertexBuffer 实现。
+- 保留：改名、meshing worker、失败记忆、RebuildGate、1.2.30–1.2.37 的所有数据/颜色修复。
+- 性能回到 1.2.40 基线（约 350fps@32）；合批方案留在 docs/BATCH-PLAN.md，等能在游戏内迭代时再做。
