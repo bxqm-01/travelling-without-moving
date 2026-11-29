@@ -60,6 +60,18 @@ public final class LodGenQueue {
     private static long extractCalls;
     private static long extractNull;
     private static long extractWrites;
+    /** 一次性取证：GEN 抽到的地表方块计数，F12 时打到日志，用来查“草被采成土”。 */
+    private static final Map<String, Integer> STATE_HIST = new ConcurrentHashMap<>();
+
+    /** F12 取证：返回出现最多的 8 个地表方块。 */
+    public static String stateHistogram() {
+        return STATE_HIST.entrySet().stream()
+                .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                .limit(8)
+                .map(e -> e.getKey() + "=" + e.getValue())
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("-");
+    }
     /** 8 格一列远场数据：key=(x>>3,z>>3)，value=(h<<32)|rgb，h 为绝对高度。 */
     private static final Map<Long, Long> GEN = new ConcurrentHashMap<>();
     /** 2 格一列近场数据（≤1024 格）：key=(x>>1,z>>1)，避免 32 格 tile 拿到 8 格粗值。 */
@@ -240,6 +252,9 @@ public final class LodGenQueue {
                 target.put(cellKey(x, z, shift), ((long) h << 40)
                         | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)
                         | (rgb & 0x00FFFFFFL));
+                if (STATE_HIST.size() < 64) {
+                    STATE_HIST.merge(state.getBlock().toString(), 1, Integer::sum);
+                }
                 extractWrites++;
             }
         }

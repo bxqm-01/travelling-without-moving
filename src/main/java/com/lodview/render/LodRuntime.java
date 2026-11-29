@@ -414,6 +414,7 @@ public final class LodRuntime {
 
     /** F12 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
     private void logHoles(int ctx, int ctz) {
+        LOG.info("[LodView] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
         int logged = 0;
         for (int dz = -6; dz <= 6 && logged < 6; dz++) {
             for (int dx = -6; dx <= 6 && logged < 6; dx++) {
