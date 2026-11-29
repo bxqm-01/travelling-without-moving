@@ -2,6 +2,7 @@ package com.lodview.render;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -50,8 +51,8 @@ public final class GlRenderBackend implements RenderBackend {
 
     /** key → {offsetBytes, vertexCount}。 */
     private final Map<Long, int[]> ranges = new HashMap<>();
-    /** key → 该 tile 的顶点原始字节（用于扩容重排）。 */
-    private final Map<Long, byte[]> copies = new HashMap<>();
+    /** key → 该 tile 的顶点原始字节（直接缓冲，用于扩容重排；堆数组不能直接传给 GL）。 */
+    private final Map<Long, ByteBuffer> copies = new HashMap<>();
     /** 已处理的 mesh 版本；空网格也记，避免每帧重建“什么都不画”的 tile。 */
     private final Map<Long, Integer> versions = new HashMap<>();
 
@@ -89,8 +90,11 @@ public final class GlRenderBackend implements RenderBackend {
         }
 
         final int bytes = vertices * VERTEX_BYTES;
-        final byte[] copy = new byte[bytes];
-        src.get(copy);
+        // 必须是直接缓冲：heap 数组没有 native 地址，glBufferSubData 会读到野指针（实测直接崩驱动）。
+        final ByteBuffer copy = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+        src.limit(bytes);
+        copy.put(src);
+        copy.flip();
 
         try {
             ensureCapacity(used + bytes);
@@ -117,9 +121,9 @@ public final class GlRenderBackend implements RenderBackend {
         return copy.remaining() >= VERTEX_BYTES ? copy : null;
     }
 
-    private void write(int offset, byte[] data) {
+    private void write(int offset, ByteBuffer data) {
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, ByteBuffer.wrap(data));
+        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, data.duplicate().rewind());
     }
 
     private void ensureCapacity(int need) {
@@ -143,13 +147,13 @@ public final class GlRenderBackend implements RenderBackend {
         int cursor = 0;
         for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
             final long key = entry.getKey();
-            final byte[] copy = copies.get(key);
+            final ByteBuffer copy = copies.get(key);
             if (copy == null) {
                 continue;
             }
             write(cursor, copy);
             entry.getValue()[0] = cursor;
-            cursor += copy.length;
+            cursor += copy.capacity();
         }
         used = cursor;
         if (oldVbo != 0) {

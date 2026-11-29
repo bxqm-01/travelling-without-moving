@@ -84,3 +84,10 @@
 - 现在：used 只增不减；每 tile 保留一份 CPU 顶点副本，扩容时把仍然有效的 tile
   重排进新 buffer（compact），空洞在这一刻清掉；释放只摘引用，不还空间。
 - 代价：每 tile ≈24 KB 主机内存（933 tile ≈22 MB）。
+## 1.2.43：修 EXCEPTION_ACCESS_VIOLATION（heap ByteBuffer 传给 glBufferSubData）
+
+- 1.2.42 的 CPU 副本用 yte[] + ByteBuffer.wrap(...) 上传，heap 缓冲没有 native 地址，
+  GL15C.nglBufferSubData 直接把野指针交给驱动 → nvoglv64.dll 里 ACCESS_VIOLATION
+  （hs_err 的 Java 栈：GlRenderBackend.write → upload）。
+- 现在副本是 ByteBuffer.allocateDirect(bytes)，上传时 duplicate().rewind()，
+  重排用 capacity() 计算长度。
