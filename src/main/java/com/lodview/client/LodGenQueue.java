@@ -250,8 +250,8 @@ public final class LodGenQueue {
                 int emission = state.getLightEmission();
                 int block = BlockColor.emissiveLight(level.getBrightness(
                         net.minecraft.world.level.LightLayer.BLOCK, new BlockPos(x, stateY, z)), emission, sky);
-                target.put(cellKey(x, z, shift), com.lodview.core.Column.pack(
-                        stateY + 1, ((block & 0xF) << 4) | (sky & 0xF), rgb & com.lodview.core.Column.RGB_MASK));
+                target.put(cellKey(x, z, shift), com.lodview.core.Column.build(
+                        stateY + 1, block, sky, rgb));
                 if (STATE_HIST.size() < 64) {
                     STATE_HIST.merge(state.getBlock().toString(), 1, Integer::sum);
                 }

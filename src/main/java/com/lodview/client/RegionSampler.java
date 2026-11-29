@@ -205,7 +205,8 @@ public final class RegionSampler {
         if (packed == 0) {
             packed = 0x0F;
         }
-        return com.lodview.core.Column.pack(h, packed, (int) (emissive | (rgb & com.lodview.core.Column.RGB_MASK)));
+        return com.lodview.core.Column.build(h, (packed >> 4) & 0xF, packed & 0xF,
+                (int) (emissive | rgb));
     }
 
     /** 深水压暗：与 LIVE/GEN 共用 {@link BlockColor#water(int)}，三路同色。 */

@@ -40,6 +40,21 @@ public final class Column {
         return (int) (col & RGB_MASK);
     }
 
+    /** 颜色侧的附加标记位（bit24 = 自发光列）；build 时原样保留。 */
+    public static final int RGB_FLAGS = 0xFF000000;
+
+    /**
+     * 列的最终裁决——LIVE / REGION / GEN 三路都必须走这里：
+     * 颜色为 0 视为“这列没有数据”，返回 -1；光照统一按 {@code block<<4 | sky} 打包。
+     */
+    public static long build(int y, int block, int sky, int rgb) {
+        final int c = rgb & RGB_MASK;
+        if (c == 0) {
+            return -1L;
+        }
+        return pack(y, ((block & 0xF) << 4) | (sky & 0xF), c | (rgb & RGB_FLAGS));
+    }
+
     /** tile 键：高 32 位 tx，低 32 位 tz。 */
     public static long key(int tx, int tz) {
         return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);

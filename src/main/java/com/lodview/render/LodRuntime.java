@@ -301,7 +301,6 @@ public final class LodRuntime {
         block = BlockColor.emissiveLight(
                 mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos), emission, sky);
         final int rgb = rgbRaw;
-        final int light = ((block & 0xF) << 4) | (sky & 0xF);
         // 取证：region 与 live 对同一列的高度若差 1 格，就是"顶层草方块被剔掉"的来源。
         if (DIFF_DBG.getAndIncrement() < 24) {
             long rs = RegionSampler.sample(mc, x, z);
@@ -313,7 +312,7 @@ public final class LodRuntime {
             }
         }
         // 高度与取色必须取同一个方块：surfaceY 会跳花草/雪，仍用 h 会把花草画到地面上方。
-        return com.lodview.core.Column.pack(surface + 1, light, rgb);
+        return com.lodview.core.Column.build(surface + 1, block, sky, rgb);
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIVE_DBG =
