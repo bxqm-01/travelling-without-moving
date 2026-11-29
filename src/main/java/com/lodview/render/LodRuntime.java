@@ -299,7 +299,7 @@ public final class LodRuntime {
             sky = 15;
         }
         final int light = ((block & 0xF) << 4) | (sky & 0xF);
-        // 高度必须跟取色用同一个方块：surfaceY 可能下探过建筑/花草，仍用 h 会把建筑画成屋顶高度的平台。
+        // 高度与取色必须取同一个方块：surfaceY 会跳花草/雪，仍用 h 会把花草画到地面上方。
         return ((long) (surface + 1) << 40) | ((long) light << 32) | rgb;
     }
 

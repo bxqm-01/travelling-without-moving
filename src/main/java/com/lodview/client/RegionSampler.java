@@ -310,17 +310,6 @@ public final class RegionSampler {
                     out[i] = 0L;
                     continue;
                 }
-                // 人造结构（木板/圆石/石砖…）：LOD 表现不了建筑，压平会变成"土色平台"。
-                // 与 live 路径同一口径，下探到自然地表。
-                for (int k = 0; k < 16 && !fluidSurface && BlockColor.artificial(state)
-                        && stateY > minY; k++) {
-                    stateY--;
-                    state = blockAt(tag, lx, stateY, lz);
-                    if (state != null) {
-                        emission = Math.max(emission, state.getLightEmission());
-                        fluidSurface = state.getFluidState().is(Fluids.WATER);
-                    }
-                }
                 lamps[i] = emission;
                 boolean water = state != null && state.getFluidState().is(Fluids.WATER);
                 int depth = 1;
