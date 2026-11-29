@@ -44,7 +44,7 @@ if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
 }
 
-$outJar = Join-Path $libs 'lodview-1.2.37-beta.jar'
+$outJar = Join-Path $libs 'travelling_without_moving-1.2.37-beta.jar'
 Remove-Item $outJar -Force -ErrorAction SilentlyContinue
 & $jarTool --create --file $outJar -C $stage .
 if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
