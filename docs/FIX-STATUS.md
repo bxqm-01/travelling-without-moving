@@ -67,3 +67,12 @@
   失败同版本不提交、失败后新版本提交、成功后清失败、forget 可重建、空网格算已建、
   builtKeys 并集、clear 全清。
 - 六份检查全 PASS（Column/Recipe/StoreTier/Filler/RebuildGate/ThreadBuild）。
+## 1.2.41：合批步骤 A（arena 单 VBO + 逐 tile glDrawArrays）
+
+- GlRenderBackend 不再每 tile 一个 VertexBuffer：所有顶点追加进同一块 arena VBO
+  （16 B/顶点，扩容用 glCopyBufferSubData 保留旧内容），自建 VAO（attrib0 pos 3f、
+  attrib1 color 4ubyte normalized、stride 16）。
+- draw：只设一次 ModelViewMat / ProjMat / ColorModulator / DepthA / DepthB，shader.apply()
+  一次，然后逐 tile glDrawArrays(first,count)。uniform 设置 390 次 → 1 次。
+- 顶点格式与 DefaultVertexFormat.POSITION_COLOR 一致，shader 未改；淘汰只摘区间不搬数据。
+- ⚠️ 只能在游戏内验证画面；回滚：mods 换回 build/libs/travelling_without_moving-1.2.40-beta.jar。

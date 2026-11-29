@@ -11,56 +11,51 @@ import com.lodview.core.Mesh;
 import com.lodview.core.RenderBackend;
 import com.lodview.store.MapLodStore;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.ByteBufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.VertexBuffer;
-import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * P4 执行层：{@link Mesh} → 每 tile 一个静态 VBO，用自定义地形 shader 画。
+ * P4 执行层：所有 tile 的顶点写进**同一块 arena VBO**，绘制时只设一次 uniform、
+ * 只切一次 VAO，然后逐 tile {@code glDrawArrays(first,count)}。
  *
- * <p>职责边界：
+ * <p>相比 v1.2.40 的“每 tile 一个 VertexBuffer”：
  * <ul>
- *   <li>只做 GL：读 {@link Mesh#data()}、建/传/画/删 VBO；不查世界、不碰 store、不做剔除以外的逻辑；</li>
- *   <li>全部方法都必须在渲染线程调用（{@link RenderSystem#isOnRenderThread()}），
- *       从别的线程进来直接丢弃并只警告一次，不抛异常打断客户端 tick；</li>
- *   <li>{@link Mesh#indexCount()} 在本期恒为 0（非索引 QUADS），所以 VBO 用
- *       {@link VertexBuffer#drawWithShader} 全量画。</li>
+ *   <li>draw 前不再每 tile 一次 {@code drawWithShader}（那是 390 次 program/uniform 设置）；</li>
+ *   <li>顶点上传仍是“一块一块追加”，格式不变（3×float + 4×ubyte，16 B/顶点，
+ *       与 {@code DefaultVertexFormat.POSITION_COLOR} 完全一致），所以 shader 不用改；</li>
+ *   <li>淘汰只摘掉区间、不搬动其它 tile（空洞留着，下次 arena 扩容时自然重排）。</li>
  * </ul>
  *
- * <h2>为什么必须 bind 再 upload</h2>
- * {@code VertexBuffer.upload} 内部是 {@code glBufferData}，作用于“当前绑定的 VAO”。
- * 旧实现曾经漏了 {@code bind()}，于是把顶点写进了上一个还绑着的 VAO——表现为别的 tile
- * 变形、或上传后什么都画不出来。这里严格 {@code bind() → upload() → unbind()}。
- *
- * <h2>每帧成本</h2>
- * draw 里对每个 tile 走一次 {@code drawWithShader}：它会设置 ModelViewMat/ProjMat、
- * apply/clear program。旧 L2 路径为了省 CPU 是“apply 一次 + 每个 tile draw()”，
- * 本期按任务书先对齐语义（每 tile drawWithShader），性能优化留给后续。
+ * <p>边界：全部方法必须在本线程（渲染线程）调用；非渲染线程只丢一次警告，不抛异常。
  */
 public final class GlRenderBackend implements RenderBackend {
 
     private static final Logger LOG = LoggerFactory.getLogger("LodView");
 
-    /** {@code ColumnPipeline} 的顶点格式：3×float + 4×ubyte。 */
+    /** ColumnPipeline 的顶点格式：3×float + 4×ubyte。 */
     private static final int VERTEX_BYTES = 16;
+    private static final int INITIAL_BYTES = 1 << 20; // 1 MiB
 
-    /**
-     * 径向剔除探针高度（格）：tile 网格是地形表面，y=80 是地表代表高度。
-     * 判据只用水平半视角，且对垂直偏移只会「多留少剔」——见 {@link RadialCull}。
-     */
+    /** tile 判定用的采样高度（径向剔除探针）。 */
     private static final float TILE_PROBE_Y = 80.0f;
 
-    private final Map<Long, VertexBuffer> buffers = new HashMap<>();
-    /** 已经处理过的 mesh 版本；-1 不记录。空网格也记录，避免每帧重建“什么都不画”的 tile。 */
+    private int vao;
+    private int vbo;
+    private int capacity;
+    private int used;
+
+    /** key → {offsetBytes, vertexCount}。 */
+    private final Map<Long, int[]> ranges = new HashMap<>();
+    /** 已处理的 mesh 版本；空网格也记，避免每帧重建“什么都不画”的 tile。 */
     private final Map<Long, Integer> versions = new HashMap<>();
 
     private int drawnTiles;
@@ -82,10 +77,8 @@ public final class GlRenderBackend implements RenderBackend {
         final int version = mesh.version();
         final Integer prev = versions.get(k);
         if (prev != null && prev.intValue() == version) {
-            return; // 这一版已经处理过（可能是空网格，本来就没有 VBO）
+            return;
         }
-        release(k);
-
         final ByteBuffer src = decodeSource(mesh);
         final int vertices = src == null ? 0 : Math.min(mesh.vertexCount(), src.remaining() / VERTEX_BYTES);
         if (src != null && vertices < mesh.vertexCount()) {
@@ -93,63 +86,28 @@ public final class GlRenderBackend implements RenderBackend {
                     tx, tz, mesh.vertexCount(), src.remaining() / VERTEX_BYTES, vertices);
         }
         if (vertices <= 0) {
-            versions.put(k, version); // 空网格：记版本，下一帧不再重建
+            release(k);
+            versions.put(k, version);
             return;
         }
-
-        final int capacity = Math.max(1024, vertices * VERTEX_BYTES);
-        // 1.21.1 的 BufferBuilder 没有 close()，只有 ByteBufferBuilder 需要显式关闭
-        final ByteBufferBuilder bytes = new ByteBufferBuilder(capacity);
+        final int bytes = vertices * VERTEX_BYTES;
         try {
-            // 必须是 TRIANGLES：ColumnPipeline 每个四边形展开成 2 个三角形共 6 个顶点、indexCount=0
-            // （见 ColumnPipeline.VERTS_PER_QUAD）。若用 QUADS，1.21.1 会按「4 顶点一个四边形」
-            // 重算 indexCount（vertices/4*6）并用四边形的顺序索引缓冲，几何会全乱。
-            final BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES,
-                    DefaultVertexFormat.POSITION_COLOR);
-            for (int i = 0; i < vertices; i++) {
-                final float x = src.getFloat();
-                final float y = src.getFloat();
-                final float z = src.getFloat();
-                final int r = src.get() & 0xFF;
-                final int g = src.get() & 0xFF;
-                final int b = src.get() & 0xFF;
-                // 流水线写入的 alpha：LIGHTMAP 下是逐列 packed light，FLAT 下是 255。
-                final int a = src.get() & 0xFF;
-                // lod_terrain 把 alpha 当 packed light 查 lightmap（block 高 4 位 / sky 低 4 位）。
-                builder.addVertex(x, y, z).setColor(r, g, b, a);
-            }
-            final MeshData data = builder.build();
-            if (data == null) {
-                // build() 在 vertices==0 时返回 null；上面已挡掉 0 顶点，这里只是兜底
-                versions.put(k, version);
-                return;
-            }
-            final VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            boolean uploaded = false;
-            try {
-                vb.bind();
-                vb.upload(data);
-                uploaded = true;
-            } finally {
-                VertexBuffer.unbind();
-                data.close();
-                if (!uploaded) {
-                    vb.close();
-                }
-            }
-            buffers.put(k, vb);
-            versions.put(k, version);
+            ensureCapacity(used + bytes);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+            GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, used, src);
         } catch (RuntimeException e) {
-            // 记录版本，避免这一版每帧重试、把日志写爆；真要重试得等 store 版本再变
             versions.put(k, version);
-            LOG.error("[LodView] upload({},{}) 失败（该版本不再重试）：{}", tx, tz, e.toString());
-            LOG.error("[LodView] upload error", e);
-        } finally {
-            bytes.close();
+            LOG.error("[LodView] arena upload({},{}) 失败（该版本不再重试）：{}", tx, tz, e.toString());
+            return;
         }
+        final int[] old = ranges.put(k, new int[] {used, vertices});
+        if (old != null) {
+            used -= old[1] * VERTEX_BYTES;
+        }
+        used += bytes;
+        versions.put(k, version);
     }
 
-    /** 取一份可以顺序读的句柄：不改动 {@link Mesh} 自己的 position，强制 native 字节序（流水线就是这么写的）。 */
     private static ByteBuffer decodeSource(Mesh mesh) {
         final ByteBuffer raw = mesh.data();
         if (raw == null) {
@@ -160,9 +118,61 @@ public final class GlRenderBackend implements RenderBackend {
         return copy.remaining() >= VERTEX_BYTES ? copy : null;
     }
 
+    private void ensureCapacity(int need) {
+        if (vao == 0) {
+            createObjects();
+        }
+        if (need <= capacity) {
+            return;
+        }
+        int next = Math.max(INITIAL_BYTES, capacity);
+        while (next < need) {
+            next = next * 2;
+        }
+        final int oldVbo = vbo;
+        final int nextVbo = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, nextVbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, next, GL15.GL_DYNAMIC_DRAW);
+        if (oldVbo != 0 && used > 0) {
+            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, oldVbo);
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, nextVbo);
+            GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, 0, 0, used);
+            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
+        }
+        if (oldVbo != 0) {
+            GL15.glDeleteBuffers(oldVbo);
+        }
+        vbo = nextVbo;
+        capacity = next;
+        bindAttributes();
+    }
+
+    private void createObjects() {
+        vao = GL30.glGenVertexArrays();
+        vbo = GL15.glGenBuffers();
+        capacity = INITIAL_BYTES;
+        GL30.glBindVertexArray(vao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, capacity, GL15.GL_DYNAMIC_DRAW);
+        bindAttributes();
+        GL30.glBindVertexArray(0);
+    }
+
+    /** Position → attrib 0（3×float），Color → attrib 1（4×ubyte normalized），stride 16。 */
+    private void bindAttributes() {
+        GL30.glBindVertexArray(vao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GL20.glEnableVertexAttribArray(0);
+        GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, VERTEX_BYTES, 0L);
+        GL20.glEnableVertexAttribArray(1);
+        GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, VERTEX_BYTES, 12L);
+        GL30.glBindVertexArray(0);
+    }
+
     // ------------------------------------------------------------------ 绘制
 
-    /** Clip-space z remap: vanilla far -> LOD far, computed by LodRuntime. */
+    /** 合成器做深度重映射用的系数（LodRuntime 每帧写）。 */
     public static volatile float depthA = 1.0f;
     public static volatile float depthB = 0.0f;
 
@@ -170,12 +180,12 @@ public final class GlRenderBackend implements RenderBackend {
     public void draw(FrustumInfo frustum, float partialTick) {
         drawnTiles = 0;
         skippedTiles = 0;
-        if (frustum == null || !requireRenderThread("draw")) {
+        if (frustum == null || !requireRenderThread("draw") || ranges.isEmpty()) {
             return;
         }
         final ShaderInstance shader = LodView.getTerrainShader();
-        if (shader == null || buffers.isEmpty()) {
-            return; // shader 未加载成功：让旧路径/原版兜底，不画半成品
+        if (shader == null) {
+            return;
         }
         final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
@@ -186,39 +196,48 @@ public final class GlRenderBackend implements RenderBackend {
         final float camX = (float) frustum.camX();
         final float camY = (float) frustum.camY();
         final float camZ = (float) frustum.camZ();
-        if (shader.getUniform("DepthA") != null) {
-            shader.getUniform("DepthA").set(depthA);
-        }
-        if (shader.getUniform("DepthB") != null) {
-            shader.getUniform("DepthB").set(depthB);
-        }
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
         RenderSystem.disableCull();
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        // 把原版 lightmap 绑到 unit 2：lod_terrain.fsh 的 Sampler2 直接采它，
-        // 昼夜/天气/失明/亮度设置与近处真方块同步
+        // 原版 lightmap 绑到 unit 2；shader 的 Sampler2 直接采它（昼夜/天气/亮度同步）
         mc.gameRenderer.lightTexture().turnOnLightLayer();
         try {
-            for (Map.Entry<Long, VertexBuffer> entry : buffers.entrySet()) {
-                final long key = entry.getKey();
-                final int tx = (int) (key >> 32);
-                final int tz = (int) key;
-                // P5e：径向视锥剔除（保守）。近处/背后以外只剔明显偏离视线的 tile。
-                if (RadialCull.culls(tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f,
-                        view, proj, camX, camY, camZ)) {
-                    skippedTiles++;
-                    continue;
+            RenderSystem.setShader(() -> shader);
+            shader.getUniform("ModelViewMat").set(view);
+            shader.getUniform("ProjMat").set(proj);
+            if (shader.getUniform("ColorModulator") != null) {
+                shader.getUniform("ColorModulator").set(1.0f, 1.0f, 1.0f, 1.0f);
+            }
+            if (shader.getUniform("DepthA") != null) {
+                shader.getUniform("DepthA").set(depthA);
+            }
+            if (shader.getUniform("DepthB") != null) {
+                shader.getUniform("DepthB").set(depthB);
+            }
+            shader.apply();
+
+            GL30.glBindVertexArray(vao);
+            try {
+                for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
+                    final long key = entry.getKey();
+                    final int tx = (int) (key >> 32);
+                    final int tz = (int) key;
+                    if (RadialCull.culls(tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f,
+                            view, proj, camX, camY, camZ)) {
+                        skippedTiles++;
+                        continue;
+                    }
+                    final int[] range = entry.getValue();
+                    GL11.glDrawArrays(GL11.GL_TRIANGLES, range[0] / VERTEX_BYTES, range[1]);
+                    drawnTiles++;
                 }
-                final VertexBuffer vb = entry.getValue();
-                vb.bind();
-                vb.drawWithShader(view, proj, shader);
-                drawnTiles++;
+            } finally {
+                GL30.glBindVertexArray(0);
             }
         } finally {
-            VertexBuffer.unbind();
             mc.gameRenderer.lightTexture().turnOffLightLayer();
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
@@ -226,19 +245,26 @@ public final class GlRenderBackend implements RenderBackend {
         }
     }
 
-    /** 本帧实际提交的 tile 数（合成器用来判断“有没有东西需要合成”）。 */
     public int drawnTiles() {
         return drawnTiles;
     }
 
-    /** 本帧被径向剔除跳过的 tile 数（HUD 诊断用）。 */
     public int skippedTiles() {
         return skippedTiles;
     }
 
-    /** 当前持有的 VBO 数（诊断/HUD 用）。 */
+    /** 当前持有的 tile 数（诊断/HUD 用）。 */
     public int tileCount() {
-        return buffers.size();
+        return ranges.size();
+    }
+
+    /** arena 已用/总量（字节），HUD 诊断用。 */
+    public int usedBytes() {
+        return used;
+    }
+
+    public int capacityBytes() {
+        return capacity;
     }
 
     // ------------------------------------------------------------------ 释放
@@ -251,7 +277,6 @@ public final class GlRenderBackend implements RenderBackend {
         release(MapLodStore.key(tx, tz));
     }
 
-    /** 立即释放该 tile 的 VBO；下一帧 tick 发现 version 变了会重建。 */
     @Override
     public void invalidate(int tx, int tz, int version) {
         if (!requireRenderThread("invalidate")) {
@@ -260,30 +285,33 @@ public final class GlRenderBackend implements RenderBackend {
         release(MapLodStore.key(tx, tz));
     }
 
-    /** 释放全部 VBO（换世界/关闭 v2 时用）。 */
+    /** 释放整个 arena（换世界/关闭 v2 时用）。 */
     public void disposeAll() {
         if (!requireRenderThread("disposeAll")) {
             return;
         }
-        for (VertexBuffer vb : buffers.values()) {
-            vb.close();
+        if (vbo != 0) {
+            GL15.glDeleteBuffers(vbo);
+            vbo = 0;
         }
-        buffers.clear();
+        if (vao != 0) {
+            GL30.glDeleteVertexArrays(vao);
+            vao = 0;
+        }
+        capacity = 0;
+        used = 0;
+        ranges.clear();
         versions.clear();
     }
 
     private void release(long key) {
-        final VertexBuffer old = buffers.remove(key);
+        final int[] range = ranges.remove(key);
         versions.remove(key);
-        if (old != null) {
-            old.close();
+        if (range != null) {
+            used -= range[1] * VERTEX_BYTES;
         }
     }
 
-    /**
-     * GL 只能在本线程做。这里只“丢弃 + 警告一次”，不抛异常：
-     * 抛出去会打断客户端 tick，比少画一帧糟得多。
-     */
     private boolean requireRenderThread(String what) {
         if (RenderSystem.isOnRenderThread()) {
             return true;
