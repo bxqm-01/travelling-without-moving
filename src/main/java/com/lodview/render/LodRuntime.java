@@ -450,6 +450,23 @@ public final class LodRuntime {
             final int tz = (int) (long) k;
             filler.fillTile(tx, tz);
             builtVersion.remove(k);
+            markNeighborTiles(tx, tz);
+        }
+    }
+
+    /**
+     * 墙读的是邻列：本 tile 的列变了，四周 tile 的墙也必须重算，否则边界留下旧高度的竖缝（V2）。
+     * 只重排已经建过的邻居，且邻居重建不会改列，不会级联。
+     */
+    private void markNeighborTiles(int tx, int tz) {
+        final long[] ns = {
+                MapLodStore.key(tx + 1, tz), MapLodStore.key(tx - 1, tz),
+                MapLodStore.key(tx, tz + 1), MapLodStore.key(tx, tz - 1)
+        };
+        for (long nk : ns) {
+            if (builtVersion.containsKey(nk)) {
+                DIRTY_TILES.offer(nk);
+            }
         }
     }
 
@@ -468,6 +485,7 @@ public final class LodRuntime {
                         continue;
                     }
                     filler.fillTile(ctx + dx, ctz + dz);
+                    markNeighborTiles(ctx + dx, ctz + dz);
                     done++;
                 }
             }
