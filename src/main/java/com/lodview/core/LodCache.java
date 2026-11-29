@@ -23,7 +23,12 @@ public final class LodCache {
 
     public static final int MAGIC = 0x54574D31; // 'TWM1'
     public static final int FORMAT = 1;
-    private static final int HEADER = 4 + 4 + 8 + 4 + 4 + 4; // 28
+    /**
+     * 取色/高度/光照规则版本：规则一改就 +1，老缓存整体失效（否则旧规则的颜色会一直留在
+     * 没有 region 覆盖的地方）。1.2.36 地表、1.2.45 光补偿、1.2.47 缓存首版。
+     */
+    public static final int LOGIC = 3;
+    private static final int HEADER = 4 + 4 + 4 + 8 + 4 + 4 + 4; // 32
     private static final int BITMAP = LodStore.TILE_SIZE * LodStore.TILE_SIZE / 8; // 128
     private static final int COLUMN_BYTES = 7;
 
@@ -44,6 +49,7 @@ public final class LodCache {
         final java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         b.putInt(MAGIC);
         b.putInt(FORMAT);
+        b.putInt(LOGIC);
         b.putLong(world);
         b.putInt(snap.tx());
         b.putInt(snap.tz());
@@ -80,7 +86,7 @@ public final class LodCache {
             return null;
         }
         final java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        if (b.getInt() != MAGIC || b.getInt() != FORMAT || b.getLong() != world) {
+        if (b.getInt() != MAGIC || b.getInt() != FORMAT || b.getInt() != LOGIC || b.getLong() != world) {
             return null;
         }
         final int tx = b.getInt();

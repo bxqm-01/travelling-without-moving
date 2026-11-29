@@ -44,10 +44,14 @@ public final class LodCacheCheck {
         final byte[] bad = data.clone();
         bad[0] = 'X';
         check("bad magic rejected", LodCache.decode(bad, world) == null);
-        // bitmap 与 count 不一致 → null
+        // bitmap 与 count 不一致 → null（count 在文件偏移 28..31）
         final byte[] badCount = data.clone();
-        badCount[26] = (byte) (badCount[26] + 1);
+        badCount[28] = (byte) (badCount[28] + 1);
         check("bitmap/count mismatch rejected", LodCache.decode(badCount, world) == null);
+        // 取色逻辑版本变了 → 老缓存必须整体失效（LOGIC 在偏移 8..11）
+        final byte[] oldLogic = data.clone();
+        oldLogic[8] = (byte) (LodCache.LOGIC + 1);
+        check("old logic version rejected", LodCache.decode(oldLogic, world) == null);
         // 空快照不产生文件
         final TileSnapshot empty = new TileSnapshot(0, 0, 0, 0, new short[N], new int[N],
                 new byte[N], new byte[N]);

@@ -250,7 +250,8 @@ public final class LodRuntime {
                 + " boost=" + MeshOptions.LIGHT_BOOST
                 + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
                 + " arena=" + mb(rt.backend.usedBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
-                + " job=" + rt.building.size() + "/" + rt.meshResults.size();
+                + " job=" + rt.building.size() + "/" + rt.meshResults.size()
+                + " " + LodCacheStore.statsLine();
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }

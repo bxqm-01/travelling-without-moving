@@ -42,6 +42,11 @@ public final class LodCacheStore {
 
     /** 已请求、尚未读回的 tile（避免重复排队）。 */
     private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
+    /** 观测计数：请求过多少、真正读到多少、跳过多少（文件不存在/过期/坏）。 */
+    private static final java.util.concurrent.atomic.AtomicInteger REQUESTS = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger HITS = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger MISSES = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger SAVES = new java.util.concurrent.atomic.AtomicInteger();
     /** 读回、等客户端线程应用的快照。 */
     private static final ConcurrentLinkedQueue<TileSnapshot> LOADED = new ConcurrentLinkedQueue<>();
     /** 本世界是否已算过目录（换世界要重置）。 */
@@ -97,6 +102,7 @@ public final class LodCacheStore {
             return;
         }
         final long k = key(tx, tz);
+        REQUESTS.incrementAndGet();
         if (!REQUESTED.add(k)) {
             return;
         }
@@ -104,13 +110,17 @@ public final class LodCacheStore {
             try {
                 final Path f = d.resolve(tx + "_" + tz + ".bin");
                 if (!Files.isRegularFile(f)) {
+                    MISSES.incrementAndGet();
                     return;
                 }
                 final byte[] data = Files.readAllBytes(f);
                 final TileSnapshot snap = LodCache.decode(data, world);
-                if (snap != null) {
-                    LOADED.add(snap);
+                if (snap == null) {
+                    MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
+                    return;
                 }
+                HITS.incrementAndGet();
+                LOADED.add(snap);
             } catch (IOException | RuntimeException e) {
                 LOG.debug("[LodView] 缓存读取失败 ({},{}): {}", tx, tz, e.toString());
             }
@@ -144,6 +154,7 @@ public final class LodCacheStore {
             try {
                 final Path f = d.resolve(snap.tx() + "_" + snap.tz() + ".bin");
                 Files.write(f, data);
+                SAVES.incrementAndGet();
             } catch (IOException | RuntimeException e) {
                 LOG.debug("[LodView] 缓存写入失败 ({},{}): {}", snap.tx(), snap.tz(), e.toString());
             }
@@ -153,6 +164,11 @@ public final class LodCacheStore {
     /** 该 tile 是否已经请求过（HUD 诊断用）。 */
     public static int pendingLoads() {
         return REQUESTED.size();
+    }
+
+    /** HUD 用：命中/请求 + 写入数。 */
+    public static String statsLine() {
+        return "cache=" + HITS.get() + "/" + REQUESTS.get() + " save=" + SAVES.get();
     }
 
     public static void reset() {

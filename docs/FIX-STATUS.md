@@ -126,3 +126,9 @@
 - 离线：scratch/LodCacheCheck 15 项 PASS（含负高度、截断、魔数、世界不符、bitmap/count 不符）；
   其余六份检查仍 PASS。
 - 预期：第一次进世界边玩边写盘；之后再进，已有缓存的地方不用等 region 解析就能先出地形。
+## 1.2.48：缓存失效链（LOGIC 版本）+ HUD 命中计数
+
+- LodCache 头增加 LOGIC（取色/高度/光照规则版本）：规则一改就 +1，老缓存整体失效。
+  这解决“旧规则的颜色永远留在没有 region 覆盖的地方”这一类隐性错误。
+- HUD 追加 cache=命中/请求 save=写入；文件不存在、逻辑版本不符、坏文件都算 miss。
+- LodCacheCheck 增加“旧 LOGIC 被拒”用例（共 16 项），仍 PASS；其余六份检查 PASS。
