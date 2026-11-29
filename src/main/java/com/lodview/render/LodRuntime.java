@@ -76,6 +76,14 @@ public final class LodRuntime {
     /** 自检：相机正前方 100 格的 NDC 与相机 yaw/pitch（F3 HUD 显示）。 */
     private static volatile float DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH;
     private static volatile float DBG_M00, DBG_M02, DBG_M20, DBG_M22;
+    private static volatile float DBG_E, DBG_W, DBG_N, DBG_S;
+
+    /** 世界点投影后的 NDC x（镜像自检：面北时 +X 应得正、-X 应得负）。 */
+    private static float ndcX(Matrix4f proj, Matrix4f mv, double x, double y, double z) {
+        final org.joml.Vector4f p = new org.joml.Vector4f((float) x, (float) y, (float) z, 1.0f)
+                .mul(new Matrix4f(proj).mul(mv));
+        return p.w == 0.0f ? Float.NaN : p.x / p.w;
+    }
 
     private final MapLodStore store = new MapLodStore();
     private final ColumnPipeline pipeline = new ColumnPipeline();
@@ -175,6 +183,10 @@ public final class LodRuntime {
                     DBG_M02 = mv.m02();
                     DBG_M20 = mv.m20();
                     DBG_M22 = mv.m22();
+                    DBG_E = ndcX(proj, mv, cam.x + 50, cam.y, cam.z);
+                    DBG_W = ndcX(proj, mv, cam.x - 50, cam.y, cam.z);
+                    DBG_N = ndcX(proj, mv, cam.x, cam.y, cam.z - 50);
+                    DBG_S = ndcX(proj, mv, cam.x, cam.y, cam.z + 50);
                 }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
@@ -216,9 +228,8 @@ public final class LodRuntime {
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12 * 3, 0xFF66FF99, true);
         final String dbg = String.format(java.util.Locale.ROOT,
-                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f pitch=%.0f mv=[%.2f %.2f | %.2f %.2f]",
-                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_PITCH,
-                DBG_M00, DBG_M02, DBG_M20, DBG_M22);
+                "ndc=(%.2f,%.2f,%.2f) yaw=%.0f E=%.2f W=%.2f N=%.2f S=%.2f",
+                DBG_NDC_X, DBG_NDC_Y, DBG_NDC_Z, DBG_YAW, DBG_E, DBG_W, DBG_N, DBG_S);
         g.drawString(mc.font, dbg,
                 g.guiWidth() - 6 - mc.font.width(dbg), g.guiHeight() - 6 - 12 * 5, 0xFF66FF99, true);
     }
