@@ -278,6 +278,16 @@ public final class LodTileFiller {
         return filled.size();
     }
 
+    /**
+     * 卸载要清的 tile 全集：已填充/已覆盖但可能还没建过 VBO 的 tile 不在
+     * {@code LodRuntime.builtVersion} 里，只按后者淘汰会让这两个集合只增不减（tile 泄漏）。
+     */
+    public Set<Long> trackedTiles() {
+        final Set<Long> all = new HashSet<>(filled);
+        all.addAll(covered);
+        return all;
+    }
+
     /** 四舍五入的整数除法（height/gain 都用它，避免通道间串色、避免向下取整偏一）。 */
     private static int roundDiv(int sum, int n) {
         return (sum + n / 2) / n;

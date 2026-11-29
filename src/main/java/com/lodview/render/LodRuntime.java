@@ -558,13 +558,14 @@ public final class LodRuntime {
      */
     private void evictBeyond(int ctx, int ctz) {
         final int limit = radiusTiles + 2;
-        final Iterator<Map.Entry<Long, Integer>> it = builtVersion.entrySet().iterator();
-        while (it.hasNext()) {
-            final long k = it.next().getKey();
+        // 已建 VBO 的 + 仅填充/覆盖过的，都要按同一半径淘汰；否则后两类永远留在集合里。
+        final java.util.LinkedHashSet<Long> tracked = new java.util.LinkedHashSet<>(filler.trackedTiles());
+        tracked.addAll(builtVersion.keySet());
+        for (long k : tracked) {
             final int tx = (int) (k >> 32);
             final int tz = (int) k;
             if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
-                it.remove();
+                builtVersion.remove(k);
                 backend.dispose(tx, tz);
                 store.removeTile(tx, tz);
                 filler.forget(tx, tz);
