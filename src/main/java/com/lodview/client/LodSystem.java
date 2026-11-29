@@ -44,6 +44,13 @@ public final class LodSystem {
                 LodRuntime.chunkLoaded(e.getChunk().getPos().x, e.getChunk().getPos().z);
             }
         });
+        // 玩家改方块后 LOD 必须跟着改，否则远处的建筑/坑洞永远停在旧样子。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) ->
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) ->
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) ->
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener(LodSystem::onRegisterKeys);
     }

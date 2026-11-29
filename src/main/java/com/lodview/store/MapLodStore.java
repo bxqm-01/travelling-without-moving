@@ -55,7 +55,7 @@ public final class MapLodStore implements LodStore {
      *               {@link ColumnView#DEFAULT_LIGHT}
      * @param state  非 null；{@link State#NONE} 表示擦除该列
      */
-    public void setColumn(int wx, int wz, int height, int rgb, int light, State state) {
+    public boolean setColumn(int wx, int wz, int height, int rgb, int light, State state) {
         Objects.requireNonNull(state, "state");
 
         final short h = (short) height;
@@ -69,7 +69,7 @@ public final class MapLodStore implements LodStore {
         if (tile == null) {
             // 默认值不建 tile：否则 stats 的 tiles/columns 会被“写了等于没写”的坐标撑大。
             if (h == 0 && rgb == 0 && s == State.NONE.ordinal()) {
-                return;
+                return false;
             }
             tile = tiles.computeIfAbsent(key(tx, tz), k -> new Tile());
         }
@@ -83,16 +83,23 @@ public final class MapLodStore implements LodStore {
         if (changed) {
             notifyChanged(tx, tz, version); // 锁外回调
         }
+        return changed;
     }
 
     /** 向后兼容：还没有光照数据（或光照未知）的调用方按 {@link ColumnView#DEFAULT_LIGHT} 落库。 */
-    public void setColumn(int wx, int wz, int height, int rgb, State state) {
-        setColumn(wx, wz, height, rgb, ColumnView.DEFAULT_LIGHT, state);
+    public boolean setColumn(int wx, int wz, int height, int rgb, State state) {
+        return setColumn(wx, wz, height, rgb, ColumnView.DEFAULT_LIGHT, state);
     }
 
     /** 调用方必须持有 {@code tile.lock}。 */
     private static boolean apply(Tile tile, int idx, short h, int rgb, byte l, byte s) {
         final byte oldState = tile.state[idx];
+        // 低可信来源不得覆盖高可信来源：GEN/INTERP 不能盖掉 REGION/LIVE，GEN 也不能盖 GEN2。
+        // 同来源允许覆盖（LIVE 刷新、INTERP 换更好的邻居）；擦除（NONE）保持显式放行。
+        if (oldState != State.NONE.ordinal() && s != State.NONE.ordinal()
+                && STATES[oldState].priority() > STATES[s].priority()) {
+            return false;
+        }
         if (oldState == s && tile.heights[idx] == h && tile.rgb[idx] == rgb && tile.light[idx] == l) {
             return false;
         }
@@ -159,6 +166,31 @@ public final class MapLodStore implements LodStore {
         }
         synchronized (tile.lock) {
             return tile.version;
+        }
+    }
+
+    /**
+     * 该 tile 是否已全部由真实来源（LIVE/REGION）覆盖。
+     * 覆盖后没有任何更低来源能改进它，填充预算应转去别处（“加载花在没被加载的地方”）。
+     */
+    public boolean isCovered(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            return false;
+        }
+        synchronized (tile.lock) {
+            return tile.byState[State.LIVE.ordinal()] + tile.byState[State.REGION.ordinal()] == COLUMNS;
+        }
+    }
+
+    /** 各状态列数（下标 = {@link State#ordinal()}），无该 tile 时返回 null。 */
+    public int[] stateCounts(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            return null;
+        }
+        synchronized (tile.lock) {
+            return tile.byState.clone();
         }
     }
 

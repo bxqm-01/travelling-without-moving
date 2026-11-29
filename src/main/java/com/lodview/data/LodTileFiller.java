@@ -46,6 +46,8 @@ public final class LodTileFiller {
     private final int interpPasses;
     /** 已填过的 tile（fillSome 的“尚未填过”判据；fillTile 也会记入）。 */
     private final Set<Long> filled = new HashSet<>();
+    /** 已全部是真实数据（LIVE/REGION）的 tile：填不进去东西，跳过扫描以省预算。 */
+    private final Set<Long> covered = new HashSet<>();
 
     // 本地缓冲：一次 fillTile 内复用，避免每 tile 分配 3 个 1024 元素数组
     private final short[] heights = new short[COLUMNS];
@@ -97,6 +99,15 @@ public final class LodTileFiller {
     public int fillTile(int tx, int tz) {
         final int baseX = tx * SIZE;
         final int baseZ = tz * SIZE;
+        final long tk = key(tx, tz);
+
+        // 真实数据已铺满：任何更低来源都改进不了它，直接记“已覆盖”并返回。
+        // 这是“已加载区域不反复重读、预算花在没数据的地方”的第一道闸。
+        if (store.isCovered(tx, tz)) {
+            covered.add(tk);
+            filled.add(tk);
+            return 0;
+        }
 
         Arrays.fill(states, NONE);
         int written = 0;
@@ -114,9 +125,11 @@ public final class LodTileFiller {
                 heights[idx] = (short) view.height();
                 rgbs[idx] = view.rgb();
                 lights[idx] = (byte) (view.light() & 0xFF);
-                store.setColumn(baseX + lx, wz, view.height(), view.rgb(),
-                        view.light() & 0xFF, view.state());
-                written++;
+                // 只有真正变化（来源升级或数值变化）才计入 written：同值重写不再当成功。
+                if (store.setColumn(baseX + lx, wz, view.height(), view.rgb(),
+                        view.light() & 0xFF, view.state())) {
+                    written++;
+                }
             }
         }
 
@@ -193,8 +206,9 @@ public final class LodTileFiller {
                 heights[idx] = (short) height;
                 rgbs[idx] = rgb;
                 lights[idx] = (byte) light;
-                store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, light, State.INTERP);
-                written++;
+                if (store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, light, State.INTERP)) {
+                    written++;
+                }
             }
         }
 
@@ -216,24 +230,35 @@ public final class LodTileFiller {
         if (radiusTiles < 0 || budgetTiles <= 0) {
             return 0;
         }
-        int done = 0;
-        for (int ring = 0; ring <= radiusTiles && done < budgetTiles; ring++) {
-            for (int dz = -ring; dz <= ring && done < budgetTiles; dz++) {
-                for (int dx = -ring; dx <= ring && done < budgetTiles; dx++) {
+        // 扫描上限：覆盖区/无数据区都不产出，不能无限扫完整圈。
+        final int maxAttempts = Math.max(budgetTiles * 8, 16);
+        int produced = 0;
+        int attempts = 0;
+        for (int ring = 0; ring <= radiusTiles && produced < budgetTiles; ring++) {
+            for (int dz = -ring; dz <= ring && produced < budgetTiles; dz++) {
+                for (int dx = -ring; dx <= ring && produced < budgetTiles; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                         continue; // 只走当前这一圈，避免重复
                     }
                     final int tx = centerTX + dx;
                     final int tz = centerTZ + dz;
-                    if (!filled.add(key(tx, tz))) {
-                        continue; // 已经填过（fillTile 直接调用过或前一轮 fillSome 填过）
+                    final long k = key(tx, tz);
+                    if (covered.contains(k)) {
+                        continue; // 全是 LIVE/REGION，谁也改进不了它
                     }
-                    fillTile(tx, tz);
-                    done++;
+                    if (!filled.add(k)) {
+                        continue; // 已经填过；新数据由 chunkLoaded/region 回调 forget 后再来
+                    }
+                    if (++attempts > maxAttempts) {
+                        return produced;
+                    }
+                    if (fillTile(tx, tz) > 0) {
+                        produced++;
+                    }
                 }
             }
         }
-        return done;
+        return produced;
     }
 
     /** 该 tile 是否被本实例填过。 */
@@ -243,7 +268,9 @@ public final class LodTileFiller {
 
     /** 与淘汰配对：tile 被丢弃后必须忘掉“已填”标记，否则飞回来再也不会重填（V6）。 */
     public void forget(int tx, int tz) {
-        filled.remove(key(tx, tz));
+        final long k = key(tx, tz);
+        filled.remove(k);
+        covered.remove(k);
     }
 
     /** 本实例累计填过的 tile 数。 */

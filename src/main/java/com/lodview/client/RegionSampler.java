@@ -40,8 +40,12 @@ public final class RegionSampler {
 
     private static boolean tried;
     private static Path regionDir;
+    /** 当前 regionDir 对应的世界身份（路径字符串）：换存档必须换缓存。 */
+    private static String worldKey;
     /** region 里的高度是相对 minY 的；取方块时必须换回绝对 y。 */
     private static int minY = -64;
+    /** 读盘完成回调（区块坐标）：让 LOD 把该区块覆盖的 tile 重新读一遍。 */
+    private static volatile java.util.function.BiConsumer<Integer, Integer> onLoaded;
 
     // 主线程绝不能读盘：异步单线程读，主线程只取已完成的结果
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
@@ -67,10 +71,20 @@ public final class RegionSampler {
         CACHE.clear();
         PENDING.clear();
         MISSING.clear();
+        // 关键：tried/regionDir 必须一起清。否则单机 A→B 换存档后 init 直接 return，
+        // regionDir 仍指 A，会以 REGION 级读到旧世界的 mca 并压过 GEN。
+        tried = false;
+        regionDir = null;
+        worldKey = null;
+    }
+
+    /** 注册读盘完成回调（区块坐标）。 */
+    public static void setLoadListener(java.util.function.BiConsumer<Integer, Integer> listener) {
+        onLoaded = listener;
     }
 
     /** 定期放掉"缺失"标记：玩家刚跑过的区块可能这之后才写进 region 文件。 */
-    static void expireMissing() {
+    public static void expireMissing() {
         MISSING.clear();
     }
 
@@ -100,18 +114,30 @@ public final class RegionSampler {
     }
 
     private static void init(Minecraft mc) {
+        // minY 随维度变化（主世界 -64 / 下界 0），每次都要刷新；它不影响缓存内容。
+        if (mc.level != null) {
+            minY = mc.level.getMinBuildHeight();
+        }
         if (tried) {
             return;
         }
-        tried = true;
         try {
             var server = mc.getSingleplayerServer();
-            if (server != null) {
-                regionDir = server.getWorldPath(LevelResource.ROOT).resolve("region");
+            // 多人/服务端未就绪：不要置 tried，否则 region 在本进程内永久不可用。
+            if (server == null) {
+                return;
             }
-            if (mc.level != null) {
-                minY = mc.level.getMinBuildHeight();
+            final Path dir = server.getWorldPath(LevelResource.ROOT).resolve("region");
+            final String key = dir.toAbsolutePath().toString();
+            if (!key.equals(worldKey)) {
+                // 换了存档/换了世界：旧缓存一律作废。
+                CACHE.clear();
+                PENDING.clear();
+                MISSING.clear();
+                worldKey = key;
             }
+            regionDir = dir;
+            tried = true; // 只有在真正解析成功后才算“试过”
         } catch (Throwable ignored) {
             regionDir = null;
         }
@@ -215,6 +241,11 @@ public final class RegionSampler {
                     long[] data = readChunkData(cx, cz);
                     if (data != null) {
                         CACHE.put(key, data);
+                        // 读到真值必须通知：否则这一块永远停在 GEN/INTERP，直到玩家走近。
+                        final var cb = onLoaded;
+                        if (cb != null) {
+                            cb.accept(cx, cz);
+                        }
                     } else {
                         MISSING.add(key);
                     }

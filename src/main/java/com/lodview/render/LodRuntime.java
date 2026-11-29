@@ -75,8 +75,6 @@ public final class LodRuntime {
     private static final int FILL_BUDGET_TILES = 6;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
     private static final int MAX_RADIUS_TILES = 24;
-    /** 超出「当前半径 + 4」的 VBO 直接释放，避免跑图后显存只增不减。 */
-    private static final int EVICT_MARGIN_TILES = 4;
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
@@ -96,6 +94,8 @@ public final class LodRuntime {
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
+    /** refreshNearest 的环游标：每轮换一圈，避免只复检最内圈。 */
+    private int refreshRing;
     private int rebuiltAcc;
     private int emptyAcc;
     /** F12 洞取证节流。 */
@@ -116,6 +116,8 @@ public final class LodRuntime {
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 LodGenQueue::dataAt);
         this.filler = new LodTileFiller(store, supplier, INTERP_PASSES);
+        // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
+        RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }
 
     // ------------------------------------------------------------------ 事件入口
@@ -298,22 +300,9 @@ public final class LodRuntime {
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);
 
-        // 0) 半径外淘汰：数据与 GL 资源一起丢，避免长距离飞行时无限堆积
-        final int evictR = radiusTiles + 2;
-        final java.util.Iterator<java.util.Map.Entry<Long, Integer>> evictIt = builtVersion.entrySet().iterator();
-        while (evictIt.hasNext()) {
-            final java.util.Map.Entry<Long, Integer> e = evictIt.next();
-            final int etx = (int) (e.getKey() >> 32);
-            final int etz = (int) (long) e.getKey();
-            if (Math.abs(etx - ctx) > evictR || Math.abs(etz - ctz) > evictR) {
-                backend.dispose(etx, etz);
-                store.removeTile(etx, etz);
-                filler.forget(etx, etz);
-                evictIt.remove();
-            }
-        }
+        // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
-        // 1) 补数据：每 tick 2 个 tile，由近到远成环推进
+        // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
@@ -389,8 +378,14 @@ public final class LodRuntime {
             }
         }
 
-        // 3) 淘汰远处的 VBO
-        evictFar(ctx, ctz);
+        // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
+        //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
+        evictBeyond(ctx, ctz);
+
+        // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。
+        if ((++tickCounter % 200) == 0) {
+            RegionSampler.expireMissing();
+        }
 
         if (rebuilt + empty > 0) {
             rebuiltAcc += rebuilt;
@@ -445,6 +440,12 @@ public final class LodRuntime {
         enqueueTile(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
     }
 
+    /** 方块被破坏/放置/邻居更新 → 所在 tile 重读，让 LIVE 数据盖掉旧的 REGION/INTERP。 */
+    public static void blockChanged(int wx, int wz) {
+        enqueueTile(MapLodStore.key(
+                Math.floorDiv(wx, LodStore.TILE_SIZE), Math.floorDiv(wz, LodStore.TILE_SIZE)));
+    }
+
     /** 入队去重：同一 tile 在队列里只留一份，避免邻居互相重排导致无限乒乓。 */
     private static void enqueueTile(long k) {
         if (QUEUED.add(k)) {
@@ -462,6 +463,8 @@ public final class LodRuntime {
             QUEUED.remove(k);
             final int tx = (int) (k >> 32);
             final int tz = (int) (long) k;
+            // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
+            filler.forget(tx, tz);
             filler.fillTile(tx, tz);
             builtVersion.remove(k);
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
@@ -492,22 +495,33 @@ public final class LodRuntime {
      */
     private void refreshNearest(int ctx, int ctz, int count) {
         final int inner = Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance() / 2);
+        final int span = Math.max(1, radiusTiles - inner + 1);
+        // 游标：每轮从不同环开始，避免永远只复检最内圈那几块（旧实现固定从 inner 起）。
+        final int ring0 = inner + Math.floorMod(refreshRing++, span);
         int done = 0;
-        for (int ring = inner; ring <= radiusTiles && done < count; ring++) {
+        for (int i = 0; i < span && done < count; i++) {
+            final int ring = inner + Math.floorMod(ring0 - inner + i, span);
             for (int dz = -ring; dz <= ring && done < count; dz++) {
                 for (int dx = -ring; dx <= ring && done < count; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                         continue;
                     }
-                    filler.fillTile(ctx + dx, ctz + dz);
-                    markNeighborTiles(ctx + dx, ctz + dz);
-                    done++;                }
+                    final int tx = ctx + dx;
+                    final int tz = ctz + dz;
+                    filler.fillTile(tx, tz);
+                    markNeighborTiles(tx, tz);
+                    done++;
+                }
             }
         }
     }
 
-    /** 释放 Chebyshev 距离超过 radius+margin 的 tile（只针对已建过版本的 tile）。 */    private void evictFar(int ctx, int ctz) {
-        final int limit = radiusTiles + EVICT_MARGIN_TILES;
+    /**
+     * 释放 Chebyshev 距离超过 {@code radius+2} 的 tile：数据、VBO、“已填”标记三者一起清。
+     * 每 tick 都跑（哪怕本帧没有新 tile），保证“卸载一定被执行到”。
+     */
+    private void evictBeyond(int ctx, int ctz) {
+        final int limit = radiusTiles + 2;
         final Iterator<Map.Entry<Long, Integer>> it = builtVersion.entrySet().iterator();
         while (it.hasNext()) {
             final long k = it.next().getKey();
@@ -516,6 +530,8 @@ public final class LodRuntime {
             if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
                 it.remove();
                 backend.dispose(tx, tz);
+                store.removeTile(tx, tz);
+                filler.forget(tx, tz);
             }
         }
     }

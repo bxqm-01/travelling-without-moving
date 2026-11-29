@@ -13,5 +13,20 @@ public enum State {
     /** 来自生成队列远场 8 格采样。 */
     GEN,
     /** 邻居平均补出来的近似值。 */
-    INTERP
+    INTERP;
+
+    /**
+     * 来源可信度：数值越大越可信，低可信不得覆盖高可信。
+     * NONE 只表示“无数据”，不参与比较（擦除是显式操作）。
+     */
+    public int priority() {
+        return switch (this) {
+            case LIVE -> 4;
+            case REGION -> 3;
+            case GEN2 -> 2;
+            case GEN -> 1;
+            case INTERP -> 0;
+            case NONE -> -1;
+        };
+    }
 }
