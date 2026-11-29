@@ -24,13 +24,14 @@ GEN    LodGenQueue.dataAt    ─┘   (tier 守卫)      (快照)          (纯�
 |---|---|---|
 | 地表高度 | `BlockColor.surfaceBlockY` | `MOTION_BLOCKING-1`；雪层用 `WORLD_SURFACE-1` 保留一格 |
 | 取色 | `BlockColor.of / region / water / emissiveLight` | 贴图平均（线性空间）×群系 tint；水按深度压暗 |
-| 列编码 | `core/Column` | 打包/拆包/负高度符号扩展/tile 键 |
+| 列编码 | `core/Column` | `build()` 是三路共用的最终裁决；打包/拆包/负高度符号扩展/tile 键 |
 | 来源优先级 | `core/State.priority` + `MapLodStore.apply` | 低等级不能覆盖高等级 |
 | 覆盖判据 | `MapLodStore.isCovered` | LIVE+REGION 填满 1024 列 ⇒ 跳过填充 |
 | 数据生产 | `LodRuntime.liveColumn` / `RegionSampler` / `LodGenQueue` | 三条路，各自只负责“拿到本列数据” |
 | 补洞 | `LodTileFiller`（INTERP） | 只填空列，不覆盖高等级 |
 | 几何 | `ColumnPipeline` | 纯函数：快照 → 顶点；主线程调用 |
-| 调度 | `LodRuntime.tick` | 填充 6 / 重读 6 / 重建 ≤8 / 淘汰 R+2 |
+| 调度 | `LodRuntime.tick` | 填充 6 / 重读 6 / 重建 ≤8 / 淘汰 R+2（含未建 VBO 的已填 tile） |
+| 重读 | `LodRuntime.reloadTile` | 事件队列（drain）与定期复检（refreshNearest）共用的唯一重读入口 |
 | GL | `GlRenderBackend` | 上传/释放/绘制，只在渲染线程 |
 
 ## 三、当前仍存在的重复（v2.0 S1 要合并的）
