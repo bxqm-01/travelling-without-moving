@@ -393,12 +393,19 @@ public final class LodRuntime {
                 // 这里按同一口径把快照外那一圈（cell 索引 lx/lz ∈ [-1,32]）从 store 采出来，
                 // 让 v2 的边界墙与旧路径逐顶点一致（少了它每个 tile 边界会留 1 格竖缝）。
                 final int cell = MeshOptions.DEFAULT.cell();
-                final BorderHeights borders = (lx, lz) -> {
-                    final long wx = ((long) snap.tx() * TileSnapshot.SIZE + lx) * cell;
-                    final long wz = ((long) snap.tz() * TileSnapshot.SIZE + lz) * cell;
-                    final ColumnView view = store.column((int) wx, (int) wz);
-                    return view == null || !view.present() ? BorderHeights.NONE : view.height();
-                };
+                // 主线程先把 34×34 的边界环采成纯数组：pipeline.build 之后若挪到 worker，
+                // 也不会再去读非线程安全的 store（审计 R 项）。cell 索引 [-1..32] → 0..33。
+                final int[] ringH = new int[34 * 34];
+                for (int lz = -1; lz <= 32; lz++) {
+                    for (int lx = -1; lx <= 32; lx++) {
+                        final long wx = ((long) snap.tx() * TileSnapshot.SIZE + lx) * cell;
+                        final long wz = ((long) snap.tz() * TileSnapshot.SIZE + lz) * cell;
+                        final ColumnView view = store.column((int) wx, (int) wz);
+                        ringH[(lz + 1) * 34 + (lx + 1)] =
+                                view == null || !view.present() ? BorderHeights.NONE : view.height();
+                    }
+                }
+                final BorderHeights borders = (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
                 final Mesh mesh = pipeline.build(snap, MeshOptions.DEFAULT, borders);
                 backend.upload(tx, tz, mesh);
                 builtVersion.put(k, mesh.version());
