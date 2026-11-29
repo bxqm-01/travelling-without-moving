@@ -93,6 +93,7 @@ public final class LodRuntime {
     private final Map<Long, Integer> builtVersion = new HashMap<>();
     private long centerTile;
     private int radiusTiles;
+    private int refreshCounter;
 
     private LodRuntime(Minecraft mc) {
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
@@ -281,6 +282,11 @@ public final class LodRuntime {
 
         // 1) 补数据：每 tick 2 个 tile，由近到远成环推进
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
+        // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
+        //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
+        if ((++refreshCounter % 20) == 0) {
+            refreshNearest(ctx, ctz, 2);
+        }
 
         // 2) 版本变了就重建：snapshot -> pipeline -> VBO
         int rebuilt = 0;
@@ -348,8 +354,28 @@ public final class LodRuntime {
         }
     }
 
-    /** 释放 Chebyshev 距离超过 radius+margin 的 tile（只针对已建过版本的 tile）。 */
-    private void evictFar(int ctx, int ctz) {
+    /**
+     * 复检最近的 {@code count} 个外圈 tile：重读它们的全部列。
+     * <p>早期 tile 可能在 region/活区块数据就绪前就建好了，留下永久空洞；
+     * 这里靠 store 的版本号变化触发重建，做到“数据一到就渲染”。
+     */
+    private void refreshNearest(int ctx, int ctz, int count) {
+        final int inner = Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance() / 2);
+        int done = 0;
+        for (int ring = inner; ring <= radiusTiles && done < count; ring++) {
+            for (int dz = -ring; dz <= ring && done < count; dz++) {
+                for (int dx = -ring; dx <= ring && done < count; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    filler.fillTile(ctx + dx, ctz + dz);
+                    done++;
+                }
+            }
+        }
+    }
+
+    /** 释放 Chebyshev 距离超过 radius+margin 的 tile（只针对已建过版本的 tile）。 */    private void evictFar(int ctx, int ctz) {
         final int limit = radiusTiles + EVICT_MARGIN_TILES;
         final Iterator<Map.Entry<Long, Integer>> it = builtVersion.entrySet().iterator();
         while (it.hasNext()) {

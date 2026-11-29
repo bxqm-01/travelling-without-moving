@@ -103,15 +103,21 @@ public final class BlockColor {
     private static int averageSprite(TextureAtlasSprite sprite) {
         return SPRITE_AVG.computeIfAbsent(sprite, s -> {
             var img = s.contents().getOriginalImage();
-            int w = img.getWidth();
-            int h = img.getHeight();
+            // getOriginalImage() 返回的是整张图集，必须按 sprite 在图集里的归一化 UV 偏移到它自己的区域，
+            // 否则取到的是图集左上角那块贴图（表现为草方块变棕、随机色块）。
+            final int atlasW = img.getWidth();
+            final int atlasH = img.getHeight();
+            final int sw = Math.max(1, s.contents().width());
+            final int sh = Math.max(1, s.contents().height());
+            final int ox = Math.min(atlasW - 1, Math.max(0, Math.round(s.getU0() * atlasW)));
+            final int oy = Math.min(atlasH - 1, Math.max(0, Math.round(s.getV0() * atlasH)));
             long r = 0;
             long g = 0;
             long b = 0;
             int n = 0;
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    int px = img.getPixelRGBA(x, y);
+            for (int y = 0; y < sh && oy + y < atlasH; y++) {
+                for (int x = 0; x < sw && ox + x < atlasW; x++) {
+                    int px = img.getPixelRGBA(ox + x, oy + y);
                     if (((px >>> 24) & 0xFF) < 32) {
                         continue;
                     }
