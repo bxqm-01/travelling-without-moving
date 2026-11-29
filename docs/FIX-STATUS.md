@@ -1,0 +1,32 @@
+# LodView 违反点修复状态（1.2.25-beta）
+
+来源：`docs/MECHANISM-v1.2.18.md` 的 V1–V9 / R1–R10。
+每个“已修”都对应一次 git 提交；标“待实机”的项只有代码/离线证据，没有画面证据。
+
+| 编号 | 症状 | 机制 | 状态 | 证据 |
+|---|---|---|---|---|
+| V1 | 三角弧形缝 | 内圈整 tile 按中心丢，角落落到原版覆盖外 | 排除 | `scratch/CoverageCheck`：rd=8/12/32 双弃列 0 |
+| V9 | 边缘 pop-in | RadialCull 侧向剔除 | 排除 | `scratch/CullCheck2`：屏幕内可见列被剔 0 |
+| V2 | tile 边界竖缝/旧墙 | 墙读邻列，只按本 tile 版本重建 | 已修 `b9c035d` | 邻列变化触发四周 tile 重建；待实机 |
+| V3 | 十字框/箱形 | 内部缺列也按 24 格深裙边 | 已修 `efa4a1a` | 内部 2 格、边界 24 格；待实机 |
+| V5 | 近景 8×8 板 | 远处按 8 格抽取的数据被近处复用 | 已修 `8cfee0d` | STEP 记录 + 走近重抽；待实机 |
+| V6 | 飞远回来不重填 | `filled` 只增不清 + 半径淘汰 | 已修 `92a3c97` | 淘汰时 `filler.forget`；待实机 |
+| — | 跑动翻层 | 合成端 VanFar 从含 bob 的投影反解 | 已修 `fc61f53` | VanFar 常量 `max(64, rd×64)`；待实机 |
+| — | 边界带压盖 | LOD 源 far 误用 `rd×16`（应为 `rd×64`） | 已修 `fc61f53` | 深度解码距离对齐；待实机 |
+| V4 | 沿 tile 边竖缝 | INTERP 只在本 tile 内 | 已修 `d9c16b6` | filler 跨 tile 借邻列；待实机 |
+| V7 | 颜色/光照不同源 | live 真光、region 0x0F、GEN 服务端光；WORLD_SURFACE 含花草 | 部分 | 取色已统一 BlockColor；光照仍分源 |
+| V8 | 注释与常量不符 | 历史遗留 | 部分 | 随改动逐步修正 |
+| — | 441 draw call | 每 tile 一次 drawWithShader | 未修 | 需要合批 |
+
+## 待实机验证清单（按优先级）
+
+1. 走近：8×8 板是否随距离细化（V5）。
+2. 跑动：LOD 是否还相对地形上下浮（VanFar/bob）。
+3. 沿 tile 边竖缝、十字框是否变薄/消失（V2/V3/V4）。
+4. 飞远再回来：LOD 是否重新填满（V6）。
+5. F12：`[LodView] holes` 的 `none`/`dist`，给三角归类。
+
+## 回滚
+
+- 1.0.0：`build/libs/lodview-1.0.0.jar`（SHA256 见 `docs/ROLLBACK-v1.0.1.md`）。
+- 当前部署：`mods/lodview-1.2.25-beta.jar`。
