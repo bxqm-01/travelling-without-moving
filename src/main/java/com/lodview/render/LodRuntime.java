@@ -255,9 +255,11 @@ public final class LodRuntime {
         if (h <= mc.level.getMinBuildHeight() + 1) {
             return -1L;
         }
-        final net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(x, h - 1, z);
-        final net.minecraft.world.level.block.state.BlockState state = lc.getBlockState(pos);
-        final int rgb = BlockColor.of(mc.level, pos, state) & 0x00FFFFFF;
+        final int surface = BlockColor.surfaceY(mc.level, x, z, h);
+        final net.minecraft.core.BlockPos statePos = new net.minecraft.core.BlockPos(x, surface, z);
+        final net.minecraft.core.BlockPos pos = statePos;
+        final net.minecraft.world.level.block.state.BlockState state = lc.getBlockState(statePos);
+        final int rgb = BlockColor.of(mc.level, statePos, state) & 0x00FFFFFF;
         if (rgb == 0) {
             return -1L;
         }

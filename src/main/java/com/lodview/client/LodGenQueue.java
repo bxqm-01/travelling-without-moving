@@ -221,18 +221,9 @@ public final class LodGenQueue {
                 }
                 int x = baseX + lx;
                 int z = baseZ + lz;
-                int stateY = h - 1;
+                int stateY = BlockColor.surfaceY(level, x, z, h);
                 BlockState state = lc.getBlockState(new BlockPos(x, stateY, z));
-                // WORLD_SURFACE 会把花草也算进高度；花草没有顶面/地图色很跳，会渲染成彩色碎块。
-                // 往下找到第一个"挡人"的方块（树叶挡人保留，雪层保留，水不下探）。
                 boolean fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
-                for (int k = 0; k < 4 && !fluid && !state.blocksMotion()
-                        && !(state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)
-                        && !state.is(net.minecraft.world.level.block.Blocks.SNOW); k++) {
-                    stateY--;
-                    state = lc.getBlockState(new BlockPos(x, stateY, z));
-                    fluid = state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER);
-                }
                 int rgb = colorOf(level, state, x, stateY, z);
                 if (rgb == 0) {
                     continue;

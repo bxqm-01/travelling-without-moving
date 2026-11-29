@@ -120,8 +120,29 @@ public final class BlockColor {
         return 3;
     }
 
-    /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */
-    public static int water(int depth) {
+    /**
+     * 统一的“地表方块 y”：WORLD_SURFACE 会把花草/雪层算进高度，往下找到第一个挡人的方块
+     * （树叶、水、雪不下探）。live 与 GEN 必须共用这一套，否则交界处一边是草色一边是花草色。
+     */
+    public static int surfaceY(Level level, int x, int z, int h) {
+        int y = h - 1;
+        try {
+            BlockState s = level.getBlockState(new BlockPos(x, y, z));
+            boolean fluid = s.getFluidState().is(Fluids.WATER);
+            for (int k = 0; k < 4 && !fluid && !s.blocksMotion()
+                    && !(s.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)
+                    && !s.is(net.minecraft.world.level.block.Blocks.SNOW); k++) {
+                y--;
+                s = level.getBlockState(new BlockPos(x, y, z));
+                fluid = s.getFluidState().is(Fluids.WATER);
+            }
+        } catch (Throwable ignored) {
+            // 未加载区块：保持原高度
+        }
+        return y;
+    }
+
+    /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */    public static int water(int depth) {
         float f = 0.45f + 0.15f * (float) Math.exp(-Math.max(1, depth) / 10.0);
         int r = (int) (0x3F * f);
         int g = (int) (0x76 * f);
@@ -166,16 +187,41 @@ public final class BlockColor {
                     if (((px >>> 24) & 0xFF) < 32) {
                         continue;
                     }
-                    r += px & 0xFF;
-                    g += (px >>> 8) & 0xFF;
-                    b += (px >>> 16) & 0xFF;
+                    // 在线性空间求平均再转回 sRGB：直接对 sRGB 值求平均会整体偏暗，
+                    // 草地/树叶乘上 tint 后会发黑发棕（远景“土色”的主要来源之一）。
+                    r += srgbToLinear(px & 0xFF);
+                    g += srgbToLinear((px >>> 8) & 0xFF);
+                    b += srgbToLinear((px >>> 16) & 0xFF);
                     n++;
                 }
             }
             if (n == 0) {
                 return 0x808080;
             }
-            return (int) ((r / n) << 16 | (g / n) << 8 | (b / n));
+            int ar = linearToSrgb((int) (r / n));
+            int ag = linearToSrgb((int) (g / n));
+            int ab = linearToSrgb((int) (b / n));
+            return (ar << 16) | (ag << 8) | ab;
         });
+    }
+
+    private static final int[] SRGB_TO_LINEAR_CACHE = new int[256];
+
+    static {
+        for (int i = 0; i < 256; i++) {
+            double c = i / 255.0;
+            double l = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            SRGB_TO_LINEAR_CACHE[i] = (int) Math.round(l * 65535.0);
+        }
+    }
+
+    private static int srgbToLinear(int v) {
+        return SRGB_TO_LINEAR_CACHE[v & 0xFF];
+    }
+
+    private static int linearToSrgb(int l) {
+        double c = (l & 0xFFFF) / 65535.0;
+        double s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1.0 / 2.4) - 0.055;
+        return (int) Math.max(0, Math.min(255, Math.round(s * 255.0)));
     }
 }
