@@ -156,13 +156,12 @@ public final class LodRuntime {
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // 与旧路径（已验证可用）完全同一条：事件矩阵已含相机旋转，只补 translate(-cam)。
-                final Matrix4f mvBase = new Matrix4f(event.getModelViewMatrix());
-                mvBase.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f bob = viewBobbing(event);
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
-                final Matrix4f mv = bob != null ? new Matrix4f(bob).mul(mvBase) : new Matrix4f(mvBase);
-                probeBob(event, mvBase, mv, proj, cam, bob);
+                // 原版地形 = P_event × (R × T(-cam))：投影里已经带了 bob/视角晃动。
+                // 我们要做的只是把 far 拉长，**不能重建投影**（重建会丢掉 bob 的旋转/平移项，
+                // 表现就是整片 LOD 相对地形上下晃）。这里只改深度两项，其余元素原样保留。
+                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
+                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
+                final Matrix4f proj = refitFar(new Matrix4f(event.getProjectionMatrix()), 0.05f, 12000.0f);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -447,6 +446,19 @@ public final class LodRuntime {
      * <p>与 {@code LodRenderer.viewBobbing} 逐行一致（那边是包私有，render 包调不到；
      * 不为了复用而扩大旧文件可见性）。
      */
+    /**
+     * 只把投影的 far 换成 {@code far}，其余元素（含 bob 带来的旋转/平移项）逐字保留。
+     * 这样 LOD 与原版地形用的是同一份横向变换，横向/俯仰上不会相对漂移。
+     */
+    private static Matrix4f refitFar(Matrix4f p, float near, float far) {
+        final Matrix4f m = new Matrix4f(p);
+        m.m22(-(far + near) / (far - near));
+        m.m23(-2.0f * far * near / (far - near));
+        m.m32(-1.0f);
+        m.m33(0.0f);
+        return m;
+    }
+
     /**
      * 视角晃动的数值探针：把“玩家正前方 150 格、眼高 70”的固定世界点，分别用
      * ①原版精确变换 {@code P_event × R × T(-cam)} 与 ②我们实际用的 {@code P_wide × B × R × T(-cam)}
