@@ -162,6 +162,10 @@ public final class GlRenderBackend implements RenderBackend {
 
     // ------------------------------------------------------------------ 绘制
 
+    /** Clip-space z remap: vanilla far -> LOD far, computed by LodRuntime. */
+    public static volatile float depthA = 1.0f;
+    public static volatile float depthB = 0.0f;
+
     @Override
     public void draw(FrustumInfo frustum, float partialTick) {
         drawnTiles = 0;
@@ -182,6 +186,12 @@ public final class GlRenderBackend implements RenderBackend {
         final float camX = (float) frustum.camX();
         final float camY = (float) frustum.camY();
         final float camZ = (float) frustum.camZ();
+        if (shader.getUniform("DepthA") != null) {
+            shader.getUniform("DepthA").set(depthA);
+        }
+        if (shader.getUniform("DepthB") != null) {
+            shader.getUniform("DepthB").set(depthB);
+        }
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);

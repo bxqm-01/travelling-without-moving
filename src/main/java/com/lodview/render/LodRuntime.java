@@ -164,10 +164,14 @@ public final class LodRuntime {
                 //   地形 = P' × V，其中 P' = P × B（bob 乘在投影上），V 只含相机旋转与 -cam。
                 // 我们宽投影会丢掉 B，所以必须先剥掉事件投影里的 B、加宽，再把 B 乘回去。
                 // 1.2.15 少了最后这一步 → bob 完全丢失，跑动时 LOD 相对地形上下浮。
-                // draw-time GL matrices: exact vanilla P' (=P*B) and R, no reconstruction.
-                final Matrix4f mv = new Matrix4f(RenderSystem.getModelViewMatrix());
+                // Event matrices are camera-relative: event MV = R (camera rotation, bob is NOT
+                // in it), event projection = P * B (bob lives in the projection). RenderSystem's
+                // modelview is identity at this stage, so it must not be used here.
+                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f proj = refitFar(new Matrix4f(RenderSystem.getProjectionMatrix()), 12000.0f);
+                final Matrix4f proj = new Matrix4f(event.getProjectionMatrix());
+                final float vanFar = Math.max(64.0f, mc.options.getEffectiveRenderDistance() * 16.0f);
+                setDepthRemap(vanFar, 0.05f, 12000.0f, 0.05f);
                 matrixLog(mv, proj);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
@@ -561,6 +565,21 @@ public final class LodRuntime {
         p.m22(-(far + n) / (far - n));
         p.m32(-2.0f * far * n / (far - n));
         return p;
+    }
+
+    /**
+     * Map vanilla clip-space z (near n, far f) onto (n', far') with a linear remap of
+     * z_ndc. x/y and the bob inside the projection stay untouched.
+     */
+    private static void setDepthRemap(float f, float n, float far, float near) {
+        final float a0 = (f + n) / (f - n);
+        final float b0 = -2.0f * f * n / (f - n);
+        final float a1 = (far + near) / (far - near);
+        final float b1 = -2.0f * far * near / (far - near);
+        final float a = b1 / b0;
+        final float b = a1 - a * a0;
+        GlRenderBackend.depthA = a;
+        GlRenderBackend.depthB = b;
     }
 
     private static int matrixLogTick;
