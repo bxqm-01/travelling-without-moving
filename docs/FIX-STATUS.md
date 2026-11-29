@@ -50,3 +50,10 @@
 - 新增 scratch/ThreadBuildCheck.java：同一快照 4 线程并发 build 16 次，输出与单线程基线
   逐字节一致（verts=15402 / bytes=246432）；单次 build 平均 197 µs ⇒ 8 tile/tick ≈ 1.6 ms，
   放在 worker 上不再占主线程。
+## 1.2.39：失败版本记忆（防重建预算被坏 tile 吃掉）
+
+- mesh worker 构建抛异常时，旧代码只是不记 builtVersion → 同一份数据每 tick 又被提交，
+  8 个/tick 的重建名额会被一个永远失败的 tile 反复占住（worker 空转、日志刷屏、其它 tile 排队）。
+- 现在记 failedVersion(key → version)：同版本不再提交；数据版本一变（或亮度重建、
+  换世界、淘汰）就自动清掉重试。
+- 顺带：shutdown / 淘汰 / 亮度循环都会清 failedVersion，避免残留。
