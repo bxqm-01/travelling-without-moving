@@ -28,6 +28,7 @@ import com.lodview.store.MapLodStore;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.ShaderInstance;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -163,13 +164,11 @@ public final class LodRuntime {
                 //   地形 = P' × V，其中 P' = P × B（bob 乘在投影上），V 只含相机旋转与 -cam。
                 // 我们宽投影会丢掉 B，所以必须先剥掉事件投影里的 B、加宽，再把 B 乘回去。
                 // 1.2.15 少了最后这一步 → bob 完全丢失，跑动时 LOD 相对地形上下浮。
-                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
+                // draw-time GL matrices: exact vanilla P' (=P*B) and R, no reconstruction.
+                final Matrix4f mv = new Matrix4f(RenderSystem.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                final Matrix4f bob = viewBobbing(event);
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
-                if (bob != null) {
-                    proj.mul(bob); // proj = P_wide × B
-                }
+                final Matrix4f proj = refitFar(new Matrix4f(RenderSystem.getProjectionMatrix()), 12000.0f);
+                matrixLog(mv, proj);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
@@ -542,6 +541,43 @@ public final class LodRuntime {
             return new Matrix4f().perspective(fov, aspect, 0.05f, 12000f);
         }
         return new Matrix4f(base);
+    }
+
+    /**
+     * Keep vanilla's exact projection P' (= P*B) and only push the far plane out.
+     * Rebuilding a perspective from fov would drop the bob that lives in P'.
+     */
+    private static Matrix4f refitFar(Matrix4f p, float far) {
+        final float a = p.m22();
+        final float b = p.m32();
+        if (Math.abs(a - 1.0f) < 1.0e-6f) {
+            return wideProjection(p);
+        }
+        final float near = b / (a - 1.0f);
+        if (!(near > 1.0e-4f && near < 10.0f)) {
+            return wideProjection(p);
+        }
+        final float n = near;
+        p.m22(-(far + n) / (far - n));
+        p.m32(-2.0f * far * n / (far - n));
+        return p;
+    }
+
+    private static int matrixLogTick;
+
+    /** Log the matrices actually handed to the shader; verifies we are not reconstructing them. */
+    private static void matrixLog(Matrix4f mv, Matrix4f proj) {
+        if ((++matrixLogTick % 100) != 0) {
+            return;
+        }
+        LOG.info("[LodView] mtx mv=[{},{},{} t=({},{},{})] proj=[{},{},{}]",
+                fmt(mv.m00()), fmt(mv.m11()), fmt(mv.m22()),
+                fmt(mv.m30()), fmt(mv.m31()), fmt(mv.m32()),
+                fmt(proj.m00()), fmt(proj.m11()), fmt(proj.m22()));
+    }
+
+    private static String fmt(float v) {
+        return String.format("%.4f", v);
     }
 
     // ------------------------------------------------------------------ 失败处理
