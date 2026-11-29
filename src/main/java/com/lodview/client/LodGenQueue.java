@@ -247,8 +247,9 @@ public final class LodGenQueue {
                 if (sky == 0) {
                     sky = 15; // 地表列露天；生成后光照尚未刷新时兜底，避免远景整片发黑
                 }
-                int block = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
-                        new BlockPos(x, stateY, z));
+                int block = Math.max(level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
+                                new BlockPos(x, stateY, z)),
+                        state.getLightEmission());
                 target.put(cellKey(x, z, shift), ((long) h << 40)
                         | ((long) (((block & 0xF) << 4) | (sky & 0xF)) << 32)
                         | (rgb & 0x00FFFFFFL));

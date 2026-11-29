@@ -1,4 +1,5 @@
 {
   "key.categories.lodview": "Travelling Without Moving",
-  "key.lodview.debug": "切换 LOD 调试信息"
+  "key.lodview.debug": "切换 LOD 调试信息",
+  "key.lodview.light": "切换远景亮度补偿（0/2/4/6）"
 }

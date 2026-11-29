@@ -215,14 +215,35 @@ public final class LodRuntime {
         final String line = "TWM " + stats.tiles()
                 + " tiles, " + stats.validColumns() + " cols, interp=" + stats.count(State.INTERP)
                 + " none=" + stats.count(State.NONE)
+                + " boost=" + MeshOptions.LIGHT_BOOST
                 + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles();
         g.drawString(mc.font, line,
                 g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
     }
 
-    /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
-    public static void shutdown() {
+    /**
+     * F11：循环采样列的天光补偿（0 → 2 → 4 → 6 → 0）。只改顶点光照、不动数据，
+     * 清一次 builtVersion 让所有 tile 在接下来几 tick 内按新亮度重建。
+     */
+    public static void cycleLightBoost() {
+        final int[] steps = {0, 2, 4, 6};
+        int next = steps[0];
+        for (int i = 0; i < steps.length; i++) {
+            if (steps[i] == MeshOptions.LIGHT_BOOST) {
+                next = steps[(i + 1) % steps.length];
+                break;
+            }
+        }
+        MeshOptions.LIGHT_BOOST = next;
         final LodRuntime rt = instance;
+        if (rt != null) {
+            rt.builtVersion.clear();
+        }
+        LOG.info("[LodView] light boost = {}", next);
+    }
+
+    /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
+    public static void shutdown() {        final LodRuntime rt = instance;
         instance = null;
         lastLevel = new WeakReference<>(null);
         if (rt == null) {

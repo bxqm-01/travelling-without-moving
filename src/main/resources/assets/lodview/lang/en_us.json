@@ -1,4 +1,5 @@
 {
   "key.categories.lodview": "Travelling Without Moving",
-  "key.lodview.debug": "Toggle LOD debug HUD"
+  "key.lodview.debug": "Toggle LOD debug HUD",
+  "key.lodview.light": "Cycle distant light boost (0/2/4/6)"
 }

@@ -199,7 +199,12 @@ public final class RegionSampler {
         // bit 24 单独存「这一列有光源方块」标记（rgb 只占 0..23），
         // 不能直接让调用方 region & 2 判断——那会撞上 rgb 的蓝通道最低位，导致整片变亮
         long emissive = (col & 2L) != 0L ? (1L << 24) : 0L;
-        return ((long) h << 40) | ((long) (0x0F) << 32) | emissive | (rgb & 0x00FFFFFFL);
+        // bits 32..39 是读盘时铺好的方块光（岩浆/光源 0..15）；0 表示没有，退回旧口径天空 15。
+        int packed = (int) ((col >>> 32) & 0xFF);
+        if (packed == 0) {
+            packed = 0x0F;
+        }
+        return ((long) h << 40) | ((long) packed << 32) | emissive | (rgb & 0x00FFFFFFL);
     }
 
     /** 深水压暗（与旧 LodRenderer 一致，保证 region 与 GEN 水面同色系）。 */
@@ -271,6 +276,7 @@ public final class RegionSampler {
             long[] floorHm = tag.getCompound("Heightmaps").getLongArray("OCEAN_FLOOR");
             int perLong = 64 / 9;
             long[] out = new long[256];
+            int[] lamps = new int[256];
             for (int i = 0; i < 256; i++) {
                 int rel = (int) ((hm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
                 int lx = i & 15;
@@ -304,7 +310,19 @@ public final class RegionSampler {
                     out[i] = 0L;
                     continue;
                 }
-                boolean water = state.getFluidState().is(Fluids.WATER);
+                // 人造结构（木板/圆石/石砖…）：LOD 表现不了建筑，压平会变成"土色平台"。
+                // 与 live 路径同一口径，下探到自然地表。
+                for (int k = 0; k < 16 && !fluidSurface && BlockColor.artificial(state)
+                        && stateY > minY; k++) {
+                    stateY--;
+                    state = blockAt(tag, lx, stateY, lz);
+                    if (state != null) {
+                        emission = Math.max(emission, state.getLightEmission());
+                        fluidSurface = state.getFluidState().is(Fluids.WATER);
+                    }
+                }
+                lamps[i] = emission;
+                boolean water = state != null && state.getFluidState().is(Fluids.WATER);
                 int depth = 1;
                 if (water && floorHm.length > 0) {
                     int frel = (int) ((floorHm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
@@ -318,6 +336,39 @@ public final class RegionSampler {
                         | ((long) Math.min(255, depth) << 8)
                         | (water ? 1L : 0L)
                         | (emission > 0 ? 2L : 0L);
+            }
+            // 光源铺光：region 里没有光照引擎的结果，岩浆/萤石在夜里完全看不见。
+            // 按本区块内的光源列做一次半径 7 的衰减（每格 -2 级），写进列的光照字节。
+            final int glow = 7;
+            for (int i = 0; i < 256; i++) {
+                final int lx = i & 15;
+                final int lz = i >> 4;
+                int best = lamps[i] > 0 ? 15 : 0;
+                for (int dz = -glow; dz <= glow && best < 15; dz++) {
+                    final int zz = lz + dz;
+                    if (zz < 0 || zz > 15) {
+                        continue;
+                    }
+                    for (int dx = -glow; dx <= glow; dx++) {
+                        final int xx = lx + dx;
+                        if (xx < 0 || xx > 15) {
+                            continue;
+                        }
+                        final int e = lamps[zz * 16 + xx];
+                        if (e <= 0) {
+                            continue;
+                        }
+                        final int dist = Math.max(Math.abs(dx), Math.abs(dz));
+                        final int v = e - 2 * dist;
+                        if (v > best) {
+                            best = v;
+                        }
+                    }
+                }
+                if (best > 0) {
+                    // 打包成 block<<4 | sky，兼容 sample() 与顶点 alpha 的口径。
+                    out[i] |= (((long) (best & 0xF) << 4) | 0x0FL) << 32;
+                }
             }
             return out;
         } catch (Throwable ignored) {

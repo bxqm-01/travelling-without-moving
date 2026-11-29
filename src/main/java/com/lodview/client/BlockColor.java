@@ -136,10 +136,36 @@ public final class BlockColor {
                 s = level.getBlockState(new BlockPos(x, y, z));
                 fluid = s.getFluidState().is(Fluids.WATER);
             }
+            // 2.5D LOD 表现不了建筑：木板/圆石/石砖会把哨站、村庄压成一个"土色平台"（顶被削平）。
+            // 遇到人造方块继续下探到自然地表，让建筑在远景里消失，地形保持真实。
+            for (int k = 0; k < 16 && !fluid && artificial(s)
+                    && y > level.getMinBuildHeight(); k++) {
+                y--;
+                s = level.getBlockState(new BlockPos(x, y, z));
+                fluid = s.getFluidState().is(Fluids.WATER);
+            }
         } catch (Throwable ignored) {
             // 未加载区块：保持原高度
         }
         return y;
+    }
+
+    /** 明显是人造结构的方块（建筑主体材料）。树叶/原木/石岸等自然方块不在此列。 */
+    public static boolean artificial(BlockState s) {
+        final var b = s.getBlock();
+        return s.is(net.minecraft.tags.BlockTags.PLANKS)
+                || s.is(net.minecraft.tags.BlockTags.WOODEN_SLABS)
+                || s.is(net.minecraft.tags.BlockTags.WOODEN_STAIRS)
+                || s.is(net.minecraft.tags.BlockTags.WOODEN_FENCES)
+                || b == net.minecraft.world.level.block.Blocks.COBBLESTONE
+                || b == net.minecraft.world.level.block.Blocks.MOSSY_COBBLESTONE
+                || b == net.minecraft.world.level.block.Blocks.STONE_BRICKS
+                || b == net.minecraft.world.level.block.Blocks.MOSSY_STONE_BRICKS
+                || b == net.minecraft.world.level.block.Blocks.CRACKED_STONE_BRICKS
+                || b == net.minecraft.world.level.block.Blocks.CHISELED_STONE_BRICKS
+                || b == net.minecraft.world.level.block.Blocks.BRICKS
+                || b == net.minecraft.world.level.block.Blocks.GLASS
+                || b == net.minecraft.world.level.block.Blocks.SCAFFOLDING;
     }
 
     /** 全路径统一的水色：基准 0x3F76E4 按水深压暗，公式与 RegionSampler 完全一致。 */    public static int water(int depth) {

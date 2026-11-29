@@ -26,6 +26,7 @@ public final class LodSystem {
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
     private static KeyMapping debugKey;
+    private static KeyMapping lightKey;
 
     private LodSystem() {
     }
@@ -60,12 +61,21 @@ public final class LodSystem {
         debugKey = new KeyMapping("key.lodview.debug", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F12, "key.categories.lodview");
         event.register(debugKey);
+        // F11：采样列的天光补偿（夜里远景太黑时手动加亮，0/2/4/6 循环）。
+        lightKey = new KeyMapping("key.lodview.light", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F11, "key.categories.lodview");
+        event.register(lightKey);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
         if (debugKey != null) {
             while (debugKey.consumeClick()) {
                 LodRuntime.debugHud = !LodRuntime.debugHud;
+            }
+        }
+        if (lightKey != null) {
+            while (lightKey.consumeClick()) {
+                LodRuntime.cycleLightBoost();
             }
         }
     }

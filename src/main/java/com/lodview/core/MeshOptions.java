@@ -25,4 +25,11 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
      */
     public static final MeshOptions DEFAULT =
             new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP);
+
+    /**
+     * 采样列（GEN/GEN2/INTERP）的天光补偿级数。这些列没有真实光照，夜里远景整片发黑，
+     * 玩家找不到村庄/岩浆这类亮点；这里只抬天光、不动方块光，真实来源（LIVE/REGION）不受影响。
+     * 由 F11 循环切换（0/2/4/6），不需要重启。
+     */
+    public static volatile int LIGHT_BOOST = 2;
 }

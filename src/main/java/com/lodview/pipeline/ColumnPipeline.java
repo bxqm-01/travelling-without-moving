@@ -144,6 +144,15 @@ public final class ColumnPipeline implements MeshBuilder {
                 int rgb = colors[idx] & 0x00FFFFFF;
                 // LIGHTMAP：逐列真实 packed light；FLAT：保持旧行为（alpha=255，不查 lightmap）。
                 int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
+                // 采样列没有真实光照：给天光加几级，夜里远景才看得见；真实来源不动。
+                if (lightmap && MeshOptions.LIGHT_BOOST > 0) {
+                    final State st = State.values()[states[idx]];
+                    if (st != State.LIVE && st != State.REGION) {
+                        final int blk = (alpha >> 4) & 0xF;
+                        final int sky = Math.min(15, (alpha & 0xF) + MeshOptions.LIGHT_BOOST);
+                        alpha = (blk << 4) | sky;
+                    }
+                }
                 float y = h + yOffset;
                 // 世界坐标：tile 原点 + 列内偏移，全部用 long 乘，避免 int 溢出成负值。
                 float x0 = (float) (((long) snapshot.tx() * SIZE + lx) * cell);
