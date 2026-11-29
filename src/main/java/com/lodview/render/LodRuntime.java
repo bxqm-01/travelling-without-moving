@@ -134,7 +134,7 @@ public final class LodRuntime {
 
     /** AFTER_SKY：先开合成 pass，再画 v2，最后把主 framebuffer 绑回来。 */
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (!LodSystem.USE_V2 || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
+        if (!LodSystem.USE_V2 || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             return;
         }
         final LodRuntime rt = instance;
@@ -151,14 +151,11 @@ public final class LodRuntime {
             }
             try {
                 final Vec3 cam = event.getCamera().getPosition();
-                // AFTER_SKY 的事件矩阵既不含相机旋转，也不能依赖 Camera.rotation() 的时序。
-                // 直接用相机位置/朝向/up 构造 world→view（JOML lookAt），与旧路径等价。
+                // 与旧路径（已验证可用）完全同一条：AFTER_SOLID 的事件矩阵已含相机旋转，
+                // 只补一层 translate(-cam) 就得到相机相对视图。
+                final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
+                mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
                 final org.joml.Vector3f look = event.getCamera().getLookVector();
-                final org.joml.Vector3f up = event.getCamera().getUpVector();
-                final Matrix4f mv = new Matrix4f().lookAt(
-                        (float) cam.x, (float) cam.y, (float) cam.z,
-                        (float) cam.x + look.x, (float) cam.y + look.y, (float) cam.z + look.z,
-                        up.x, up.y, up.z);
                 final Matrix4f bob = viewBobbing(event);
                 if (bob != null) {
                     mv.set(bob.mul(mv)); // 原版把 bob 左乘进 view：mv = B · (R · T(-cam))
