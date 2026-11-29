@@ -161,9 +161,8 @@ public final class LodRuntime {
             return;
         }
         try {
-            if (!LodCompositor.beginIfNeeded(mc)) {
-                return; // 合成器被关（F8 mode=4）或主 RT 未就绪：不画，避免画进主 FB 造成穿模
-            }
+            // F6：合成器关掉时不 early-return，而是直接画进主 framebuffer（旁路 FBO）。
+            final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
                 final org.joml.Vector3f look = event.getCamera().getLookVector();
@@ -211,11 +210,14 @@ public final class LodRuntime {
                     DBG_S = ndcX(proj, mv, cam.x, cam.y, cam.z + 50);
                 }
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
-                if (rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
+                drawMarker(mv, proj, cam, look);
+                if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
                 }
             } finally {
-                LodCompositor.endPass(mc);
+                if (pass) {
+                    LodCompositor.endPass(mc);
+                }
             }
         } catch (Throwable t) {
             fail("render", t);
