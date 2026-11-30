@@ -92,35 +92,41 @@ public final class GlRenderBackend implements RenderBackend {
         }
 
         final int bytes = vertices * VERTEX_BYTES;
-        // 必须是直接缓冲：heap 数组没有 native 地址，glBufferSubData 会读到野指针（实测直接崩驱动）。
-        final ByteBuffer copy = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+        // 必须是直接缓冲（heap 数组没有 native 地址，glBufferSubData 会读到野指针直接崩驱动）。
+        // 但**复用**该 tile 上一次的缓冲：每次 upload 都 allocateDirect，会让“站在原地反复重建”
+        // 持续产生堆外垃圾（DirectByteBuffer 要等 GC 才还），表现就是不动也在涨。
+        ByteBuffer copy = copies.get(k);
+        if (copy == null || copy.capacity() < bytes) {
+            copy = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+        }
+        copy.clear();
         src.limit(bytes);
         copy.put(src);
         copy.flip();
 
         // 失败直接向上抛：让调度层 markFailed 后重试。这里吞掉会把“没画上去”记成成功。
-        // 1.3.0 的内存修复：重建时若新数据能塞进旧槽位，就原地覆盖（offset 不变、used 不涨），
-        // 只有真的变大才追加。旧实现每次重建都 used += bytes，近处 tile 每几 tick 重建一次，
-        // 远端数据没变、内存却一路涨到耗尽（这才是“画面不新增但内存疯涨”的来源）。
+        // 1.3.0 的内存修复：重建时若新数据能塞进旧槽位，就原地覆盖（offset 不变、used 不涨）。
+        // 1.3.3 起槽位额外留 25% 余量：站着不动时近处 tile 会反复重建，顶点数上下抖几格，
+        // 没有余量就会“长 1 个顶点 ⇒ 整块重新追加”，used 于是持续上涨。
         final int[] old = ranges.get(k);
         if (old != null && bytes <= old[2] * VERTEX_BYTES) {
             write(old[0], copy);
-            liveBytes += bytes - (long) old[2] * VERTEX_BYTES;
             ranges.put(k, new int[] {old[0], vertices, old[2]});
             copies.put(k, copy);
             versions.put(k, version);
             return;
         }
-        ensureCapacity(used + bytes);
+        final int slotBytes = Math.max(bytes, (bytes + bytes / 4 + 255) & ~255);
+        ensureCapacity(used + slotBytes);
         write(used, copy);
         // 旧区间作废（字节留在 buffer 里，等扩容/重排时清掉）。
         if (old != null) {
             liveBytes -= (long) old[2] * VERTEX_BYTES;
         }
-        ranges.put(k, new int[] {used, vertices, vertices});
+        ranges.put(k, new int[] {used, vertices, slotBytes / VERTEX_BYTES});
         copies.put(k, copy);
-        used += bytes;
-        liveBytes += bytes;
+        used += slotBytes;
+        liveBytes += slotBytes;
         versions.put(k, version);
         // 源头治理：used 只增会让“飞过的路”永久占着显存（跨图旅行时表现为缓慢泄漏）。
         // 一旦空洞超过活数据的一半，就在下一次上传时做一次重排，把 used 拉回 liveBytes。
