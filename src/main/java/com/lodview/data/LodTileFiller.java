@@ -259,8 +259,14 @@ public final class LodTileFiller {
                     if (++attempts > maxAttempts) {
                         return produced;
                     }
-                    if (fillTile(tx, tz) > 0) {
-                        produced++;
+                    try {
+                        if (fillTile(tx, tz) > 0) {
+                            produced++;
+                        }
+                    } catch (RuntimeException ex) {
+                        // 失败就撤销标记：否则这个 tile 会以“半套数据”状态挂到本局结束。
+                        tileState.remove(k);
+                        throw ex;
                     }
                 }
             }

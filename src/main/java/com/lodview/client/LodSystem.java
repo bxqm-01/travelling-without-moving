@@ -96,6 +96,10 @@ public final class LodSystem {
                         LOG.info("[LodView] composite shader loaded: {}", shader.getName());
                     });
         } catch (Exception e) {
+            // 失败必须把引用清空：资源重载失败时旧的 ShaderInstance 可能已被关闭，
+            // 留着它 draw 会拿到已释放的 program（静默变黑），而不是走“没有 shader 就不画”。
+            terrainShader = null;
+            compositeShader = null;
             Throwable cause = e.getCause();
             LOG.error("[LodView] custom shader FAILED: {}", e.toString());
             if (cause != null) {

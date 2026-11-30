@@ -140,3 +140,14 @@
 - 离线：scratch/RingWalkCheck（R=0..6，覆盖数 =(2R+1)^2、无重复、环序不回退）PASS；
   其余七份检查仍 PASS。
 - 限制：视距在预热途中变大时，游标不会自动扩到新半径（下次进世界生效）。
+## 1.2.51：批 2 静默风险修复（2026-11-30）
+
+- 维度跟随：LodGenQueue 用玩家所在维度（原来硬编码 OVERWORLD，下界/末地会画主世界地形）。
+- fail() 后可恢复：换世界/维度时 enabled 重新置 true（原来一次异常永久关闭）。
+- shader 失败清引用：注册失败时 terrainShader/compositeShader 置 null，避免用已关闭的 program 静默变黑。
+- 缓存不回头：applyCacheLoads 只填 NONE 列（同优先级 GEN 不再被上一局覆盖）；读盘任务按请求时的 world/epoch 校验，换世界后的结果直接丢弃；坏文件/异常释放 REQUESTED 以便重读。
+- 上传失败重试：arena ensureCapacity 重排失败整体回滚（旧 vbo/偏移保留）；upload 异常不再被吞，调度层不记 built，下个 tick 重试（日志每 tile 一次）。
+- 淘汰并集加 failedKeys：失败表不再只增不减。
+- fillSome 异常撤销 FILLED 标记，避免半套数据挂到本局结束。
+
+离线：九份 scratch 检查全 PASS。

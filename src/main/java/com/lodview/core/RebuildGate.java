@@ -67,6 +67,11 @@ public final class RebuildGate {
         return new HashSet<>(built.keySet());
     }
 
+    /** 失败表里的键（淘汰时与 built 求并集，否则失败键会一直涨）。 */
+    public Set<Long> failedKeys() {
+        return new HashSet<>(failed.keySet());
+    }
+
     /** 诊断用：排查“卡在失败态”时看这里。零运行成本，勿当死代码删除。 */
     public int builtCount() {
         return built.size();

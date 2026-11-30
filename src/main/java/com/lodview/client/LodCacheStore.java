@@ -109,6 +109,9 @@ public final class LodCacheStore {
         if (!REQUESTED.add(k)) {
             return;
         }
+        // 请求时就把世界身份/代次固定下来：IO 回来时世界可能已经换了。
+        final long w = world;
+        final int epoch = EPOCH.get();
         IO.execute(() -> {
             try {
                 final Path f = d.resolve(tx + "_" + tz + ".bin");
@@ -117,14 +120,20 @@ public final class LodCacheStore {
                     return;
                 }
                 final byte[] data = Files.readAllBytes(f);
-                final TileSnapshot snap = LodCache.decode(data, world);
+                if (EPOCH.get() != epoch) {
+                    return; // 旧世界的结果直接丢弃，别灌进新世界
+                }
+                final TileSnapshot snap = LodCache.decode(data, w);
                 if (snap == null) {
                     MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
+                    REQUESTED.remove(k); // 允许以后（文件被重写后）再读一次
                     return;
                 }
                 HITS.incrementAndGet();
                 LOADED.add(snap);
+                REQUESTED.remove(k);
             } catch (IOException | RuntimeException e) {
+                REQUESTED.remove(k);
                 LOG.debug("[LodView] 缓存读取失败 ({},{}): {}", tx, tz, e.toString());
             }
         });

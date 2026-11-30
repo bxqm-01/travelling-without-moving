@@ -97,10 +97,9 @@ public final class LodGenQueue {
         if (!ENABLED || server.getPlayerList().getPlayers().isEmpty()) {
             return;
         }
-        ServerLevel level = server.getLevel(Level.OVERWORLD);
-        if (level == null) {
-            return;
-        }
+        // 必须跟随玩家所在维度：写死 OVERWORLD 会让下界/末地的 LOD 用主世界地形。
+        final ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+        final ServerLevel level = (ServerLevel) player.level();
         if (level != lastLevel) {
             lastLevel = level;
             reset();
@@ -115,7 +114,6 @@ public final class LodGenQueue {
                     String.format("%.1f", server.getCurrentSmoothedTickTime()));
         }
 
-        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
         ChunkPos center = player.chunkPosition();
         if (Math.abs(center.x - lastPcx) > 8 || Math.abs(center.z - lastPcz) > 8) {
             lastPcx = center.x;

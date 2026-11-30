@@ -96,14 +96,9 @@ public final class GlRenderBackend implements RenderBackend {
         copy.put(src);
         copy.flip();
 
-        try {
-            ensureCapacity(used + bytes);
-            write(used, copy);
-        } catch (RuntimeException e) {
-            versions.put(k, version);
-            LOG.error("[LodView] arena upload({},{}) 失败（该版本不再重试）：{}", tx, tz, e.toString());
-            return;
-        }
+        // 失败直接向上抛：让调度层 markFailed 后重试。这里吞掉会把“没画上去”记成成功。
+        ensureCapacity(used + bytes);
+        write(used, copy);
         // 旧区间直接作废（字节留在 buffer 里，等扩容重排时清掉），used 只增不减。
         ranges.put(k, new int[] {used, vertices});
         copies.put(k, copy);
@@ -138,24 +133,35 @@ public final class GlRenderBackend implements RenderBackend {
             next = next * 2;
         }
         final int oldVbo = vbo;
-        vbo = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        final int oldCapacity = capacity;
+        final int newVbo = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, newVbo);
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, next, GL15.GL_DYNAMIC_DRAW);
-        capacity = next;
 
         // 重排：把仍然有效的 tile 依次写进新 buffer，顺手丢掉旧空洞。
-        int cursor = 0;
-        for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
-            final long key = entry.getKey();
-            final ByteBuffer copy = copies.get(key);
-            if (copy == null) {
-                continue;
+        // 失败时必须整体回滚（旧 vbo/旧偏移原样保留），否则会留下“容量已变大、偏移已改、
+        // 数据只搬了一半”的状态，后续 upload 直接覆盖活数据（H1，吃异常不报）。
+        try {
+            int cursor = 0;
+            for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
+                final ByteBuffer copy = copies.get(entry.getKey());
+                if (copy == null) {
+                    continue;
+                }
+                GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, cursor, copy.duplicate().rewind());
+                entry.getValue()[0] = cursor;
+                cursor += copy.capacity();
             }
-            write(cursor, copy);
-            entry.getValue()[0] = cursor;
-            cursor += copy.capacity();
+            used = cursor;
+        } catch (RuntimeException e) {
+            GL15.glDeleteBuffers(newVbo);
+            vbo = oldVbo;
+            capacity = oldCapacity;
+            bindAttributes();
+            throw e;
         }
-        used = cursor;
+        vbo = newVbo;
+        capacity = next;
         if (oldVbo != 0) {
             GL15.glDeleteBuffers(oldVbo);
         }

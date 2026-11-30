@@ -124,6 +124,8 @@ public final class LodRuntime {
     private int tickCounter;
     /** 只在第一次成功画出 tile 时打一行日志（P0 观测：确认 arena/平铺路径真的在跑）。 */
     private boolean firstDrawLogged;
+    /** 上传失败只记一次日志（重试本身每 tick 都会发生）。 */
+    private final java.util.Set<Long> uploadFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 每 tick 最多写几个缓存文件（避免一次性 IO 抖动）。 */
     private int savesThisTick;
     /** 进世界后“由近到远”请求磁盘缓存的游标。 */
@@ -152,17 +154,22 @@ public final class LodRuntime {
 
     /** 客户端 tick：mc.level 为 null 时清空并退出；任何异常都关掉 v2 而不是每帧刷屏。 */
     public static void onClientTick(ClientTickEvent.Post event) {
-        if (!enabled) {
-            return;
-        }
         final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            shutdown();
+            if (enabled) {
+                shutdown();
+            }
             return;
         }
         if (mc.level != lastLevel.get()) {
+            // 换世界/维度是一次完整的重来：把 fail() 关掉的开关重新打开，
+            // 否则一次异常会让 LOD 在本进程内永久消失（重进世界也不恢复）。
+            enabled = true;
             shutdown();
             lastLevel = new WeakReference<>(mc.level);
+        }
+        if (!enabled) {
+            return;
         }
         if (mc.player == null) {
             return;
@@ -519,7 +526,15 @@ public final class LodRuntime {
             if (store.version(r.tx(), r.tz()) != r.version()) {
                 continue; // 构建期间数据又变了：这份过期，交给新一轮
             }
-            backend.upload(r.tx(), r.tz(), mesh);
+            try {
+                backend.upload(r.tx(), r.tz(), mesh);
+            } catch (RuntimeException e) {
+                // 不记“已建”，下个 tick 会带着同一版本重试；这里只留痕一次，避免每 tick 刷屏。
+                if (uploadFailLogged.add(r.key())) {
+                    LOG.error("[LodView] upload({},{}) 失败，将重试：{}", r.tx(), r.tz(), e.toString());
+                }
+                continue;
+            }
             gate.markBuilt(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
                 rebuiltAcc++;
@@ -662,6 +677,7 @@ public final class LodRuntime {
         // 已建 VBO 的 + 仅填充/覆盖过的，都要按同一半径淘汰；否则后两类永远留在集合里。
         final java.util.LinkedHashSet<Long> tracked = new java.util.LinkedHashSet<>(filler.trackedTiles());
         tracked.addAll(gate.builtKeys());
+        tracked.addAll(gate.failedKeys());
         for (long k : tracked) {
             final int tx = (int) (k >> 32);
             final int tz = (int) k;
@@ -790,6 +806,12 @@ public final class LodRuntime {
             for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
                 for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
                     if (!s.present(lx, lz)) {
+                        continue;
+                    }
+                    // 只填“还没有数据”的列。缓存是上一局的 GEN，同优先级；
+                    // 若直接覆盖，会把本局刚抽到的新 GEN 顶回旧地形。
+                    final var cur = store.column(baseX + lx, baseZ + lz);
+                    if (cur != null && cur.present()) {
                         continue;
                     }
                     store.setColumn(baseX + lx, baseZ + lz, s.heightAt(lx, lz),
