@@ -249,18 +249,31 @@ public final class LodRuntime {
         }
         final LodStats stats = rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
-        final String line = "TWM " + stats.tiles()
-                + " tiles, " + stats.validColumns() + " cols"
-                + " live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
-                + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
-                + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE)
-                + " boost=" + MeshOptions.LIGHT_BOOST
-                + " draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                + " arena=" + mb(rt.backend.usedBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
-                + " job=" + rt.building.size() + "/" + rt.meshResults.size()
-                + " " + LodCacheStore.statsLine();
-        g.drawString(mc.font, line,
-                g.guiWidth() - 6 - mc.font.width(line), g.guiHeight() - 6 - 12, 0xFF66FF99, true);
+        // 原版 F3 的文字挤在两侧，我们只在右下角放 4 行短句 + 半透明底，避免和 F3 抢宽度。
+        final String[] lines = {
+                "TWM " + (LodRuntime.enabled ? "on" : "off")
+                        + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
+                        + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                        + "  boost=" + MeshOptions.LIGHT_BOOST,
+                "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
+                        + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
+                        + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),
+                "arena=" + mb(rt.backend.usedBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
+                        + "  job=" + rt.building.size() + "/" + rt.meshResults.size()
+                        + "  " + LodCacheStore.statsLine(),
+                "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
+                        + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB"
+        };
+        int y = g.guiHeight() - 8;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            final String line = lines[i];
+            final int w = mc.font.width(line);
+            final int x = g.guiWidth() - 6 - w;
+            // 暗底 + 白字（带阴影）：直接盖在天空/雪地上也能看清。
+            g.fill(x - 3, y - 2, x + w + 3, y + 9, 0xB0000000);
+            g.drawString(mc.font, line, x, y, 0xFFFFFFFF, true);
+            y -= 11;
+        }
     }
 
     /**

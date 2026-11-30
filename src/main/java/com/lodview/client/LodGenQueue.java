@@ -14,6 +14,7 @@ import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -108,9 +109,10 @@ public final class LodGenQueue {
         long now = System.currentTimeMillis();
         if (now - lastLog >= 5000L) {
             lastLog = now;
-            LOG.info("[LodView] gen queue: pending={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} mspt={}",
+            LOG.info("[LodView] gen queue: pending={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
                     PENDING.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
+                    level.getChunkSource().getLoadedChunksCount(),
                     String.format("%.1f", server.getCurrentSmoothedTickTime()));
         }
 
@@ -154,6 +156,7 @@ public final class LodGenQueue {
                 continue;
             }
             final ChunkPos target = pos;
+            final ServerLevel genLevel = level;
             CompletableFuture<ChunkResult<ChunkAccess>> future =
                     cache.getChunkFuture(target.x, target.z, ChunkStatus.FULL, true);
             INFLIGHT.incrementAndGet();
@@ -161,6 +164,8 @@ public final class LodGenQueue {
                 INFLIGHT.decrementAndGet();
                 if (error != null || result == null) {
                     failed++;
+                    // 失败也要摘票：getChunkFuture 会挂一个 UNKNOWN 票（level 33），不摘就永久留在内存里。
+                    releaseTicket(genLevel, target);
                     return;
                 }
                 READY.add(target);
@@ -193,7 +198,26 @@ public final class LodGenQueue {
                 extract(level, pos, lc);
             } catch (Throwable t) {
                 failed++;
+            } finally {
+                // 抽完立刻摘票：否则区块会以 level 33 常驻内存（1.2.51 那次堆 OOM 的真因）。
+                releaseTicket(level, pos);
             }
+        }
+    }
+
+    /**
+     * 摘掉 {@code getChunkFuture(...,ChunkStatus.FULL,true)} 顺手挂上的 {@link TicketType#UNKNOWN} 票。
+     *
+     * <p>原版 {@code ServerChunkCache.getChunkFutureMainThread} 会执行
+     * {@code distanceManager.addTicket(TicketType.UNKNOWN, pos, ChunkLevel.byStatus(FULL)=33, pos)}，
+     * 但**不负责移除**；调用方不摘，这个区块就永远停在 level 33（FULL）常驻。
+     * {@code removeRegionTicket} 走的是同一个 {@code 33 - distance} 公式，所以 distance=0 正好对应 33。
+     */
+    private static void releaseTicket(ServerLevel level, ChunkPos pos) {
+        try {
+            level.getChunkSource().removeRegionTicket(TicketType.UNKNOWN, pos, 0, pos);
+        } catch (Throwable ignored) {
+            // 摘票失败不该影响抽数；最坏情况只是这块晚一点卸载。
         }
     }
 
