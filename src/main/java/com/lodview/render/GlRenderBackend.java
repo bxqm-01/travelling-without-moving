@@ -97,10 +97,21 @@ public final class GlRenderBackend implements RenderBackend {
         copy.flip();
 
         // 失败直接向上抛：让调度层 markFailed 后重试。这里吞掉会把“没画上去”记成成功。
+        // 1.3.0 的内存修复：重建时若新数据能塞进旧槽位，就原地覆盖（offset 不变、used 不涨），
+        // 只有真的变大才追加。旧实现每次重建都 used += bytes，近处 tile 每几 tick 重建一次，
+        // 远端数据没变、内存却一路涨到耗尽（这才是“画面不新增但内存疯涨”的来源）。
+        final int[] old = ranges.get(k);
+        if (old != null && bytes <= old[2] * VERTEX_BYTES) {
+            write(old[0], copy);
+            ranges.put(k, new int[] {old[0], vertices, old[2]});
+            copies.put(k, copy);
+            versions.put(k, version);
+            return;
+        }
         ensureCapacity(used + bytes);
         write(used, copy);
-        // 旧区间直接作废（字节留在 buffer 里，等扩容重排时清掉），used 只增不减。
-        ranges.put(k, new int[] {used, vertices});
+        // 旧区间作废（字节留在 buffer 里，等扩容重排时清掉）。
+        ranges.put(k, new int[] {used, vertices, vertices});
         copies.put(k, copy);
         used += bytes;
         versions.put(k, version);
@@ -150,6 +161,8 @@ public final class GlRenderBackend implements RenderBackend {
                 }
                 GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, cursor, copy.duplicate().rewind());
                 entry.getValue()[0] = cursor;
+                // 重排后按实际字节紧凑排列：槽容量必须同步收缩，否则下一块会压到邻居身上。
+                entry.getValue()[2] = entry.getValue()[1];
                 cursor += copy.capacity();
             }
             used = cursor;
