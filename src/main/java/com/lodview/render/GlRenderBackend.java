@@ -48,6 +48,8 @@ public final class GlRenderBackend implements RenderBackend {
     private int vbo;
     private int capacity;
     private int used;
+    /** 仍活着的槽位字节总和；{@code used - liveBytes} 就是可以靠一次重排收回的空洞。 */
+    private long liveBytes;
 
     /** key → {offsetBytes, vertexCount}。 */
     private final Map<Long, int[]> ranges = new HashMap<>();
@@ -103,6 +105,7 @@ public final class GlRenderBackend implements RenderBackend {
         final int[] old = ranges.get(k);
         if (old != null && bytes <= old[2] * VERTEX_BYTES) {
             write(old[0], copy);
+            liveBytes += bytes - (long) old[2] * VERTEX_BYTES;
             ranges.put(k, new int[] {old[0], vertices, old[2]});
             copies.put(k, copy);
             versions.put(k, version);
@@ -110,11 +113,20 @@ public final class GlRenderBackend implements RenderBackend {
         }
         ensureCapacity(used + bytes);
         write(used, copy);
-        // 旧区间作废（字节留在 buffer 里，等扩容重排时清掉）。
+        // 旧区间作废（字节留在 buffer 里，等扩容/重排时清掉）。
+        if (old != null) {
+            liveBytes -= (long) old[2] * VERTEX_BYTES;
+        }
         ranges.put(k, new int[] {used, vertices, vertices});
         copies.put(k, copy);
         used += bytes;
+        liveBytes += bytes;
         versions.put(k, version);
+        // 源头治理：used 只增会让“飞过的路”永久占着显存（跨图旅行时表现为缓慢泄漏）。
+        // 一旦空洞超过活数据的一半，就在下一次上传时做一次重排，把 used 拉回 liveBytes。
+        if (used > (long) liveBytes * 3 / 2 + (16 << 20)) {
+            compact();
+        }
     }
 
     private static ByteBuffer decodeSource(Mesh mesh) {
@@ -139,10 +151,10 @@ public final class GlRenderBackend implements RenderBackend {
         if (need <= capacity) {
             return;
         }
-        int next = Math.max(INITIAL_BYTES, capacity);
-        while (next < need) {
-            next = next * 2;
-        }
+        // 只预留“活数据的两倍”或“本次需求的 1.25 倍”，不做无脑翻倍：
+        // 翻倍会让一次上传瞬时多占 256MB，而实际活数据往往远小于容量。
+        final long want = Math.max((long) liveBytes * 2, (long) need + need / 4);
+        int next = (int) Math.min(Integer.MAX_VALUE, Math.max(want, INITIAL_BYTES));
         final int oldVbo = vbo;
         final int oldCapacity = capacity;
         final int newVbo = GL15.glGenBuffers();
@@ -166,6 +178,7 @@ public final class GlRenderBackend implements RenderBackend {
                 cursor += copy.capacity();
             }
             used = cursor;
+            liveBytes = cursor;
         } catch (RuntimeException e) {
             GL15.glDeleteBuffers(newVbo);
             vbo = oldVbo;
@@ -185,6 +198,8 @@ public final class GlRenderBackend implements RenderBackend {
         vao = GL30.glGenVertexArrays();
         vbo = GL15.glGenBuffers();
         capacity = INITIAL_BYTES;
+        used = 0;
+        liveBytes = 0;
         GL30.glBindVertexArray(vao);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, capacity, GL15.GL_DYNAMIC_DRAW);
@@ -300,6 +315,11 @@ public final class GlRenderBackend implements RenderBackend {
         return capacity;
     }
 
+    /** 活数据字节（HUD 用来判断 used 里有多少是能收回的空洞）。 */
+    public long liveBytes() {
+        return liveBytes;
+    }
+
     // ------------------------------------------------------------------ 释放
 
     @Override
@@ -325,17 +345,67 @@ public final class GlRenderBackend implements RenderBackend {
         }
         capacity = 0;
         used = 0;
+        liveBytes = 0;
         ranges.clear();
         copies.clear();
         versions.clear();
     }
 
     private void release(long key) {
-        ranges.remove(key);
+        final int[] old = ranges.remove(key);
+        if (old != null) {
+            liveBytes -= (long) old[2] * VERTEX_BYTES;
+        }
         copies.remove(key);
         versions.remove(key);
-        // 不回收 used：该区间留在 buffer 里，等扩容重排时清掉。
+        // 不立刻回收 used：留在 buffer 里，等 compact()/扩容时统一清掉。
     }
+
+    /**
+     * 把仍然活着的 tile 紧凑重排到新 VBO，回收“走过就丢下”的空洞。
+     *
+     * <p>这是“源头治理”：{@code used} 只增（避免覆盖邻居）是必须的，但**不能没有回收**——
+     * 否则玩家跨图旅行时，每个曾经的 tile 都永久占着一段显存，表现就是慢速泄漏。
+     * 触发条件在 {@link #upload} 里：空洞超过活数据的 50% + 16MB 才做，代价被摊薄。
+     */
+    private void compact() {
+        if (ranges.isEmpty()) {
+            used = 0;
+            liveBytes = 0;
+            return;
+        }
+        final int target = Math.max(INITIAL_BYTES, (int) Math.min(Integer.MAX_VALUE, liveBytes * 2));
+        final int oldVbo = vbo;
+        final int newVbo = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, newVbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, target, GL15.GL_DYNAMIC_DRAW);
+        int cursor = 0;
+        try {
+            for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
+                final ByteBuffer copy = copies.get(entry.getKey());
+                if (copy == null) {
+                    continue;
+                }
+                GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, cursor, copy.duplicate().rewind());
+                entry.getValue()[0] = cursor;
+                entry.getValue()[2] = entry.getValue()[1];
+                cursor += copy.capacity();
+            }
+        } catch (RuntimeException e) {
+            GL15.glDeleteBuffers(newVbo);
+            bindAttributes();
+            throw e;
+        }
+        vbo = newVbo;
+        capacity = target;
+        used = cursor;
+        liveBytes = cursor;
+        if (oldVbo != 0) {
+            GL15.glDeleteBuffers(oldVbo);
+        }
+        bindAttributes();
+    }
+
 
     private boolean requireRenderThread(String what) {
         if (RenderSystem.isOnRenderThread()) {

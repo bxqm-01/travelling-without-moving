@@ -258,7 +258,7 @@ public final class LodRuntime {
                 "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
                         + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                         + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),
-                "arena=" + mb(rt.backend.usedBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
+                "arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
                         + "  job=" + rt.building.size() + "/" + rt.meshResults.size()
                         + "  " + LodCacheStore.statsLine(),
                 "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
