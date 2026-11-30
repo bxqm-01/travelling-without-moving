@@ -55,10 +55,6 @@ public final class RingWalker {
             index = 0;
             ring++;
             perimeter = ring == 0 ? 1 : 8 * ring;
-            // 跳到下一个有效环（ring 可能已超过 maxRing）
-            if (ring <= maxRing && ring > 0) {
-                perimeter = 8 * ring;
-            }
         }
     }
 

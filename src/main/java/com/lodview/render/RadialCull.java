@@ -46,51 +46,104 @@ public final class RadialCull {
     }
 
     /**
-     * 该 tile 是否应被剔除。
+     * 一帧内不变的量：前向单位向量、相机位置、{@code cos(limit)}。
      *
-     * @param cx,cy,cz tile 中心（世界坐标）
-     * @param view      modelview（世界 → 相机）
-     * @param proj      projection（LOD 宽投影）
-     * @param camX,camY,camZ 相机世界坐标
-     * @return true = 跳过（明显在视野外）
+     * <p>这些量此前在每个 tile 上重算（933 次/帧的 atan/cos/sqrt）。现在每帧建一次，
+     * 逐 tile 只剩“方向点乘 + 比较”。
      */
-    public static boolean culls(float cx, float cy, float cz,
-                                Matrix4f view, Matrix4f proj,
-                                float camX, float camY, float camZ) {
+    public static final class Frame {
+        private final float camX;
+        private final float camY;
+        private final float camZ;
+        private final float fx;
+        private final float fy;
+        private final float fz;
+        private final float fl;
+        private final float cosLimit;
+        private final boolean active;
+        /** 投影矩阵是否给出可用的水平半角；false 时只按“背后”剔除。 */
+        private final boolean hasLimit;
+
+        private Frame(boolean active, float camX, float camY, float camZ,
+                      float fx, float fy, float fz, float fl, float cosLimit, boolean hasLimit) {
+            this.active = active;
+            this.camX = camX;
+            this.camY = camY;
+            this.camZ = camZ;
+            this.fx = fx;
+            this.fy = fy;
+            this.fz = fz;
+            this.fl = fl;
+            this.cosLimit = cosLimit;
+            this.hasLimit = hasLimit;
+        }
+    }
+
+    /** 每帧调用一次：把矩阵里与 tile 无关的量提出来。 */
+    public static Frame frame(Matrix4f view, Matrix4f proj,
+                              float camX, float camY, float camZ) {
         if (!CULL_RADIAL || view == null || proj == null) {
-            return false;
+            return new Frame(false, camX, camY, camZ, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
         }
-        final float dx = cx - camX;
-        final float dy = cy - camY;
-        final float dz = cz - camZ;
-        final float distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq <= MIN_CULL_DIST * MIN_CULL_DIST) {
-            return false; // dist <= 8：近处不剔
-        }
-
         // 第 3 行 = -forward（gluLookAt 的第三行）；取负得世界前向。
-        // 用 m20/m21/m22（第 3 列）是错的：lookAt(+X) 实测会得到 (-1,0,0)。
-        float fx = -view.m02();
-        float fy = -view.m12();
-        float fz = -view.m22();
+        final float fx = -view.m02();
+        final float fy = -view.m12();
+        final float fz = -view.m22();
         final float fl = (float) Math.sqrt(fx * fx + fy * fy + fz * fz);
-        if (fl <= EPS) {
-            return false; // 矩阵退化：不剔
-        }
-        final float invDist = 1.0f / (float) Math.sqrt(distSq);
-        final float cosA = (dx * fx + dy * fy + dz * fz) * invDist / fl;
-        if (cosA <= 0.0f) {
-            return true; // 背后（含正侧方）
-        }
-
         final float m00 = proj.m00();
         if (Math.abs(m00) <= EPS) {
-            return false; // 没有可用的水平投影：保守不剔
+            // 没有可用的水平投影：仍保留“背后剔除”，只是不做角度判定（与原实现同序）。
+            return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, 0.0f, false);
         }
         final float halfXDeg = (float) Math.toDegrees(Math.atan(1.0 / Math.abs(m00)));
         final float limitDeg = Math.min(MAX_HALF_ANGLE_DEG,
                 halfXDeg * HALF_ANGLE_SCALE + HALF_ANGLE_PAD_DEG);
         final float cosLimit = (float) Math.cos(limitDeg * DEG_TO_RAD);
-        return cosA < cosLimit;
+        return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, cosLimit, true);
+    }
+
+    /**
+     * 该 tile 是否应被剔除（使用每帧预计算的 {@link Frame}）。
+     *
+     * <p>逐 tile 的算式与原实现逐字一致：{@code (dot * invDist) / fl}（不是 {@code * (1/fl)}，
+     * 乘法与除法的 float 舍入不同，边界 tile 会翻转）。判断顺序也保持一致：
+     * 先“背后”，再“没有水平投影就不剔”。
+     *
+     * @param cx,cy,cz tile 中心（世界坐标）
+     * @return true = 跳过（明显在视野外）
+     */
+    public static boolean culls(Frame f, float cx, float cy, float cz) {
+        if (f == null || !f.active) {
+            return false;
+        }
+        final float dx = cx - f.camX;
+        final float dy = cy - f.camY;
+        final float dz = cz - f.camZ;
+        final float distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq <= MIN_CULL_DIST * MIN_CULL_DIST) {
+            return false; // dist <= 8：近处不剔
+        }
+        if (f.fl <= EPS) {
+            return false; // 矩阵退化：不剔
+        }
+        final float invDist = 1.0f / (float) Math.sqrt(distSq);
+        final float cosA = (dx * f.fx + dy * f.fy + dz * f.fz) * invDist / f.fl;
+        if (cosA <= 0.0f) {
+            return true; // 背后（含正侧方）
+        }
+        if (!f.hasLimit) {
+            return false;
+        }
+        return cosA < f.cosLimit;
+    }
+
+    /**
+     * 单点便捷入口（离线检查用）：语义与 {@link #culls(Frame, float, float, float)} 相同，
+     * 只是每调用一次现算 Frame。热路径请改用 {@link #frame} + {@link #culls(Frame, ...)}。
+     */
+    public static boolean culls(float cx, float cy, float cz,
+                                Matrix4f view, Matrix4f proj,
+                                float camX, float camY, float camZ) {
+        return culls(frame(view, proj, camX, camY, camZ), cx, cy, cz);
     }
 }

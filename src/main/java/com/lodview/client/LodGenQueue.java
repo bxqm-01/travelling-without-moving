@@ -332,7 +332,10 @@ public final class LodGenQueue {
         sort(center);
     }
 
-    /** 玩家当前视距（区块）+2：这圈以内交给原版，LOD 队列只负责外面。 */
+    /**
+     * 玩家当前视距（区块），原样返回。这圈以内交给原版渲染，LOD 队列只负责外面。
+     * 注意这里没有留边：需要留边的逻辑在别处（LOD 半径另有一条 +2 tile 的规则）。
+     */
     private static int skipChunks() {
         try {
             return net.minecraft.client.Minecraft.getInstance().options.renderDistance().get();

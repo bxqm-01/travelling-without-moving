@@ -67,11 +67,12 @@ public final class RebuildGate {
         return new HashSet<>(built.keySet());
     }
 
-    /** 诊断用。 */
+    /** 诊断用：排查“卡在失败态”时看这里。零运行成本，勿当死代码删除。 */
     public int builtCount() {
         return built.size();
     }
 
+    /** 诊断用：同上，失败表里有多少 tile 按当前版本被拒。 */
     public int failedCount() {
         return failed.size();
     }

@@ -2,7 +2,6 @@ package com.lodview.render;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -235,12 +234,13 @@ public final class GlRenderBackend implements RenderBackend {
 
             GL30.glBindVertexArray(vao);
             try {
+                // 每帧一次：atan/cos/sqrt 与相机位置都与 tile 无关，逐 tile 只剩点乘。
+                final RadialCull.Frame cull = RadialCull.frame(view, proj, camX, camY, camZ);
                 for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
                     final long key = entry.getKey();
                     final int tx = (int) (key >> 32);
                     final int tz = (int) key;
-                    if (RadialCull.culls(tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f,
-                            view, proj, camX, camY, camZ)) {
+                    if (RadialCull.culls(cull, tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f)) {
                         skippedTiles++;
                         continue;
                     }
@@ -286,14 +286,6 @@ public final class GlRenderBackend implements RenderBackend {
     @Override
     public void dispose(int tx, int tz) {
         if (!requireRenderThread("dispose")) {
-            return;
-        }
-        release(MapLodStore.key(tx, tz));
-    }
-
-    @Override
-    public void invalidate(int tx, int tz, int version) {
-        if (!requireRenderThread("invalidate")) {
             return;
         }
         release(MapLodStore.key(tx, tz));

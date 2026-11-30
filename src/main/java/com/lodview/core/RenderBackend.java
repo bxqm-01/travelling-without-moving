@@ -10,7 +10,4 @@ public interface RenderBackend {
     void draw(FrustumInfo frustum, float partialTick);
 
     void dispose(int tx, int tz);
-
-    /** 数据层版本已变，通知执行层丢弃旧 mesh（若已绘制）。 */
-    void invalidate(int tx, int tz, int version);
 }

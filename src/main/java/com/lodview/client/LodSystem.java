@@ -22,6 +22,7 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class LodSystem {
     private static final String MODID = "lodview";
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
 
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
@@ -86,22 +87,21 @@ public final class LodSystem {
                     ResourceLocation.fromNamespaceAndPath(MODID, "lod_terrain"),
                     DefaultVertexFormat.POSITION_COLOR), shader -> {
                         terrainShader = shader;
-                        System.out.println("[LodView] terrain shader loaded: " + shader.getName());
+                        LOG.info("[LodView] terrain shader loaded: {}", shader.getName());
                     });
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
                     ResourceLocation.fromNamespaceAndPath(MODID, "lod_composite"),
                     DefaultVertexFormat.POSITION), shader -> {
                         compositeShader = shader;
-                        System.out.println("[LodView] composite shader loaded: " + shader.getName());
+                        LOG.info("[LodView] composite shader loaded: {}", shader.getName());
                     });
         } catch (Exception e) {
             Throwable cause = e.getCause();
-            System.out.println("[LodView] custom shader FAILED: " + e);
-            System.out.println("[LodView] custom shader cause: " + cause);
+            LOG.error("[LodView] custom shader FAILED: {}", e.toString());
             if (cause != null) {
-                cause.printStackTrace(System.out);
+                LOG.error("[LodView] custom shader cause: {}", cause.toString(), cause);
             }
-            e.printStackTrace(System.out);
+            LOG.error("[LodView] shader registration stack", e);
         }
     }
 

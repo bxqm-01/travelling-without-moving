@@ -11,10 +11,11 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class LodView {
 
     public static final String MODID = "lodview";
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
 
     public LodView(IEventBus modEventBus) {
         LodSystem.register(modEventBus, this);
-        System.out.println("[LodView] renderer registered");
+        LOG.info("[LodView] renderer registered");
     }
 
     public static ShaderInstance getTerrainShader() {

@@ -15,6 +15,14 @@ public enum State {
     /** 邻居平均补出来的近似值。 */
     INTERP;
 
+    /** {@code values()} 每次返回新数组；按 ordinal 反查时用这份缓存，避免逐列 clone。 */
+    private static final State[] ALL = values();
+
+    /** 按 {@link #ordinal()} 取枚举，越界时退化为 NONE（数据损坏不应让渲染崩）。 */
+    public static State byOrdinal(int ordinal) {
+        return ordinal >= 0 && ordinal < ALL.length ? ALL[ordinal] : NONE;
+    }
+
     /**
      * 来源可信度：数值越大越可信，低可信不得覆盖高可信。
      * NONE 只表示“无数据”，不参与比较（擦除是显式操作）。

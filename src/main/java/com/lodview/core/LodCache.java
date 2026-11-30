@@ -31,6 +31,8 @@ public final class LodCache {
     private static final int HEADER = 4 + 4 + 4 + 8 + 4 + 4 + 4; // 32
     private static final int BITMAP = LodStore.TILE_SIZE * LodStore.TILE_SIZE / 8; // 128
     private static final int COLUMN_BYTES = 7;
+    /** State.values().length 的缓存（values() 每调用一次都会 clone 数组）。 */
+    private static final int STATE_COUNT = State.values().length;
 
     private LodCache() {
     }
@@ -131,7 +133,7 @@ public final class LodCache {
                 final int bl = b.get() & 0xFF;
                 lights[i] = b.get();
                 final int st = b.get() & 0xFF;
-                if (st >= State.values().length) {
+                if (st >= STATE_COUNT) {
                     return null;
                 }
                 rgbs[i] = (r << 16) | (g << 8) | bl;

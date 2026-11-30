@@ -28,7 +28,7 @@ public record TileSnapshot(int tx, int tz, int version, int valid,
     }
 
     public State stateAt(int lx, int lz) {
-        return State.values()[state[lz * SIZE + lx]];
+        return State.byOrdinal(state[lz * SIZE + lx]);
     }
 
     public boolean present(int lx, int lz) {

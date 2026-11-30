@@ -45,27 +45,21 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
-import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * P4 运行时：把「数据源 → store → pipeline → GL」串起来，并挂到 LodSystem 的事件上。
+ * 运行时：把「数据源 → store → pipeline → GL」串起来，并挂到 LodSystem 的事件上。
  *
- * <p>默认<b>不</b>启用：{@link com.lodview.client.LodSystem#USE_V2} 与 {@link #enabled} 都是 false，
- * 所以 0.4.8 的旧渲染路径（LodRenderer / FarTiers / 合成器）行为逐字节不变。
+ * <p>这是当前唯一路径（{@link #enabled} 默认 true）。旧的 LodRenderer / FarTiers 已在 1.2.0 删除，
+ * 合成器仍是共享的 {@code LodCompositor}。
  *
  * <p>线程模型（照 {@code LodStore} 的 I3）：
  * <ul>
- *   <li>tick 在客户端主线程（= 渲染线程）跑：填数据、建 mesh、传 VBO；</li>
- *   <li>render 只在 {@code RenderLevelStageEvent} 的 AFTER_SKY 跑，只读 VBO；</li>
- *   <li>两边都不在渲染线程读世界：世界数据只在 tick 通过 {@link ColumnSupplier} 采一次。</li>
+ *   <li>tick 在客户端主线程（= 渲染线程）跑：采世界数据、填 store、提交/上传 mesh；</li>
+ *   <li>mesh 构建在 {@code LodView-mesh} 守护线程（纯快照计算，不碰世界与 GL）；</li>
+ *   <li>render 只在 {@code RenderLevelStageEvent} 的 AFTER_SOLID_BLOCKS 跑，只读 VBO。</li>
  * </ul>
- *
- * <h2>与旧路径的关系</h2>
- * USE_V2=true 时 {@link com.lodview.client.LodRenderer#enabled} 被置 false：
- * 旧 L2/L3 与 {@code FarTiers}（它的 handler 开头就判 {@code LodRenderer.enabled}）一起停，
- * 合成器仍复用（v2 自己 begin/end，AFTER_CUTOUT_BLOCKS 照旧合成）。
  */
 public final class LodRuntime {
 
@@ -183,7 +177,7 @@ public final class LodRuntime {
         }
     }
 
-    /** AFTER_SKY：先开合成 pass，再画 v2，最后把主 framebuffer 绑回来。 */
+    /** 在 AFTER_SOLID_BLOCKS 上：先开合成 pass，再画 LOD，最后把主 framebuffer 绑回来。 */
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             return;
@@ -210,8 +204,10 @@ public final class LodRuntime {
                 // modelview is identity at this stage, so it must not be used here.
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                // 自建宽投影（far=12000），bob 乘在投影上，与原版 P×B 同构；
-                // 深度已是 12000 约定，不做 z 重映射（源 far=目标 far ⇒ A=1,B=0）。
+                // 自建宽投影（far=12000），bob 乘在投影上，与原版 P×B 同构。
+                // 下面这行是恒等占位（源 far == 目标 far ⇒ depthA=1、depthB=0）：
+                // 保留是因为 shader 的 DepthA/DepthB uniform 与 backend 字段仍在用。
+                // 若将来真的要把 LOD 画进不同的深度范围，从这里传入即可。
                 final Matrix4f bob = viewBobbing(event);
                 final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
                 proj.mul(bob);
@@ -282,7 +278,8 @@ public final class LodRuntime {
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
-    public static void shutdown() {        final LodRuntime rt = instance;
+    public static void shutdown() {
+        final LodRuntime rt = instance;
         instance = null;
         lastLevel = new WeakReference<>(null);
         if (rt == null) {
@@ -388,8 +385,6 @@ public final class LodRuntime {
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
         filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
-        // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
-        //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {
@@ -697,52 +692,9 @@ public final class LodRuntime {
     /**
      * 视角晃动矩阵 B（相机空间）。原版是 {@code projection.mul(bobPose)}，即 P' = P × B；
      * 而 view 侧要的是 {@code B · (R · T(-cam))}（左乘），两者乘反了远处会剧烈乱晃。
-     *
-     * <p>与 {@code LodRenderer.viewBobbing} 逐行一致（那边是包私有，render 包调不到；
-     * 不为了复用而扩大旧文件可见性）。
      */
-    /**
-     * 只把投影的 far 换成 {@code far}，其余元素（含 bob 带来的旋转/平移项）逐字保留。
-     * 这样 LOD 与原版地形用的是同一份横向变换，横向/俯仰上不会相对漂移。
-     */
-    private static Matrix4f refitFar(Matrix4f p, float near, float far) {
-        final Matrix4f m = new Matrix4f(p);
-        m.m22(-(far + near) / (far - near));
-        m.m23(-2.0f * far * near / (far - near));
-        m.m32(-1.0f);
-        m.m33(0.0f);
-        return m;
-    }
-
-    /**
-     * 视角晃动的数值探针：把“玩家正前方 150 格、眼高 70”的固定世界点，分别用
-     * ①原版精确变换 {@code P_event × R × T(-cam)} 与 ②我们实际用的 {@code P_wide × B × R × T(-cam)}
-     * 投到 NDC，打印两者屏幕 Y 的差。晃动若来自矩阵，dy 会随 bob 周期振荡；若 dy≈0，矩阵是对的。
-     */
-    private static int bobProbeCounter;
-
-    private static void probeBob(RenderLevelStageEvent event, Matrix4f mvBase, Matrix4f mv,
-                                 Matrix4f proj, Vec3 cam, Matrix4f bob) {
-        if ((++bobProbeCounter % 20) != 0) {
-            return;
-        }
-        final org.joml.Vector3f look = event.getCamera().getLookVector();
-        final Vec3 p = new Vec3(cam.x + look.x * 150.0, 70.0, cam.z + look.z * 150.0);
-        final Matrix4f van = new Matrix4f(event.getProjectionMatrix()).mul(mvBase);
-        final Vector4f a = new Vector4f();
-        final Vector4f b = new Vector4f();
-        van.transform(new Vector4f((float) p.x, (float) p.y, (float) p.z, 1.0f), a);
-        new Matrix4f(proj).mul(mv).transform(new Vector4f((float) p.x, (float) p.y, (float) p.z, 1.0f), b);
-        if (Math.abs(a.w) < 1e-6f || Math.abs(b.w) < 1e-6f) {
-            return;
-        }
-        final float ay = a.y / a.w;
-        final float by = b.y / b.w;
-        LOG.info("[LodView] bob ty={} camY={} ndcVan={} ndcOurs={} dy={}",
-                bob == null ? 0.0f : bob.m31(), cam.y, ay, by, by - ay);
-    }
-
-    private static Matrix4f viewBobbing(RenderLevelStageEvent event) {        final Minecraft mc = Minecraft.getInstance();
+    private static Matrix4f viewBobbing(RenderLevelStageEvent event) {
+        final Minecraft mc = Minecraft.getInstance();
         if (!mc.options.bobView().get() || !(mc.getCameraEntity() instanceof Player p)) {
             return null;
         }
@@ -779,26 +731,6 @@ public final class LodRuntime {
             return new Matrix4f().perspective(fov, aspect, 0.05f, 12000f);
         }
         return new Matrix4f(base);
-    }
-
-    /**
-     * Keep vanilla's exact projection P' (= P*B) and only push the far plane out.
-     * Rebuilding a perspective from fov would drop the bob that lives in P'.
-     */
-    private static Matrix4f refitFar(Matrix4f p, float far) {
-        final float a = p.m22();
-        final float b = p.m32();
-        if (Math.abs(a - 1.0f) < 1.0e-6f) {
-            return wideProjection(p);
-        }
-        final float near = b / (a - 1.0f);
-        if (!(near > 1.0e-4f && near < 10.0f)) {
-            return wideProjection(p);
-        }
-        final float n = near;
-        p.m22(-(far + n) / (far - n));
-        p.m32(-2.0f * far * n / (far - n));
-        return p;
     }
 
     /**

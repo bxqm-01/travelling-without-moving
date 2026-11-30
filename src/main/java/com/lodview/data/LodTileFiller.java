@@ -20,8 +20,9 @@ import com.lodview.store.MapLodStore;
  *   <li>supplier 有数据 → 原样写入，状态保留 supplier 给的（REGION/GEN2/GEN/LIVE…）；</li>
  *   <li>supplier 无数据（NONE）→ 看上下左右四邻居，<b>≥2 个 present</b> 才取它们的 height/rgb/light
  *       按通道平均写入，状态 {@link State#INTERP}；否则该列保持 NONE（不写库）；</li>
- *   <li>补洞判定<b>只用本 tile 的本地 32×32 数组</b>，不读 store、不跨 tile 边界借邻居
- *       （tile 边缘列越界的邻居直接跳过）；因此不会每列 clone 一次 {@code store.snapshot()}；</li>
+ *   <li>补洞判定以本 tile 的本地 32×32 数组为主；**边缘列会向 store 借界外邻居**
+ *       （见 {@code neighborColumn}）——这是刻意的：不借的话，邻 tile 会把这圈当成洞，
+ *       在交界处画一圈裙边，视觉上就是竖缝/十字框；代价是边缘列多一次加锁读；</li>
  *   <li>对所有列都 NONE 的坐标<b>不写库</b>：写入 (0,0,NONE) 只会建出空 tile，且会擦掉更好的旧数据。</li>
  * </ol>
  *
@@ -267,7 +268,7 @@ public final class LodTileFiller {
         return produced;
     }
 
-    /** 该 tile 是否被本实例填过。 */
+    /** 诊断用：该 tile 是否被本实例填过（排查“不加载”时用）。 */
     public boolean isFilled(int tx, int tz) {
         return (tileState.getOrDefault(key(tx, tz), 0) & FILLED) != 0;
     }
@@ -277,7 +278,7 @@ public final class LodTileFiller {
         tileState.remove(key(tx, tz));
     }
 
-    /** 本实例累计填过的 tile 数。 */
+    /** 诊断用：本实例累计填过的 tile 数（HUD/排查；零运行成本，勿删）。 */
     public int filledTiles() {
         int n = 0;
         for (int st : tileState.values()) {

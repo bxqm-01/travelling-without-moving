@@ -143,7 +143,12 @@ public final class LodCacheStore {
         return out;
     }
 
-    /** 写一个 tile 的缓存（已存在则不重写，省 IO）。 */
+    /**
+     * 写一个 tile 的缓存（每次都覆盖写，不做“已存在就跳过”）。
+     *
+     * <p>刻意不加存在性检查：省下的那次 stat 很小，但会让“数据后来变好了”的 tile
+     * 永远写不进缓存（首写时往往还是 GEN 粗数据）。覆盖写只有几十 KB/秒。
+     */
     public static void submitSave(TileSnapshot snap) {
         final Path d = dir;
         if (d == null || snap == null) {
