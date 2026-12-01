@@ -88,6 +88,12 @@ public final class StoreCheck {
             int light = rnd.nextInt(256);
 
             byte oldState = states[ti][idx];
+            State oldS = STATES[oldState];
+            // 与 MapLodStore 的等级守卫同步：旧列非 NONE 且优先级更高时，新写会被拒。
+            boolean apply = oldS == State.NONE || s == State.NONE || s.priority() >= oldS.priority();
+            if (!apply) {
+                continue;
+            }
             boolean changed = oldState != (byte) s.ordinal()
                     || heights[ti][idx] != h
                     || rgbs[ti][idx] != rgb
@@ -202,15 +208,16 @@ public final class StoreCheck {
                 "written column mismatch: " + after);
 
         // 旧 5 参入口保留可用：light 固定回落 0x0F，同值重复写同样不涨版本。
+        // 注意 1.2.30 起有等级守卫：这里必须用不低于当前列等级的状态（LIVE），否则写会被拒。
         int legacyHeight = newHeight + 3;
         int legacyRgb = newRgb ^ 0x010101;
         int beforeLegacy = store.version(tx, tz);
-        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.GEN2);
+        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.LIVE);
         require(store.column(wx, wz).light() == ColumnView.DEFAULT_LIGHT,
                 "legacy 5-arg setColumn must fall back to light 0x0F, got " + store.column(wx, wz).light());
         require(store.version(tx, tz) == beforeLegacy + 1,
                 "legacy 5-arg write should bump version once");
-        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.GEN2);
+        store.setColumn(wx, wz, legacyHeight, legacyRgb, State.LIVE);
         require(store.version(tx, tz) == beforeLegacy + 1,
                 "legacy 5-arg identical rewrite must not bump version");
         System.out.println("STORE CHECK: version " + v0 + " -> " + v1 + " -> " + v2

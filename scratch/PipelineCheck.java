@@ -307,7 +307,9 @@ public final class PipelineCheck {
             }
         }
 
-        float floor = 64 - SKIRT + Y_OFF;
+        // V3 口径：快照内部的 NONE 邻列只下探 min(裙边, 2) 格（深裙边只留给快照外真边界），
+        // 否则四块缺数据会围成箱形/十字框。所以这里的洞边最低点是 64 - min(SKIRT,2)。
+        float floor = 64 - Math.min(SKIRT, 2) + Y_OFF;
         float minY = Float.MAX_VALUE;
         for (int i = 0; i < r.verts; i++) {
             minY = Math.min(minY, r.y[i]);

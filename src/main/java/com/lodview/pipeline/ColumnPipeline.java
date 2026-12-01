@@ -141,7 +141,7 @@ public final class ColumnPipeline implements MeshBuilder {
 
         // 建到**堆**上：这里每 tick 会构建数块 tile，用 allocateDirect 会持续制造直缓垃圾
         // （DirectByteBuffer 只能等 GC 归还，堆很空时 GC 很少跑 ⇒ 站定不动也涨）。
-        // 上传时 GlRenderBackend 已经有“按 tile 复用的直接缓冲”，会拷一次（100KB memcpy 很便宜）。
+        // 上传时 GlRenderBackend 用**一块**复用的直缓暂存（1.3.7 起不再按 tile 常驻），拷贝很便宜。
         MESH_BYTES.addAndGet((long) quads * VERTS_PER_QUAD * VERTEX_BYTES);
         BUILDS.incrementAndGet();
         ByteBuffer out = ByteBuffer.allocate(quads * VERTS_PER_QUAD * VERTEX_BYTES)

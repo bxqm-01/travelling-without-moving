@@ -20,8 +20,21 @@ public final class GreedyCheck {
 
     public static void main(String[] args) {
         flat();
+        flatCell2();
         randomTerrain();
         System.out.println("GreedyCheck PASS");
+    }
+
+    /** 远层 cell=2：同一个 32×32 快照，合并后仍应是 1 个矩形，覆盖面积按 cell² 放大到 4096 格²。 */
+    private static void flatCell2() {
+        TileSnapshot s = snapshot((lx, lz) -> 64, (lx, lz) -> 0x6A9A3F);
+        int off = quadsOfCell(s, false, 2);
+        int on = quadsOfCell(s, true, 2);
+        expect(off == SIZE * SIZE, "cell2 off quads=" + off);
+        expect(on == 1, "cell2 on quads=" + on);
+        long area = areaOfCell(s, true, 2);
+        expect(area == (long) (SIZE * 2) * (SIZE * 2), "cell2 area=" + area);
+        System.out.printf("flat cell=2: off=%d on=%d area=%d%n", off, on, area);
     }
 
     private static void flat() {
@@ -75,14 +88,25 @@ public final class GreedyCheck {
     }
 
     private static int quadsOf(TileSnapshot s, boolean greedy) {
-        return build(s, greedy)[0];
+        return build(s, greedy, 1)[0];
+    }
+
+    private static int quadsOfCell(TileSnapshot s, boolean greedy, int cell) {
+        return build(s, greedy, cell)[0];
     }
 
     private static int[] build(TileSnapshot s, boolean greedy) {
+        return build(s, greedy, 1);
+    }
+
+    private static int[] build(TileSnapshot s, boolean greedy, int cell) {
         boolean old = MeshOptions.GREEDY_TOP;
         MeshOptions.GREEDY_TOP = greedy;
         try {
-            var mesh = new ColumnPipeline().build(s, MeshOptions.DEFAULT, null);
+            MeshOptions opts = new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(),
+                    MeshOptions.DEFAULT.skirtDepth(), MeshOptions.DEFAULT.walls(),
+                    MeshOptions.DEFAULT.lightMode());
+            var mesh = new ColumnPipeline().build(s, opts, null);
             return new int[]{mesh.vertexCount() / ColumnPipeline.VERTS_PER_QUAD};
         } finally {
             MeshOptions.GREEDY_TOP = old;
@@ -91,10 +115,17 @@ public final class GreedyCheck {
 
     /** 顶面覆盖面积（世界格数）：每个顶面四边形的 (x1-x0)*(z1-z0) 之和。 */
     private static long areaOf(TileSnapshot s, boolean greedy) {
+        return areaOfCell(s, greedy, 1);
+    }
+
+    private static long areaOfCell(TileSnapshot s, boolean greedy, int cell) {
         boolean old = MeshOptions.GREEDY_TOP;
         MeshOptions.GREEDY_TOP = greedy;
         try {
-            var mesh = new ColumnPipeline().build(s, MeshOptions.DEFAULT, null);
+            MeshOptions opts = new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(),
+                    MeshOptions.DEFAULT.skirtDepth(), MeshOptions.DEFAULT.walls(),
+                    MeshOptions.DEFAULT.lightMode());
+            var mesh = new ColumnPipeline().build(s, opts, null);
             ByteBuffer buf = mesh.data().order(ByteOrder.nativeOrder());
             int verts = mesh.vertexCount();
             long area = 0;
