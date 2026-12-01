@@ -56,3 +56,11 @@ GEN    LodGenQueue.dataAt    ─┘   (tier 守卫)      (快照)          (纯�
 | 白天岩浆像发光块 | `BlockColor.emissiveLight` 的环境光阈值 |
 | 层状/边缘空洞 | `MapLodStore` 边界口径、`LodTileFiller` 覆盖、`LodRuntime` 卸载半径 |
 | 改方块后 LOD 不跟随 | `LodSystem` 事件注册 → `LodRuntime.blockChanged` |
+
+
+## 1.3.x 变更
+
+- core/VertexLayout：12B 顶点编码（局部 x/z int16、y×20 int16、rgb24、packed light），**未接渲染**，见 docs/VERTEX-12B.md。
+- MeshOptions.GREEDY_TOP：顶面 2D 贪心合并开关，F7 运行时切换；几何键=(高度,rgb,alpha)。
+- GlRenderBackend：无 copies 常驻，单块 scratch 上传；扩容/紧凑用 glCopyBufferSubData。
+- LodGenQueue.RADIUS_CHUNKS=24：生成半径对齐 L1（768 格）。
