@@ -66,6 +66,16 @@ public final class ColumnPipeline implements MeshBuilder {
     public static final AtomicLong MESH_BYTES = new AtomicLong();
     public static final AtomicLong BUILDS = new AtomicLong();
 
+    /** 诊断计数：贪心路径的矩形数与被覆盖的列数（比值即合并率，1.0 = 完全没合并）。 */
+    public static final AtomicLong GREEDY_RECTS = new AtomicLong();
+    public static final AtomicLong GREEDY_CELLS = new AtomicLong();
+
+    /** 合并率 = 矩形数 / 覆盖列数；没跑过贪心时返回 -1。 */
+    public static double greedyRatio() {
+        long cells = GREEDY_CELLS.get();
+        return cells <= 0 ? -1.0 : (double) GREEDY_RECTS.get() / cells;
+    }
+
 
     /** 每顶点字节数：3×float + 4×ubyte。 */
     public static final int VERTEX_BYTES = 16;
@@ -273,6 +283,8 @@ public final class ColumnPipeline implements MeshBuilder {
                 }
                 int[] rect = greedyRect(states, heights, colors, alphas, used, lx, lz);
                 quads++;
+                GREEDY_RECTS.incrementAndGet();
+                GREEDY_CELLS.addAndGet((long) rect[2] * rect[3]);
                 if (walls) {
                     for (int zz = 0; zz < rect[3]; zz++) {
                         for (int xx = 0; xx < rect[2]; xx++) {

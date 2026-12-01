@@ -256,7 +256,8 @@ public final class LodRuntime {
                         + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
                         + "  boost=" + MeshOptions.LIGHT_BOOST
-                        + "  greedy=" + (MeshOptions.GREEDY_TOP ? "on" : "off"),
+                        + "  greedy=" + (MeshOptions.GREEDY_TOP ? "on" : "off")
+                        + "  merge=" + greedyPct(),
                 "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
                         + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                         + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),
@@ -269,8 +270,7 @@ public final class LodRuntime {
                         + " build=" + ColumnPipeline.BUILDS.get()
                         + "  direct=" + directMb()
         };
-        int y = g.guiHeight() - 8;
-        for (int i = lines.length - 1; i >= 0; i--) {
+        int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
             final String line = lines[i];
             final int w = mc.font.width(line);
             final int x = g.guiWidth() - 6 - w;
@@ -845,6 +845,15 @@ public final class LodRuntime {
     /** HUD 用的 MB 显示（一位小数）。 */
     private static String mb(int bytes) {
         return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
+    }
+
+    /** 贪心合并省下的顶面百分比（矩形数/覆盖列数）；没跑过贪心时显示 “-”。 */
+    private static String greedyPct() {
+        final double ratio = ColumnPipeline.greedyRatio();
+        if (ratio < 0) {
+            return "-";
+        }
+        return String.format(java.util.Locale.ROOT, "%.0f%%", (1.0 - ratio) * 100.0);
     }
 
     /** 当前 JVM 所有直接缓冲的已用字节（BufferPoolMXBean 求和），用于区分“我们的 arena”与“堆外垃圾”。 */
