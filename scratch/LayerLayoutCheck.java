@@ -11,7 +11,34 @@ public final class LayerLayoutCheck {
         chain();
         cells();
         coverage();
+        coords();
         System.out.println("LayerLayoutCheck PASS");
+    }
+
+    /** 世界 ↔ 层坐标：cell=1 必须与旧的 floorDiv(wx,32)、tx*32 完全一致；cell=2 覆盖 64 格。 */
+    private static void coords() {
+        // cell=1：与旧口径逐点一致（含负数，floorDiv 不是截断）
+        for (int x = -100; x <= 100; x++) {
+            expect(LayerLayout.tileOf(x, 1) == Math.floorDiv(x, 32), "tileOf cell1 " + x);
+            expect(LayerLayout.columnOf(x, 1) == Math.floorMod(x, 32), "columnOf cell1 " + x);
+        }
+        expect(LayerLayout.tileOrigin(0, 1) == 0, "origin0");
+        expect(LayerLayout.tileOrigin(-1, 1) == -32, "origin-1");
+        expect(LayerLayout.tileOrigin(2, 1) == 64, "origin2");
+
+        // cell=2：一个 tile 覆盖 64 格，一个列覆盖 2 格
+        expect(LayerLayout.tileBlocks(2) == 64, "tileBlocks cell2");
+        expect(LayerLayout.tileOf(63, 2) == 0, "63 → tile 0");
+        expect(LayerLayout.tileOf(64, 2) == 1, "64 → tile 1");
+        expect(LayerLayout.tileOf(-1, 2) == -1, "-1 → tile -1");
+        expect(LayerLayout.tileOrigin(1, 2) == 64, "origin cell2");
+        expect(LayerLayout.columnOf(0, 2) == 0, "col 0..1 → 0");
+        expect(LayerLayout.columnOf(1, 2) == 0, "col 0..1 → 0 (第二格)");
+        expect(LayerLayout.columnOf(2, 2) == 1, "col 2..3 → 1");
+        expect(LayerLayout.columnOf(-1, 2) == 31, "-1 归上一个 tile 的最后一列");
+
+        // 半径换算：24 tile × cell 2 = 1536 格
+        expect(LayerLayout.blocksOf(24, 2) == 1536, "blocksOf");
     }
 
     /** 层与层首尾相接，覆盖 0..16384，且 cell 单调增。 */

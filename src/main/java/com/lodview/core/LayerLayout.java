@@ -102,4 +102,38 @@ public final class LayerLayout {
         return "L" + l.index() + " cell=" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
                 + " (" + l.tileBlocks() + " 格/tile)";
     }
+
+    // ---------------------------------------------------------------- 世界 ↔ 层坐标
+    // 下面四个是纯函数：接 L3 时，取数（supplier）、缓存 key、剔除半径都改调它们，
+    // 不再各自写 tx*32 / floorDiv(wx,32)。
+
+    /** 该层的 tile 边长（方块）= 32 × cell。 */
+    public static int tileBlocks(int cell) {
+        return TILE_COLUMNS * Math.max(1, cell);
+    }
+
+    /** 世界方块坐标 → 该层的 tile 坐标（向下取整，含负数）。 */
+    public static int tileOf(int block, int cell) {
+        return Math.floorDiv(block, TILE_COLUMNS * Math.max(1, cell));
+    }
+
+    /** 该层某个 tile 的世界起点（方块）。 */
+    public static int tileOrigin(int tile, int cell) {
+        return tile * TILE_COLUMNS * Math.max(1, cell);
+    }
+
+    /**
+     * 世界方块坐标 → 该层 tile 内的列索引（0..31）。
+     * <p>一个“列”覆盖 {@code cell×cell} 方块，取包含该方块的那一列。
+     */
+    public static int columnOf(int block, int cell) {
+        final int c = Math.max(1, cell);
+        return Math.floorMod(Math.floorDiv(block, c), TILE_COLUMNS);
+    }
+
+    /** 以方块为单位的层半径（tile 数 × tile 边长）。 */
+    public static int blocksOf(int tiles, int cell) {
+        return tiles * TILE_COLUMNS * Math.max(1, cell);
+    }
+
 }
