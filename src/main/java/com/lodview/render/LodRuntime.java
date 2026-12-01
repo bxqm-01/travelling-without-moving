@@ -122,6 +122,7 @@ public final class LodRuntime {
     /** F12 洞取证节流。 */
     private int holeTick;
     private int tickCounter;
+    private int memTick;
     /** 只在第一次成功画出 tile 时打一行日志（P0 观测：确认 arena/平铺路径真的在跑）。 */
     private boolean firstDrawLogged;
     /** 上传失败只记一次日志（重试本身每 tick 都会发生）。 */
@@ -518,6 +519,17 @@ public final class LodRuntime {
                     store.stats().validColumns());
             rebuiltAcc = 0;
             emptyAcc = 0;
+        }
+        // 每 10 秒一行内存归因：站定不动时哪一项在涨，就是它。
+        if ((++memTick % 200) == 0) {
+            final Runtime r = Runtime.getRuntime();
+            LOG.info("[LodView] mem heap={}/{}MB direct={}MB arena={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
+                    (r.totalMemory() - r.freeMemory()) >> 20, r.maxMemory() >> 20, directMb(),
+                    backend.usedBytes() >> 20, backend.capacityBytes() >> 20,
+                    backend.copiesCount(), backend.copiesBytes() >> 20,
+                    store.stats().tiles(), building.size(), meshResults.size(), DIRTY_TILES.size(),
+                    LodCacheStore.loadedSize(),
+                    LodGenQueue.memStats(), RegionSampler.memStats());
         }
         if (debugHud && (++holeTick % 100 == 0) && Minecraft.getInstance().player != null) {
             final var p = Minecraft.getInstance().player.blockPosition();

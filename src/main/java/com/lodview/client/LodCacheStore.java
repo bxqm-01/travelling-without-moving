@@ -146,6 +146,11 @@ public final class LodCacheStore {
     }
 
     /** 客户端线程：取出读回的 tile（调用方负责写进 store）。 */
+    /** Diagnostic: number of decoded snapshots waiting for the client thread. */
+    public static int loadedSize() {
+        return LOADED.size();
+    }
+
     public static List<TileSnapshot> drainLoaded(int limit) {
         final List<TileSnapshot> out = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {

@@ -96,6 +96,11 @@ public final class RegionSampler {
         return MISSING.size();
     }
 
+    /** Diagnostic: one-line sizes of the sampler-side collections. */
+    public static String memStats() {
+        return "region=" + CACHE.size() + "/missing=" + MISSING.size() + "/pending=" + PENDING.size();
+    }
+
     static int pendingCount() {
         return PENDING.size();
     }

@@ -322,6 +322,20 @@ public final class GlRenderBackend implements RenderBackend {
     }
 
     /** 活数据字节（HUD 用来判断 used 里有多少是能收回的空洞）。 */
+    /** Diagnostic: retained per-tile direct copies (count). */
+    public int copiesCount() {
+        return copies.size();
+    }
+
+    /** Diagnostic: total capacity of the retained copies (bytes). */
+    public long copiesBytes() {
+        long n = 0;
+        for (ByteBuffer b : copies.values()) {
+            n += b.capacity();
+        }
+        return n;
+    }
+
     public long liveBytes() {
         return liveBytes;
     }
