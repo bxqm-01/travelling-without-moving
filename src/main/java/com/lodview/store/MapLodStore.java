@@ -36,6 +36,25 @@ public final class MapLodStore implements LodStore {
 
     private final ConcurrentHashMap<Long, Tile> tiles = new ConcurrentHashMap<>();
     private final List<TileListener> listeners = new CopyOnWriteArrayList<>();
+    /** 每列覆盖的方块边长；所有世界坐标 ↔ tile/列索引的换算都以它为准。 */
+    private final int cell;
+
+    /** L2 及以前的默认形态：一格一列。 */
+    public MapLodStore() {
+        this(1);
+    }
+
+    public MapLodStore(int cell) {
+        if (cell < 1) {
+            throw new IllegalArgumentException("cell 必须 >= 1，实际 " + cell);
+        }
+        this.cell = cell;
+    }
+
+    @Override
+    public int cell() {
+        return cell;
+    }
 
     /** tile 键：高 32 位 tx，低 32 位 tz。 */
     public static long key(int tx, int tz) {
@@ -61,9 +80,10 @@ public final class MapLodStore implements LodStore {
         final short h = (short) height;
         final byte l = (byte) (light & 0xFF);
         final byte s = (byte) state.ordinal();
-        final int tx = Math.floorDiv(wx, TILE_SIZE);
-        final int tz = Math.floorDiv(wz, TILE_SIZE);
-        final int idx = Math.floorMod(wz, TILE_SIZE) * TILE_SIZE + Math.floorMod(wx, TILE_SIZE);
+        final int blocks = tileBlocks();
+        final int tx = Math.floorDiv(wx, blocks);
+        final int tz = Math.floorDiv(wz, blocks);
+        final int idx = Math.floorMod(wz, blocks) / cell * TILE_SIZE + Math.floorMod(wx, blocks) / cell;
 
         Tile tile = tiles.get(key(tx, tz));
         if (tile == null) {
@@ -130,11 +150,12 @@ public final class MapLodStore implements LodStore {
 
     @Override
     public ColumnView column(int wx, int wz) {
-        final Tile tile = tiles.get(key(Math.floorDiv(wx, TILE_SIZE), Math.floorDiv(wz, TILE_SIZE)));
+        final int blocks = tileBlocks();
+        final Tile tile = tiles.get(key(Math.floorDiv(wx, blocks), Math.floorDiv(wz, blocks)));
         if (tile == null) {
             return ColumnView.NONE;
         }
-        final int idx = Math.floorMod(wz, TILE_SIZE) * TILE_SIZE + Math.floorMod(wx, TILE_SIZE);
+        final int idx = Math.floorMod(wz, blocks) / cell * TILE_SIZE + Math.floorMod(wx, blocks) / cell;
         synchronized (tile.lock) {
             final byte s = tile.state[idx];
             if (s == State.NONE.ordinal()) {

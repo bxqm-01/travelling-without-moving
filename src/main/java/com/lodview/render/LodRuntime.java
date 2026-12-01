@@ -403,8 +403,9 @@ public final class LodRuntime {
     private void tick(Minecraft mc) {
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
-        final int ctx = Math.floorDiv(px, LodStore.TILE_SIZE);
-        final int ctz = Math.floorDiv(pz, LodStore.TILE_SIZE);
+        final int tileBlocks = store.tileBlocks();
+        final int ctx = Math.floorDiv(px, tileBlocks);
+        final int ctz = Math.floorDiv(pz, tileBlocks);
         centerTile = MapLodStore.key(ctx, ctz);
 
         final int rd = Math.max(2, mc.options.getEffectiveRenderDistance());
@@ -444,11 +445,11 @@ public final class LodRuntime {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) < innerTiles) {
                     // 原版覆盖判定用圆形（欧氏）而不是方形：方形会在圆-方之间留出三角空带，
                     // 那条带既被我们挖空、又不在原版的实际渲染范围内。
-                    final int cx = (tx * LodStore.TILE_SIZE + LodStore.TILE_SIZE / 2);
-                    final int cz = (tz * LodStore.TILE_SIZE + LodStore.TILE_SIZE / 2);
+                    final int cx = (tx * tileBlocks + tileBlocks / 2);
+                    final int cz = (tz * tileBlocks + tileBlocks / 2);
                     final long ddx = cx - px;
                     final long ddz = cz - pz;
-                    if (ddx * ddx + ddz * ddz < (long) innerTiles * LodStore.TILE_SIZE * innerTiles * LodStore.TILE_SIZE) {
+                    if (ddx * ddx + ddz * ddz < (long) innerTiles * tileBlocks * innerTiles * tileBlocks) {
                         if (gate.hasBuilt(k)) {
                             gate.forget(k);
                             backend.dispose(tx, tz);
@@ -628,10 +629,13 @@ public final class LodRuntime {
         enqueueTile(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
     }
 
+    /** 方块事件在大类之外，拿不到 store 实例；由层在装配时写入（L2 默认 32）。 */
+    private static volatile int tileBlocksHint = LodStore.TILE_SIZE;
+
     /** 方块被破坏/放置/邻居更新 → 所在 tile 重读，让 LIVE 数据盖掉旧的 REGION/INTERP。 */
     public static void blockChanged(int wx, int wz) {
-        enqueueTile(MapLodStore.key(
-                Math.floorDiv(wx, LodStore.TILE_SIZE), Math.floorDiv(wz, LodStore.TILE_SIZE)));
+        final int tb = tileBlocksHint;
+        enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
     }
 
     /** 入队去重：同一 tile 在队列里只留一份，避免邻居互相重排导致无限乒乓。 */
@@ -870,21 +874,25 @@ public final class LodRuntime {
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads() {
         for (final TileSnapshot s : LodCacheStore.drainLoaded(4)) {
-            final int baseX = s.tx() * LodStore.TILE_SIZE;
-            final int baseZ = s.tz() * LodStore.TILE_SIZE;
+            final int cell = store.cell();
+            final int tb = store.tileBlocks();
+            final int baseX = s.tx() * tb;
+            final int baseZ = s.tz() * tb;
             boolean wrote = false;
             for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
                 for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
                     if (!s.present(lx, lz)) {
                         continue;
                     }
+                    final int wx = baseX + lx * cell;
+                    final int wz = baseZ + lz * cell;
                     // 只填“还没有数据”的列。缓存是上一局的 GEN，同优先级；
                     // 若直接覆盖，会把本局刚抽到的新 GEN 顶回旧地形。
-                    final var cur = store.column(baseX + lx, baseZ + lz);
+                    final var cur = store.column(wx, wz);
                     if (cur != null && cur.present()) {
                         continue;
                     }
-                    store.setColumn(baseX + lx, baseZ + lz, s.heightAt(lx, lz),
+                    store.setColumn(wx, wz, s.heightAt(lx, lz),
                             s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN);
                     wrote = true;
                 }

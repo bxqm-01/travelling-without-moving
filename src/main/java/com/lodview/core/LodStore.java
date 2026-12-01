@@ -13,7 +13,16 @@ package com.lodview.core;
  */
 public interface LodStore extends AutoCloseable {
 
+    /** 每 tile 的列数（列 = cell×cell 个方块）。与 cell 相乘才是 tile 的方块边长。 */
     int TILE_SIZE = 32;
+
+    /** 每列覆盖的方块边长；L2 为 1，L3 起为 2/4/…。 */
+    int cell();
+
+    /** 一个 tile 的方块边长 = {@link #TILE_SIZE} × {@link #cell()}。 */
+    default int tileBlocks() {
+        return TILE_SIZE * cell();
+    }
 
     /** 单列读取（供数据源/测试用，渲染线程不应逐列调用）。 */
     ColumnView column(int wx, int wz);

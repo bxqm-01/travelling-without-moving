@@ -47,6 +47,9 @@ public final class LodTileFiller {
     private final MapLodStore store;
     private final ColumnSupplier supplier;
     private final int interpPasses;
+    /** 每列覆盖的方块边长与 tile 方块边长，取自 store（cell=1 时与原行为一致）。 */
+    private final int cell;
+    private final int tileBlocks;
     /** tile 状态位：一个 tile 只留一条记录，取代原来 filled/covered 两个集合。 */
     private static final int FILLED = 1;
     private static final int COVERED = 2;
@@ -76,6 +79,8 @@ public final class LodTileFiller {
     public LodTileFiller(LodStore store, ColumnSupplier supplier, int interpPasses) {
         this.store = requireWritable(store);
         this.supplier = Objects.requireNonNull(supplier, "supplier");
+        this.cell = this.store.cell();
+        this.tileBlocks = this.store.tileBlocks();
         if (interpPasses < 1) {
             throw new IllegalArgumentException("interpPasses 必须 >= 1，实际 " + interpPasses);
         }
@@ -102,8 +107,8 @@ public final class LodTileFiller {
      * @return 实际写入 store 的列数（supplier 命中的 present 列 + 补出来的 INTERP 列）
      */
     public int fillTile(int tx, int tz) {
-        final int baseX = tx * SIZE;
-        final int baseZ = tz * SIZE;
+        final int baseX = tx * tileBlocks;
+        final int baseZ = tz * tileBlocks;
         final long tk = key(tx, tz);
 
         // 真实数据已铺满：任何更低来源都改进不了它，直接记“已覆盖”并返回。
@@ -118,9 +123,10 @@ public final class LodTileFiller {
 
         // 第一遍：supplier 有数据的列直接落库，同时在本地数组里留下“谁 present”
         for (int lz = 0; lz < SIZE; lz++) {
-            final int wz = baseZ + lz;
+            final int wz = baseZ + lz * cell;
             for (int lx = 0; lx < SIZE; lx++) {
-                final ColumnView view = supplier.column(baseX + lx, wz);
+                final int wx = baseX + lx * cell;
+                final ColumnView view = supplier.column(wx, wz);
                 if (view == null || !view.present()) {
                     continue;
                 }
@@ -130,7 +136,7 @@ public final class LodTileFiller {
                 rgbs[idx] = view.rgb();
                 lights[idx] = (byte) (view.light() & 0xFF);
                 // 只有真正变化（来源升级或数值变化）才计入 written：同值重写不再当成功。
-                if (store.setColumn(baseX + lx, wz, view.height(), view.rgb(),
+                if (store.setColumn(wx, wz, view.height(), view.rgb(),
                         view.light() & 0xFF, view.state())) {
                     written++;
                 }
@@ -158,7 +164,7 @@ public final class LodTileFiller {
                         final int nz = lz + DIR_Z[dir];
                         if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) {
                             // 跨 tile 借邻居：边列不再一律 NONE（否则邻 tile 会把它当空洞画裙边）。
-                            final ColumnView adj = store.column(baseX + nx, baseZ + nz);
+                            final ColumnView adj = store.column(baseX + nx * cell, baseZ + nz * cell);
                             if (adj == null || !adj.present()) {
                                 continue;
                             }
@@ -210,7 +216,8 @@ public final class LodTileFiller {
                 heights[idx] = (short) height;
                 rgbs[idx] = rgb;
                 lights[idx] = (byte) light;
-                if (store.setColumn(baseX + idx % SIZE, baseZ + idx / SIZE, height, rgb, light, State.INTERP)) {
+                if (store.setColumn(baseX + (idx % SIZE) * cell, baseZ + (idx / SIZE) * cell,
+                        height, rgb, light, State.INTERP)) {
                     written++;
                 }
             }
