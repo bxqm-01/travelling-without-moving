@@ -39,8 +39,11 @@ public final class LodGenQueue {
 
     public static boolean ENABLED = true;
 
-    private static final int RADIUS_CHUNKS = 64;
-    private static final double PRUNE_RADIUS = RADIUS_CHUNKS * 1.4;
+    // 生成半径必须与 L1 实际覆盖范围对齐：tile 半径 = min(24, rd+2) tile × 32 = 最多 768 格 = 24 区块。
+    // 之前这里是 64（1024 格），超出的 24–64 环永远没有 tile 去消费，prune 又按 1.4 倍留着，
+    // 表现就是“站定不动 gen 还在涨”。
+    private static final int RADIUS_CHUNKS = 24;
+    private static final double PRUNE_RADIUS = RADIUS_CHUNKS * 1.3;
     private static final int REFILL_CAP = 8192;
     private static final int MAX_INFLIGHT = 24;
     private static final long MIN_INTERVAL_MS = 5L;
