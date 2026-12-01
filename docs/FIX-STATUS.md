@@ -151,3 +151,13 @@
 - fillSome 异常撤销 FILLED 标记，避免半套数据挂到本局结束。
 
 离线：九份 scratch 检查全 PASS。
+
+## 1.3.7 – 1.3.11（内存改造三步）
+
+- **1.3.7** 删 copies 每 tile 常驻直缓（约 240MB），上传改单块 256KB 复用暂存；扩容/紧凑重排改 glCopyBufferSubData 从旧 VBO 搬（槽偏移不变）。读数 copies= 应≈0���
+- **1.3.8** RADIUS_CHUNKS 64→24、PRUNE_RADIUS 1.3×：生成半径对齐 L1 覆盖（24 tile × 32 = 768 格），消除"站定仍持续生成"的空转环。
+- **1.3.9** 顶面 2D 贪心合并（MeshOptions.GREEDY_TOP，默认关）；GreedyCheck：平坦 1024→1、起伏 1814→1109（1.64×），顶面覆盖面积前后均 1024 格（cell=2 时 4096）。
+- **1.3.10** F7 运行时切换贪心（key.lodview.greedy），HUD 加 greedy=on/off，切换时 gate.clear() 全量重建。
+- **1.3.11** 12B 顶点编码层 core/VertexLayout + VertexPackCheck（2 万随机+边界值往返全等）；渲染接线未做，见 docs/VERTEX-12B.md。
+- 检查：17 份 scratch 全绿（含修掉 PipelineCheck 的 V3 裙边断言、StoreCheck 的 tier 守卫断言）。
+- 待实机：①② 的 copies=/gen= 读数；F7 开启后的接缝/色差；12B 接线。
