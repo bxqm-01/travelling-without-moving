@@ -255,7 +255,8 @@ public final class LodRuntime {
                 "TWM " + (LodRuntime.enabled ? "on" : "off")
                         + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                        + "  boost=" + MeshOptions.LIGHT_BOOST,
+                        + "  boost=" + MeshOptions.LIGHT_BOOST
+                        + "  greedy=" + (MeshOptions.GREEDY_TOP ? "on" : "off"),
                 "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
                         + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                         + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),
@@ -299,6 +300,19 @@ public final class LodRuntime {
             rt.gate.clear();
         }
         LOG.info("[LodView] light boost = {}", next);
+    }
+
+    /**
+     * F7：切换顶面贪心合并（默认关）。只改几何、不改数据；清一次重建闸门，
+     * 让所有 tile 在接下来几 tick 内按新几何重建。用于实机对比接缝/色差。
+     */
+    public static void toggleGreedyTop() {
+        MeshOptions.GREEDY_TOP = !MeshOptions.GREEDY_TOP;
+        final LodRuntime rt = instance;
+        if (rt != null) {
+            rt.gate.clear();
+        }
+        LOG.info("[LodView] greedy top = {}", MeshOptions.GREEDY_TOP);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
