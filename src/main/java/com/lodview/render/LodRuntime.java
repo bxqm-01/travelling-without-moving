@@ -13,6 +13,7 @@ import com.lodview.client.LodSystem;
 import com.lodview.client.RegionSampler;
 import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
+import com.lodview.core.LayerLayout;
 import com.lodview.core.LodStats;
 import com.lodview.core.LodStore;
 import com.lodview.core.Mesh;
@@ -257,7 +258,9 @@ public final class LodRuntime {
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
                         + "  boost=" + MeshOptions.LIGHT_BOOST
                         + "  greedy=" + (MeshOptions.GREEDY_TOP ? "on" : "off")
-                        + "  merge=" + greedyPct(),
+                        + "  merge=" + greedyPct()
+                        + "  layer=L" + LayerLayout.active()[0].index()
+                        + "/" + LayerLayout.active()[0].endBlocks(),
                 "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
                         + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                         + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),

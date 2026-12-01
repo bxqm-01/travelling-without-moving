@@ -1,0 +1,105 @@
+package com.lodview.core;
+
+/**
+ * 层表：每一层的“几何粒度”与“覆盖范围”。
+ *
+ * <p>命名沿用用户口径：<b>L2</b> = 现在这圈 768 格、cell=1 的方形环（与星空圆形区域相接）；
+ * <b>L3</b> 及以后才是往外扩的层。本类只声明层与换算，不建 tile、不改半径——
+ * 目的是把“多粒度层”这件事先固定成数据，后续接 L3 时不用再改常数。
+ *
+ * <p>约定：
+ * <ul>
+ *   <li>{@code cell} = 一个采样格覆盖的方块边长；tile 边长 = {@link #TILE_COLUMNS} × cell。</li>
+ *   <li>{@code startBlocks}/{@code endBlocks} = 该层覆盖的半径区间（切比雪夫，格）。</li>
+ *   <li>层与层首尾相接：上一层的 endBlocks == 下一层的 startBlocks。</li>
+ * </ul>
+ */
+public final class LayerLayout {
+
+    /** 每 tile 的列数（32×32），与 {@code LodStore.TILE_SIZE} 一致。 */
+    public static final int TILE_COLUMNS = 32;
+
+    /** 一层：序号、格边长、覆盖区间（方块）。 */
+    public record Layer(int index, int cell, int startBlocks, int endBlocks) {
+        /** tile 边长（方块）。 */
+        public int tileBlocks() {
+            return TILE_COLUMNS * cell;
+        }
+
+        /** 这一层的 tile 数（按半径向上取整后的方形环，仅用于容量估算）。 */
+        public int tilesPerSide() {
+            return Math.max(1, (endBlocks + tileBlocks() - 1) / tileBlocks());
+        }
+    }
+
+    /**
+     * 当前声明的层表。L2 是唯一实际启用的层（cell=1，0–768）；
+     * L3 只是占位（cell=2，768–2048），接线时才启用，避免“声明了却没数据”的假象。
+     */
+    private static final Layer[] DECLARED = {
+            new Layer(2, 1, 0, 768),
+            new Layer(3, 2, 768, 2048),
+            new Layer(4, 4, 2048, 4096),
+            new Layer(5, 8, 4096, 8192),
+            new Layer(6, 16, 8192, 16384),
+    };
+
+    private LayerLayout() {
+    }
+
+    /** 全部声明层（含未启用的占位层）。 */
+    public static Layer[] declared() {
+        return DECLARED.clone();
+    }
+
+    /** 当前实际启用的层（L2）。接 L3 时在这里加，别处不用改。 */
+    public static Layer[] active() {
+        return new Layer[]{DECLARED[0]};
+    }
+
+    /** 按格边长找已声明的层；没有则 null。 */
+    public static Layer byCell(int cell) {
+        for (Layer l : DECLARED) {
+            if (l.cell() == cell) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    /** 覆盖某个半径（方块）需要哪一层：返回 endBlocks >= blocks 的第一个已声明层。 */
+    public static Layer forRadius(int blocks) {
+        for (Layer l : DECLARED) {
+            if (blocks <= l.endBlocks()) {
+                return l;
+            }
+        }
+        return DECLARED[DECLARED.length - 1];
+    }
+
+    /**
+     * 外层 tile 是否整块落在内层覆盖圆内（切比雪夫近似）。
+     *
+     * <p>用 tile 的四个角判定，全部满足 {@code |x| <= innerRadius && |z| <= innerRadius} 才算“被包住”。
+     * 只包住一部分的 tile 仍然要建——那正是层间过渡带。
+     *
+     * @param cell        外层格边长
+     * @param tx,tz       外层 tile 坐标（tile 单位）
+     * @param innerRadius 内层覆盖半径（方块）
+     */
+    public static boolean coveredByInner(int cell, int tx, int tz, int innerRadius) {
+        final int size = TILE_COLUMNS * cell;
+        final int x0 = tx * size;
+        final int z0 = tz * size;
+        final int x1 = x0 + size;
+        final int z1 = z0 + size;
+        return Math.abs(x0) <= innerRadius && Math.abs(x1) <= innerRadius
+                && Math.abs(z0) <= innerRadius && Math.abs(z1) <= innerRadius;
+    }
+
+    /** 人类可读的一行（HUD/日志用）。 */
+    public static String describe(Layer l) {
+        return "L" + l.index() + " cell=" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
+                + " (" + l.tileBlocks() + " 格/tile)";
+    }
+}

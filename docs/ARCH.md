@@ -64,3 +64,5 @@ GEN    LodGenQueue.dataAt    ─┘   (tier 守卫)      (快照)          (纯�
 - MeshOptions.GREEDY_TOP：顶面 2D 贪心合并开关，F7 运行时切换；几何键=(高度,rgb,alpha)。
 - GlRenderBackend：无 copies 常驻，单块 scratch 上传；扩容/紧凑用 glCopyBufferSubData。
 - LodGenQueue.RADIUS_CHUNKS=24：生成半径对齐 L1（768 格）。
+
+- core/LayerLayout：层表（L2 = 当前 768 格 cell1；L3 cell2 768–2048 占位）+ coveredByInner() 让位判定；HUD 显示 layer=L2/768。
