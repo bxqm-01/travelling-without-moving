@@ -1,8 +1,15 @@
 package com.lodview.core;
 
-/** 网格生成参数：采样步长、抬升、裙边、是否画墙、光照模式。 */
+/**
+ * 网格生成参数：采样步长、抬升、裙边、是否画墙、光照模式、天光补偿与贪心顶面。
+ *
+ * <p>这些值全部是<b>入参</b>，不在构建过程里读静态状态：同一快照 + 同一 options 必须得到
+ * 同一份顶点字节（离线对比见 {@code scratch/MeshHash}）。运行时的可调项（F7 亮度、F6 贪心）
+ * 保存在 {@code LodRuntime}，每 tick 构造一次 options 传进来。
+ */
 public record MeshOptions(int cell, float yOffset, int skirtDepth,
-                          boolean walls, LightMode lightMode) {
+                          boolean walls, LightMode lightMode,
+                          int lightBoost, boolean greedyTop) {
 
     public enum LightMode {
         /** 顶点色 × lightmap：顶点 alpha 携带 packed light（{@code block<<4 | sky}），由 shader 查光照贴图。 */
@@ -23,20 +30,9 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
      * <p>{@code skirtDepth = 24}：旧 L3 调 {@code ColumnMesher.emit(..., 1, Y_OFFSET, 24)}
      * （{@code FarTiers} 的 8 是给 4/8 格粗采样的 T2/T3 用的，v2 目前只建 cell=1）。
      */
+    /** 采样列默认天光补偿级数（F7 循环 0/2/4/6 的起点）。 */
+    public static final int DEFAULT_LIGHT_BOOST = 2;
+
     public static final MeshOptions DEFAULT =
-            new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP);
-
-    /**
-     * 采样列（GEN/GEN2/INTERP）的天光补偿级数。这些列没有真实光照，夜里远景整片发黑，
-     * 玩家找不到村庄/岩浆这类亮点；这里只抬天光、不动方块光，真实来源（LIVE/REGION）不受影响。
-     * 由 F11 循环切换（0/2/4/6），不需要重启。
-     */
-    public static volatile int LIGHT_BOOST = 2;
-
-    /**
-     * 2D 贪心合并顶面（默认关的实验开关）：同高、同色、同光照的相邻顶面合成一个矩形。
-     * <p>只影响顶面，墙面仍逐列生成，所以不改变接缝规则。几何层面的改动，需实机确认无接缝后
-     * 才考虑默认开启；离线对比见 {@code scratch/GreedyCheck}。
-     */
-    public static volatile boolean GREEDY_TOP = false;
+            new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP, DEFAULT_LIGHT_BOOST, false);
 }

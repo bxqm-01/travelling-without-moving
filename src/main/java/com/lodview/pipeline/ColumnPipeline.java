@@ -119,8 +119,9 @@ public final class ColumnPipeline implements MeshBuilder {
         final byte[] lights = snapshot.light();
         final byte[] states = snapshot.state();
         final boolean lightmap = options.lightMode() == MeshOptions.LightMode.LIGHTMAP;
+        final int boost = Math.max(0, options.lightBoost());
 
-        if (MeshOptions.GREEDY_TOP) {
+        if (options.greedyTop()) {
             return buildGreedy(snapshot, options, borders);
         }
 
@@ -170,11 +171,11 @@ public final class ColumnPipeline implements MeshBuilder {
                 // LIGHTMAP：逐列真实 packed light；FLAT：保持旧行为（alpha=255，不查 lightmap）。
                 int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
                 // 采样列没有真实光照：给天光加几级，夜里远景才看得见；真实来源不动。
-                if (lightmap && MeshOptions.LIGHT_BOOST > 0) {
+                if (lightmap && boost > 0) {
                     final State st = State.byOrdinal(states[idx]);
                     if (st != State.LIVE && st != State.REGION) {
                         final int blk = (alpha >> 4) & 0xF;
-                        final int sky = Math.min(15, (alpha & 0xF) + MeshOptions.LIGHT_BOOST);
+                        final int sky = Math.min(15, (alpha & 0xF) + boost);
                         alpha = (blk << 4) | sky;
                     }
                 }
@@ -253,7 +254,7 @@ public final class ColumnPipeline implements MeshBuilder {
      * 邻居不低于本列 → 不画（那面墙归更高的邻居列）。
      */
     /**
-     * 顶面贪心合并版（实验，{@link MeshOptions#GREEDY_TOP} 开关）。
+     * 顶面贪心合并版（实验，{@link MeshOptions#greedyTop()} 开关）。
      * <p>键 = (高度, rgb, alpha)。只合并顶面；墙仍逐列判、逐列发。两遍扫描保证缓冲一次分配。
      */
     private static Mesh buildGreedy(TileSnapshot snapshot, MeshOptions options, BorderHeights borders) {
@@ -269,7 +270,7 @@ public final class ColumnPipeline implements MeshBuilder {
 
         final int[] alphas = new int[SIZE * SIZE];
         for (int i = 0; i < alphas.length; i++) {
-            alphas[i] = states[i] == NONE ? 0xFF : alphaOf(states, lights, i, lightmap);
+            alphas[i] = states[i] == NONE ? 0xFF : alphaOf(states, lights, i, lightmap, options.lightBoost());
         }
 
         // 第一遍：数（矩形 + 墙）。
@@ -438,13 +439,13 @@ public final class ColumnPipeline implements MeshBuilder {
     }
 
     /** 与逐列路径同一口径的顶点 alpha（packed light + 采样列天光补偿）。 */
-    private static int alphaOf(byte[] states, byte[] lights, int idx, boolean lightmap) {
+    private static int alphaOf(byte[] states, byte[] lights, int idx, boolean lightmap, int boost) {
         int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
-        if (lightmap && MeshOptions.LIGHT_BOOST > 0) {
+        if (lightmap && boost > 0) {
             State st = State.byOrdinal(states[idx]);
             if (st != State.LIVE && st != State.REGION) {
                 int blk = (alpha >> 4) & 0xF;
-                int sky = Math.min(15, (alpha & 0xF) + MeshOptions.LIGHT_BOOST);
+                int sky = Math.min(15, (alpha & 0xF) + boost);
                 alpha = (blk << 4) | sky;
             }
         }

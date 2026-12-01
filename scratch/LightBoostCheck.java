@@ -23,7 +23,7 @@ public final class LightBoostCheck {
     }
 
     private static int alphaOf(State state, int sky, int boost) {
-        MeshOptions.LIGHT_BOOST = boost;
+        MeshOptions opts = new MeshOptions(1, -0.05f, 24, true, MeshOptions.LightMode.LIGHTMAP, boost, false);
         short[] heights = new short[32 * 32];
         int[] rgb = new int[32 * 32];
         byte[] light = new byte[32 * 32];
@@ -36,7 +36,7 @@ public final class LightBoostCheck {
         }
         TileSnapshot snap = new TileSnapshot(0, 0, 1, heights.length, heights, rgb, light, states);
         BorderHeights b = (lx, lz) -> 64;
-        Mesh mesh = new ColumnPipeline().build(snap, MeshOptions.DEFAULT, b);
+        Mesh mesh = new ColumnPipeline().build(snap, opts, b);
         return mesh.data().get(15) & 0xFF;
     }
 

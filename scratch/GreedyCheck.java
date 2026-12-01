@@ -100,17 +100,15 @@ public final class GreedyCheck {
     }
 
     private static int[] build(TileSnapshot s, boolean greedy, int cell) {
-        boolean old = MeshOptions.GREEDY_TOP;
-        MeshOptions.GREEDY_TOP = greedy;
-        try {
-            MeshOptions opts = new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(),
-                    MeshOptions.DEFAULT.skirtDepth(), MeshOptions.DEFAULT.walls(),
-                    MeshOptions.DEFAULT.lightMode());
-            var mesh = new ColumnPipeline().build(s, opts, null);
-            return new int[]{mesh.vertexCount() / ColumnPipeline.VERTS_PER_QUAD};
-        } finally {
-            MeshOptions.GREEDY_TOP = old;
-        }
+        MeshOptions opts = opts(cell, greedy);
+        var mesh = new ColumnPipeline().build(s, opts, null);
+        return new int[]{mesh.vertexCount() / ColumnPipeline.VERTS_PER_QUAD};
+    }
+
+    private static MeshOptions opts(int cell, boolean greedy) {
+        return new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(), MeshOptions.DEFAULT.skirtDepth(),
+                MeshOptions.DEFAULT.walls(), MeshOptions.DEFAULT.lightMode(),
+                MeshOptions.DEFAULT_LIGHT_BOOST, greedy);
     }
 
     /** 顶面覆盖面积（世界格数）：每个顶面四边形的 (x1-x0)*(z1-z0) 之和。 */
@@ -119,35 +117,27 @@ public final class GreedyCheck {
     }
 
     private static long areaOfCell(TileSnapshot s, boolean greedy, int cell) {
-        boolean old = MeshOptions.GREEDY_TOP;
-        MeshOptions.GREEDY_TOP = greedy;
-        try {
-            MeshOptions opts = new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(),
-                    MeshOptions.DEFAULT.skirtDepth(), MeshOptions.DEFAULT.walls(),
-                    MeshOptions.DEFAULT.lightMode());
-            var mesh = new ColumnPipeline().build(s, opts, null);
-            ByteBuffer buf = mesh.data().order(ByteOrder.nativeOrder());
-            int verts = mesh.vertexCount();
-            long area = 0;
-            // 每 6 顶点 = 1 四边形；顶面在同一 y，墙面 y 不同，这里只统计 v0/v2 y 相等的顶面
-            for (int q = 0; q + 5 < verts; q += 6) {
-                int base = q * 16;
-                float y0 = buf.getFloat(base + 4);
-                int base2 = (q + 2) * 16;
-                float y2 = buf.getFloat(base2 + 4);
-                if (Math.abs(y0 - y2) > 1e-4f) {
-                    continue;
-                }
-                float x0 = buf.getFloat(base);
-                float z0 = buf.getFloat(base + 8);
-                float x1 = buf.getFloat(base2);
-                float z1 = buf.getFloat(base2 + 8);
-                area += Math.round(Math.abs(x1 - x0) * Math.abs(z1 - z0));
+        MeshOptions opts = opts(cell, greedy);
+        var mesh = new ColumnPipeline().build(s, opts, null);
+        ByteBuffer buf = mesh.data().order(ByteOrder.nativeOrder());
+        int verts = mesh.vertexCount();
+        long area = 0;
+        // 每 6 顶点 = 1 四边形；顶面在同一 y，墙面 y 不同，这里只统计 v0/v2 y 相等的顶面
+        for (int q = 0; q + 5 < verts; q += 6) {
+            int base = q * 16;
+            float y0 = buf.getFloat(base + 4);
+            int base2 = (q + 2) * 16;
+            float y2 = buf.getFloat(base2 + 4);
+            if (Math.abs(y0 - y2) > 1e-4f) {
+                continue;
             }
-            return area;
-        } finally {
-            MeshOptions.GREEDY_TOP = old;
+            float x0 = buf.getFloat(base);
+            float z0 = buf.getFloat(base + 8);
+            float x1 = buf.getFloat(base2);
+            float z1 = buf.getFloat(base2 + 8);
+            area += Math.round(Math.abs(x1 - x0) * Math.abs(z1 - z0));
         }
+        return area;
     }
 
     private static void expect(boolean ok, String msg) {

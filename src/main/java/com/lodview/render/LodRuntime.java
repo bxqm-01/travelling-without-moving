@@ -82,7 +82,16 @@ public final class LodRuntime {
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
 
+    /** 运行时可调项（F7 亮度、F6 贪心）：不进 MeshOptions，只作为构建入参。 */
+    private static volatile int lightBoost = MeshOptions.DEFAULT_LIGHT_BOOST;
+    private static volatile boolean greedyTop;
+
     private final MapLodStore store = new MapLodStore();
+    /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 + 两个可调项。 */
+    private MeshOptions meshOptions() {
+        return new MeshOptions(store.cell(), -0.05f, 24, true,
+                MeshOptions.LightMode.LIGHTMAP, lightBoost, greedyTop);
+    }
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend = new GlRenderBackend();
     /** 每 tick 最多提交多少个 tile 去构建（异步后限额按“提交”算，不再卡上传）。 */
@@ -256,8 +265,8 @@ public final class LodRuntime {
                 "TWM " + (LodRuntime.enabled ? "on" : "off")
                         + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                        + "  boost=" + MeshOptions.LIGHT_BOOST
-                        + "  greedy=" + (MeshOptions.GREEDY_TOP ? "on" : "off")
+                        + "  boost=" + lightBoost
+                        + "  greedy=" + (greedyTop ? "on" : "off")
                         + "  merge=" + greedyPct()
                         + "  layer=L" + LayerLayout.active()[0].index()
                         + "/" + LayerLayout.active()[0].endBlocks(),
@@ -292,12 +301,12 @@ public final class LodRuntime {
         final int[] steps = {0, 2, 4, 6};
         int next = steps[0];
         for (int i = 0; i < steps.length; i++) {
-            if (steps[i] == MeshOptions.LIGHT_BOOST) {
+            if (steps[i] == lightBoost) {
                 next = steps[(i + 1) % steps.length];
                 break;
             }
         }
-        MeshOptions.LIGHT_BOOST = next;
+        lightBoost = next;
         final LodRuntime rt = instance;
         if (rt != null) {
             rt.gate.clear();
@@ -310,12 +319,12 @@ public final class LodRuntime {
      * 让所有 tile 在接下来几 tick 内按新几何重建。用于实机对比接缝/色差。
      */
     public static void toggleGreedyTop() {
-        MeshOptions.GREEDY_TOP = !MeshOptions.GREEDY_TOP;
+        greedyTop = !greedyTop;
         final LodRuntime rt = instance;
         if (rt != null) {
             rt.gate.clear();
         }
-        LOG.info("[LodView] greedy top = {}", MeshOptions.GREEDY_TOP);
+        LOG.info("[LodView] greedy top = {}", greedyTop);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -503,7 +512,7 @@ public final class LodRuntime {
                 meshPool.execute(() -> {
                     Mesh built = null;
                     try {
-                        built = pipeline.build(snap, MeshOptions.DEFAULT, borders);
+                        built = pipeline.build(snap, meshOptions(), borders);
                     } catch (Throwable t) {
                         LOG.error("[LodView] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
                     }
