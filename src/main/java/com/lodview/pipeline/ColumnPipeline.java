@@ -110,6 +110,10 @@ public final class ColumnPipeline implements MeshBuilder {
         final byte[] states = snapshot.state();
         final boolean lightmap = options.lightMode() == MeshOptions.LightMode.LIGHTMAP;
 
+        if (MeshOptions.GREEDY_TOP) {
+            return buildGreedy(snapshot, options, borders);
+        }
+
         // 第一遍：数四边形。两遍法保证输出缓冲一次分配到位、长度正好，
         // 不在上传路径上做扩容/拷贝。
         int quads = 0;
@@ -238,6 +242,203 @@ public final class ColumnPipeline implements MeshBuilder {
      * 无数据走裙边），没有就视为未知不画；快照内 NONE → 裙边；
      * 邻居不低于本列 → 不画（那面墙归更高的邻居列）。
      */
+    /**
+     * 顶面贪心合并版（实验，{@link MeshOptions#GREEDY_TOP} 开关）。
+     * <p>键 = (高度, rgb, alpha)。只合并顶面；墙仍逐列判、逐列发。两遍扫描保证缓冲一次分配。
+     */
+    private static Mesh buildGreedy(TileSnapshot snapshot, MeshOptions options, BorderHeights borders) {
+        final short[] heights = snapshot.heights();
+        final int[] colors = snapshot.rgb();
+        final byte[] lights = snapshot.light();
+        final byte[] states = snapshot.state();
+        final boolean lightmap = options.lightMode() == MeshOptions.LightMode.LIGHTMAP;
+        final int cell = Math.max(1, options.cell());
+        final float yOffset = Float.isFinite(options.yOffset()) ? options.yOffset() : 0f;
+        final int skirt = Math.max(0, options.skirtDepth());
+        final boolean walls = options.walls();
+
+        final int[] alphas = new int[SIZE * SIZE];
+        for (int i = 0; i < alphas.length; i++) {
+            alphas[i] = states[i] == NONE ? 0xFF : alphaOf(states, lights, i, lightmap);
+        }
+
+        // 第一遍：数（矩形 + 墙）。
+        int quads = 0;
+        boolean[] used = new boolean[SIZE * SIZE];
+        for (int lz = 0; lz < SIZE; lz++) {
+            for (int lx = 0; lx < SIZE; lx++) {
+                int idx = lz * SIZE + lx;
+                if (states[idx] == NONE || used[idx]) {
+                    continue;
+                }
+                int[] rect = greedyRect(states, heights, colors, alphas, used, lx, lz);
+                quads++;
+                if (walls) {
+                    for (int zz = 0; zz < rect[3]; zz++) {
+                        for (int xx = 0; xx < rect[2]; xx++) {
+                            int ci = (lz + zz) * SIZE + lx + xx;
+                            int hc = heights[ci];
+                            for (int d = 0; d < 4; d++) {
+                                if (!Float.isNaN(wallBottom(states, heights, lx + xx, lz + zz, d, hc, skirt, yOffset, borders))) {
+                                    quads++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (quads == 0) {
+            return empty(snapshot);
+        }
+
+        MESH_BYTES.addAndGet((long) quads * VERTS_PER_QUAD * VERTEX_BYTES);
+        BUILDS.incrementAndGet();
+        ByteBuffer out = ByteBuffer.allocate(quads * VERTS_PER_QUAD * VERTEX_BYTES)
+                .order(ByteOrder.nativeOrder());
+
+        // 第二遍：写。矩形先于墙，和逐列版保持同样的“顶面在前”顺序。
+        used = new boolean[SIZE * SIZE];
+        for (int lz = 0; lz < SIZE; lz++) {
+            for (int lx = 0; lx < SIZE; lx++) {
+                int idx = lz * SIZE + lx;
+                if (states[idx] == NONE || used[idx]) {
+                    continue;
+                }
+                int[] rect = greedyRect(states, heights, colors, alphas, used, lx, lz);
+                int w = rect[2];
+                int depth = rect[3];
+                float x0 = (float) (((long) snapshot.tx() * SIZE + lx) * cell);
+                float z0 = (float) (((long) snapshot.tz() * SIZE + lz) * cell);
+                float x1 = (float) (((long) snapshot.tx() * SIZE + lx + w) * cell);
+                float z1 = (float) (((long) snapshot.tz() * SIZE + lz + depth) * cell);
+                float y = heights[idx] + yOffset;
+                int rgb = colors[idx] & 0x00FFFFFF;
+                int alpha = alphas[idx];
+                put(out, x0, y, z0, rgb, alpha);
+                put(out, x0, y, z1, rgb, alpha);
+                put(out, x1, y, z1, rgb, alpha);
+                put(out, x0, y, z0, rgb, alpha);
+                put(out, x1, y, z1, rgb, alpha);
+                put(out, x1, y, z0, rgb, alpha);
+
+                if (!walls) {
+                    continue;
+                }
+                for (int zz = 0; zz < depth; zz++) {
+                    for (int xx = 0; xx < w; xx++) {
+                        int ci = (lz + zz) * SIZE + lx + xx;
+                        int h = heights[ci];
+                        int crgb = colors[ci] & 0x00FFFFFF;
+                        int calpha = alphas[ci];
+                        float cx0 = (float) (((long) snapshot.tx() * SIZE + lx + xx) * cell);
+                        float cz0 = (float) (((long) snapshot.tz() * SIZE + lz + zz) * cell);
+                        float cx1 = cx0 + cell;
+                        float cz1 = cz0 + cell;
+                        for (int d = 0; d < 4; d++) {
+                            float bottom = wallBottom(states, heights, lx + xx, lz + zz, d, h, skirt, yOffset, borders);
+                            if (Float.isNaN(bottom)) {
+                                continue;
+                            }
+                            int shaded = shade(crgb, FACE_SHADE[d]);
+                            float cy = h + yOffset;
+                            switch (d) {
+                                case NORTH -> {
+                                    put(out, cx0, bottom, cz0, shaded, calpha);
+                                    put(out, cx0, cy, cz0, shaded, calpha);
+                                    put(out, cx1, cy, cz0, shaded, calpha);
+                                    put(out, cx0, bottom, cz0, shaded, calpha);
+                                    put(out, cx1, cy, cz0, shaded, calpha);
+                                    put(out, cx1, bottom, cz0, shaded, calpha);
+                                }
+                                case SOUTH -> {
+                                    put(out, cx1, bottom, cz1, shaded, calpha);
+                                    put(out, cx1, cy, cz1, shaded, calpha);
+                                    put(out, cx0, cy, cz1, shaded, calpha);
+                                    put(out, cx1, bottom, cz1, shaded, calpha);
+                                    put(out, cx0, cy, cz1, shaded, calpha);
+                                    put(out, cx0, bottom, cz1, shaded, calpha);
+                                }
+                                case WEST -> {
+                                    put(out, cx0, bottom, cz1, shaded, calpha);
+                                    put(out, cx0, cy, cz1, shaded, calpha);
+                                    put(out, cx0, cy, cz0, shaded, calpha);
+                                    put(out, cx0, bottom, cz1, shaded, calpha);
+                                    put(out, cx0, cy, cz0, shaded, calpha);
+                                    put(out, cx0, bottom, cz0, shaded, calpha);
+                                }
+                                default -> {
+                                    put(out, cx1, bottom, cz0, shaded, calpha);
+                                    put(out, cx1, cy, cz0, shaded, calpha);
+                                    put(out, cx1, cy, cz1, shaded, calpha);
+                                    put(out, cx1, bottom, cz0, shaded, calpha);
+                                    put(out, cx1, cy, cz1, shaded, calpha);
+                                    put(out, cx1, bottom, cz1, shaded, calpha);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        out.flip();
+        return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version());
+    }
+
+    /** 从 (lx,lz) 起按“同高/同色/同光”贪心扩张，返回 {lx, lz, 宽, 深}，并在 used 里标记占用。 */
+    private static int[] greedyRect(byte[] states, short[] heights, int[] colors, int[] alphas,
+                                    boolean[] used, int lx, int lz) {
+        int idx = lz * SIZE + lx;
+        int h = heights[idx];
+        int rgb = colors[idx] & 0x00FFFFFF;
+        int alpha = alphas[idx];
+        int w = 1;
+        while (lx + w < SIZE) {
+            int j = idx + w;
+            if (used[j] || states[j] == NONE || heights[j] != h
+                    || (colors[j] & 0x00FFFFFF) != rgb || alphas[j] != alpha) {
+                break;
+            }
+            w++;
+        }
+        int depth = 1;
+        boolean grow = true;
+        while (grow && lz + depth < SIZE) {
+            for (int k = 0; k < w; k++) {
+                int j = (lz + depth) * SIZE + lx + k;
+                if (used[j] || states[j] == NONE || heights[j] != h
+                        || (colors[j] & 0x00FFFFFF) != rgb || alphas[j] != alpha) {
+                    grow = false;
+                    break;
+                }
+            }
+            if (grow) {
+                depth++;
+            }
+        }
+        for (int zz = 0; zz < depth; zz++) {
+            for (int xx = 0; xx < w; xx++) {
+                used[(lz + zz) * SIZE + lx + xx] = true;
+            }
+        }
+        return new int[]{lx, lz, w, depth};
+    }
+
+    /** 与逐列路径同一口径的顶点 alpha（packed light + 采样列天光补偿）。 */
+    private static int alphaOf(byte[] states, byte[] lights, int idx, boolean lightmap) {
+        int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
+        if (lightmap && MeshOptions.LIGHT_BOOST > 0) {
+            State st = State.byOrdinal(states[idx]);
+            if (st != State.LIVE && st != State.REGION) {
+                int blk = (alpha >> 4) & 0xF;
+                int sky = Math.min(15, (alpha & 0xF) + MeshOptions.LIGHT_BOOST);
+                alpha = (blk << 4) | sky;
+            }
+        }
+        return alpha;
+    }
+
     private static float wallBottom(byte[] states, short[] heights, int lx, int lz, int d,
                                     int h, int skirtDepth, float yOffset, BorderHeights borders) {
         int nx = lx + DIR_X[d];

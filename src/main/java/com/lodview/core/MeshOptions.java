@@ -32,4 +32,11 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
      * 由 F11 循环切换（0/2/4/6），不需要重启。
      */
     public static volatile int LIGHT_BOOST = 2;
+
+    /**
+     * 2D 贪心合并顶面（默认关的实验开关）：同高、同色、同光照的相邻顶面合成一个矩形。
+     * <p>只影响顶面，墙面仍逐列生成，所以不改变接缝规则。几何层面的改动，需实机确认无接缝后
+     * 才考虑默认开启；离线对比见 {@code scratch/GreedyCheck}。
+     */
+    public static volatile boolean GREEDY_TOP = false;
 }
