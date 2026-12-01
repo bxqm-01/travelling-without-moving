@@ -22,6 +22,7 @@ import com.lodview.core.RingWalker;
 import com.lodview.core.State;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
+import com.lodview.data.LodLayer;
 import com.lodview.data.LodTileFiller;
 import com.lodview.data.McColumnSupplier;
 import com.lodview.pipeline.BorderHeights;
@@ -86,7 +87,9 @@ public final class LodRuntime {
     private static volatile int lightBoost = MeshOptions.DEFAULT_LIGHT_BOOST;
     private static volatile boolean greedyTop;
 
-    private final MapLodStore store = new MapLodStore();
+    /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
+    private final LodLayer layer;
+    private final MapLodStore store;
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 + 两个可调项。 */
     private MeshOptions meshOptions() {
         return new MeshOptions(store.cell(), -0.05f, 24, true,
@@ -158,7 +161,9 @@ public final class LodRuntime {
                 (x, z) -> liveColumn(mc, x, z),
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 LodGenQueue::dataAt);
-        this.filler = new LodTileFiller(store, supplier, INTERP_PASSES);
+        this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
+        this.store = layer.store();
+        this.filler = layer.filler();
         // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
         RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }
@@ -421,7 +426,7 @@ public final class LodRuntime {
 
         final int rd = Math.max(2, mc.options.getEffectiveRenderDistance());
         // 比原版视距多 2 个 tile：保证 LOD 至少有一圈露在真地形之外（否则被合成器全让位，等于没画）
-        radiusTiles = Math.min(MAX_RADIUS_TILES, rd + 2);
+        radiusTiles = layer.radiusTiles(rd);
         // 原版方形视距内不建 LOD：靠深度让位只对“高度完全一致”成立，GEN 高度有误差时
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);

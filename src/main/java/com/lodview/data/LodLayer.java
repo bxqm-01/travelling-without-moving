@@ -1,0 +1,55 @@
+package com.lodview.data;
+
+import com.lodview.core.LayerLayout;
+import com.lodview.store.MapLodStore;
+
+/**
+ * 一层 LOD 的运行时组合：布局（cell / 覆盖范围）+ 数据表（store）+ 填充器（filler）。
+ *
+ * <p>现在的 L2 就是“一层”。接 L3 时新增一个 {@code LodLayer(declared[1], ...)}，
+ * 把 tick 里的循环改成遍历 {@code List<LodLayer>}，上层不用再碰 store/filler 的构造细节。
+ *
+ * <p>线程约束：store 允许主线程与 worker 通过 {@link MapLodStore} 的读写接口访问；
+ * filler 只在主线程 tick 里使用（内部持有复用数组，非线程安全）。
+ */
+public final class LodLayer {
+
+    private final LayerLayout.Layer layout;
+    private final MapLodStore store;
+    private final LodTileFiller filler;
+    private final int maxRadiusTiles;
+
+    public LodLayer(LayerLayout.Layer layout, ColumnSupplier supplier,
+                    int interpPasses, int maxRadiusTiles) {
+        this.layout = layout;
+        this.store = new MapLodStore(layout.cell());
+        this.filler = new LodTileFiller(store, supplier, interpPasses);
+        this.maxRadiusTiles = maxRadiusTiles;
+    }
+
+    public LayerLayout.Layer layout() {
+        return layout;
+    }
+
+    public MapLodStore store() {
+        return store;
+    }
+
+    public LodTileFiller filler() {
+        return filler;
+    }
+
+    public int cell() {
+        return layout.cell();
+    }
+
+    /** 本层要建到多少个 tile 半径（tile 数）。原版视距越远，外圈越宽。 */
+    public int radiusTiles(int renderDistanceChunks) {
+        return Math.min(maxRadiusTiles, renderDistanceChunks + 2);
+    }
+
+    /** 本层是否覆盖这个方块范围（用于“内圈让位给原版”这类判断）。 */
+    public boolean coversBlocks(int blockRadius) {
+        return blockRadius <= layout.endBlocks();
+    }
+}
