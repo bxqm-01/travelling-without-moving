@@ -53,8 +53,11 @@ public final class LayerLayout {
     }
 
     /** 当前实际启用的层（L2）。接 L3 时在这里加，别处不用改。 */
+    private static final Layer[] ACTIVE = {DECLARED[0]};
+
+    /** 当前实际启用的层（L2）。返回共享数组，调用方不得修改。 */
     public static Layer[] active() {
-        return new Layer[]{DECLARED[0]};
+        return ACTIVE;
     }
 
     /** 按格边长找已声明的层；没有则 null。 */

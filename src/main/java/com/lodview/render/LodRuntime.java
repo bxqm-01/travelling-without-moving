@@ -131,7 +131,9 @@ public final class LodRuntime {
     private int emptyAcc;
     /** F12 洞取证节流。 */
     private int holeTick;
-    private int tickCounter;
+    /** 两个独立计时器：region 缺失标记（200 tick）与 tick 统计（100 tick），互不干扰。 */
+    private int missingTick;
+    private int statsTick;
     private int memTick;
     /** 只在第一次成功画出 tile 时打一行日志（P0 观测：确认 arena/平铺路径真的在跑）。 */
     private boolean firstDrawLogged;
@@ -531,7 +533,7 @@ public final class LodRuntime {
         evictBeyond(ctx, ctz);
 
         // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。
-        if ((++tickCounter % 200) == 0) {
+        if ((++missingTick % 200) == 0) {
             RegionSampler.expireMissing();
         }
 
@@ -540,7 +542,7 @@ public final class LodRuntime {
                     centerTile, radiusTiles, submitted, building.size(), backend.tileCount());
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
-        if ((++tickCounter % 100) == 0) {
+        if ((++statsTick % 100) == 0) {
             LOG.info("[LodView] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
                     store.stats().tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
                     store.stats().validColumns());
@@ -863,7 +865,7 @@ public final class LodRuntime {
         return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
     }
 
-    /** 贪心合并省下的顶面百分比（矩形数/覆盖列数）；没跑过贪心时显示 “-”。 */
+    /** 贪心合并省下的顶面百分比（矩形数/覆盖列数，自上次 F7 以来）；没跑过贪心时显示 “-”。 */
     private static String greedyPct() {
         final double ratio = ColumnPipeline.greedyRatio();
         if (ratio < 0) {
