@@ -154,7 +154,7 @@
 
 ## 1.3.7 – 1.3.11（内存改造三步）
 
-- **1.3.7** 删 copies 每 tile 常驻直缓（约 240MB），上传改单块 256KB 复用暂存；扩容/紧凑重排改 glCopyBufferSubData 从旧 VBO 搬（槽偏移不变）。读数 copies= 应≈0���
+- **1.3.7** 删 copies 每 tile 常驻直缓（约 240MB），上传改单块 256KB 复用暂存；扩容/紧凑重排改 glCopyBufferSubData 从旧 VBO 搬（槽偏移不变）。读数 copies= 应接近 0。
 - **1.3.8** RADIUS_CHUNKS 64→24、PRUNE_RADIUS 1.3×：生成半径对齐 L1 覆盖（24 tile × 32 = 768 格），消除"站定仍持续生成"的空转环。
 - **1.3.9** 顶面 2D 贪心合并（MeshOptions.GREEDY_TOP，默认关）；GreedyCheck：平坦 1024→1、起伏 1814→1109（1.64×），顶面覆盖面积前后均 1024 格（cell=2 时 4096）。
 - **1.3.10** F7 运行时切换贪心（key.lodview.greedy），HUD 加 greedy=on/off，切换时 gate.clear() 全量重建。
