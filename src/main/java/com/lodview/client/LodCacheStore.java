@@ -42,6 +42,8 @@ public final class LodCacheStore {
 
     /** 已请求、尚未读回的 tile（避免重复排队）。 */
     private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
+    /** 每个 tile 每个世界只尝试读一次：否则缺文件的 tile 会每 tick 重新 stat+REQUESTS，白烧 IO 与计数。 */
+    private static final Set<Long> TRIED = ConcurrentHashMap.newKeySet();
     /** 换世界计数：LodRuntime 用它重置“从近到远”的预热游标。 */
     private static final java.util.concurrent.atomic.AtomicInteger EPOCH = new java.util.concurrent.atomic.AtomicInteger();
     /** 观测计数：请求过多少、真正读到多少、跳过多少（文件不存在/过期/坏）。 */
@@ -87,6 +89,7 @@ public final class LodCacheStore {
         world = w;
         EPOCH.incrementAndGet();
         REQUESTED.clear();
+        TRIED.clear();
         LOADED.clear();
         dir = mc.gameDirectory.toPath().resolve("lodview-cache")
                 .resolve(String.format(Locale.ROOT, "%016x", w));
@@ -105,6 +108,9 @@ public final class LodCacheStore {
             return;
         }
         final long k = key(tx, tz);
+        if (!TRIED.add(k)) {
+            return;
+        }
         REQUESTS.incrementAndGet();
         if (!REQUESTED.add(k)) {
             return;
@@ -195,6 +201,7 @@ public final class LodCacheStore {
 
     public static void reset() {
         REQUESTED.clear();
+        TRIED.clear();
         LOADED.clear();
         dir = null;
         world = 0;

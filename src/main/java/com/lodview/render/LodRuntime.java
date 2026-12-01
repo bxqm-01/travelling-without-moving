@@ -618,9 +618,15 @@ public final class LodRuntime {
      * 两者都只调这里，避免“两套重读逻辑各改一半”。
      */
     private void reloadTile(int tx, int tz) {
+        final long k = MapLodStore.key(tx, tz);
+        final int before = store.version(tx, tz);
         filler.forget(tx, tz);
         filler.fillTile(tx, tz);
-        gate.forget(MapLodStore.key(tx, tz));
+        // 只有数据真的变了才作废“已建”记忆。否则每 5 tick 的复检会把同一份几何
+        // 无条件重建一次（每次 build 都新分配顶点缓冲），静止不动也会持续吃内存。
+        if (store.version(tx, tz) != before) {
+            gate.forget(k);
+        }
     }
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
@@ -828,6 +834,7 @@ public final class LodRuntime {
         for (final TileSnapshot s : LodCacheStore.drainLoaded(4)) {
             final int baseX = s.tx() * LodStore.TILE_SIZE;
             final int baseZ = s.tz() * LodStore.TILE_SIZE;
+            boolean wrote = false;
             for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
                 for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
                     if (!s.present(lx, lz)) {
@@ -841,9 +848,13 @@ public final class LodRuntime {
                     }
                     store.setColumn(baseX + lx, baseZ + lz, s.heightAt(lx, lz),
                             s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN);
+                    wrote = true;
                 }
             }
-            gate.forget(MapLodStore.key(s.tx(), s.tz()));
+            // 一列都没写进去（全被真值占了）就别作废已建几何：否则每读回一次就白重建一次。
+            if (wrote) {
+                gate.forget(MapLodStore.key(s.tx(), s.tz()));
+            }
         }
     }
     /** 每 tick 从内到外请求一小批缓存，保证“近处先成形”。 */
