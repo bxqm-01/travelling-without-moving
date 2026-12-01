@@ -263,6 +263,9 @@ public final class LodRuntime {
                         + "  " + LodCacheStore.statsLine(),
                 "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                         + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB"
+                        + "  mesh=" + (ColumnPipeline.MESH_BYTES.get() >> 20) + "MB"
+                        + " build=" + ColumnPipeline.BUILDS.get()
+                        + "  direct=" + directMb()
         };
         int y = g.guiHeight() - 8;
         for (int i = lines.length - 1; i >= 0; i--) {
@@ -810,6 +813,15 @@ public final class LodRuntime {
     /** HUD 用的 MB 显示（一位小数）。 */
     private static String mb(int bytes) {
         return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
+    }
+
+    /** 当前 JVM 所有直接缓冲的已用字节（BufferPoolMXBean 求和），用于区分“我们的 arena”与“堆外垃圾”。 */
+    private static String directMb() {
+        long total = 0;
+        for (java.lang.management.BufferPoolMXBean pool : java.lang.management.ManagementFactory.getPlatformMXBeans(java.lang.management.BufferPoolMXBean.class)) {
+            total += pool.getMemoryUsed();
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f", total / 1048576.0);
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads() {

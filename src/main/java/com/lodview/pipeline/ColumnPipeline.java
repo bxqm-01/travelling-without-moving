@@ -2,6 +2,7 @@ package com.lodview.pipeline;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.lodview.core.Mesh;
 import com.lodview.core.MeshBuilder;
@@ -60,6 +61,11 @@ import com.lodview.core.TileSnapshot;
  * 快照<em>内部</em>的 NONE 一律按规格画裙边。
  */
 public final class ColumnPipeline implements MeshBuilder {
+
+    /** 诊断计数：累计分配的直接缓冲字节数与 build 次数（判定每次 build 新分配造成的堆外增长）。 */
+    public static final AtomicLong MESH_BYTES = new AtomicLong();
+    public static final AtomicLong BUILDS = new AtomicLong();
+
 
     /** 每顶点字节数：3×float + 4×ubyte。 */
     public static final int VERTEX_BYTES = 16;
@@ -129,6 +135,8 @@ public final class ColumnPipeline implements MeshBuilder {
             return empty(snapshot);
         }
 
+        MESH_BYTES.addAndGet((long) quads * VERTS_PER_QUAD * VERTEX_BYTES);
+        BUILDS.incrementAndGet();
         ByteBuffer out = ByteBuffer.allocateDirect(quads * VERTS_PER_QUAD * VERTEX_BYTES)
                 .order(ByteOrder.nativeOrder());
 
