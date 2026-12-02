@@ -138,6 +138,9 @@ public final class LodRuntime {
     private int scanRadius = -1;
     private int lastCtx = Integer.MIN_VALUE;
     private int lastCtz = Integer.MIN_VALUE;
+    /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
+    private volatile LodStats hudStats;
+    private int hudTick;
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -304,7 +307,7 @@ public final class LodRuntime {
         if (rt == null) {
             return;
         }
-        final LodStats stats = rt.store.stats();
+        final LodStats stats = rt.hudStats != null ? rt.hudStats : rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
         // 原版 F3 的文字挤在两侧，我们只在右下角放 4 行短句 + 半透明底，避免和 F3 抢宽度。
         final String[] lines = {
@@ -596,6 +599,11 @@ public final class LodRuntime {
         // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
         evictBeyond(ctx, ctz);
+
+        // 4) HUD 统计 5Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 200ms 一次。
+        if ((++hudTick % 10) == 0) {
+            hudStats = store.stats();
+        }
 
         // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。
         if ((++missingTick % 200) == 0) {
