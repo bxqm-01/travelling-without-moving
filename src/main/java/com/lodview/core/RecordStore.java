@@ -1,0 +1,129 @@
+package com.lodview.core;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 单张 per-tile 记录表：替代“built/failed/fillState 各一张 map”的散落状态。
+ *
+ * <p>仅供客户端主线程调度路径使用。构造时可选是否线程安全（{@code ConcurrentHashMap}），
+ * 便于 scratch 检查器复现并发写入；运行时用默认构造即可。
+ */
+public final class RecordStore {
+
+    private final Map<Long, LodRecord> records;
+
+    public RecordStore() {
+        this(true);
+    }
+
+    public RecordStore(boolean concurrent) {
+        this.records = concurrent ? new ConcurrentHashMap<>() : new HashMap<>();
+    }
+
+    public LodRecord record(long key) {
+        LodRecord r = records.get(key);
+        if (r != null) {
+            return r;
+        }
+        final LodRecord created = new LodRecord(key);
+        final LodRecord prev = concurrentPutIfAbsent(key, created);
+        return prev != null ? prev : created;
+    }
+
+    private LodRecord concurrentPutIfAbsent(long key, LodRecord created) {
+        if (records instanceof ConcurrentHashMap<Long, LodRecord> map) {
+            return map.putIfAbsent(key, created);
+        }
+        final LodRecord prev = records.get(key);
+        if (prev == null) {
+            records.put(key, created);
+        }
+        return prev;
+    }
+
+    public LodRecord peek(long key) {
+        return records.get(key);
+    }
+
+    public boolean stale(long key, int version) {
+        final LodRecord r = records.get(key);
+        return r == null || r.stale(version);
+    }
+
+    public void markBuilt(long key, int version) {
+        record(key).markBuilt(version);
+    }
+
+    public void markFailed(long key, int version) {
+        record(key).markFailed(version);
+    }
+
+    public boolean hasBuilt(long key) {
+        final LodRecord r = records.get(key);
+        return r != null && r.builtVersion >= 0;
+    }
+
+    public void forget(long key) {
+        final LodRecord r = records.get(key);
+        if (r != null) {
+            r.forget();
+        }
+    }
+
+    /** 删掉整条记录（真正不需要它了；区别于 forget 只清版本记忆）。 */
+    public void remove(long key) {
+        records.remove(key);
+    }
+
+    public void clear() {
+        records.clear();
+    }
+
+    public Set<Long> builtKeys() {
+        final Set<Long> out = new HashSet<>();
+        for (Map.Entry<Long, LodRecord> e : records.entrySet()) {
+            if (e.getValue().builtVersion >= 0) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
+    public Set<Long> failedKeys() {
+        final Set<Long> out = new HashSet<>();
+        for (Map.Entry<Long, LodRecord> e : records.entrySet()) {
+            if (e.getValue().failedVersion >= 0) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
+    public int size() {
+        return records.size();
+    }
+
+    public int builtCount() {
+        int n = 0;
+        for (LodRecord r : records.values()) {
+            if (r.builtVersion >= 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    public int failedCount() {
+        int n = 0;
+        for (LodRecord r : records.values()) {
+            if (r.failedVersion >= 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+}
