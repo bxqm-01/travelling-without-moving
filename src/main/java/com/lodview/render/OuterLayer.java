@@ -54,6 +54,11 @@ final class OuterLayer {
         return backend.tileCount();
     }
 
+    int filled() {
+        final java.util.Set<Long> s = layer.filler().trackedTiles();
+        return s == null ? -1 : s.size();
+    }
+
     int drawn() {
         return backend.drawnTiles();
     }

@@ -330,7 +330,7 @@ public final class LodRuntime {
                 "TWM " + (LodRuntime.enabled ? "on" : "off")
                         + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                + "  l3=" + (rt.outer == null ? "off" : rt.outer.tiles() + "/" + rt.outer.drawn())
+                + "  l3=" + (rt.outer == null ? "off" : rt.outer.filled() + "/" + rt.outer.tiles() + "/" + rt.outer.drawn())
                         + "  boost=" + lightBoost
                         + "  greedy=" + (greedyTop ? "on" : "off")
                         + "  merge=" + greedyPct()
