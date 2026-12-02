@@ -73,6 +73,7 @@ public final class LodRuntime {
     private static final int FILL_BUDGET_TILES = 6;
     /** 每 tick 重读几个脏 tile（与填充共用层预算）。 */
     private static final int DRAIN_BUDGET_TILES = 6;
+    private static final int SCAN_BUDGET_TILES = 512;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
     private static final int MAX_RADIUS_TILES = 24;
 
@@ -130,6 +131,11 @@ public final class LodRuntime {
 
     /** 本层规格（cell/范围/预算占比）；层是配置，计算路径只有一条。 */
     private final com.lodview.core.LayerSpec spec;
+    /** 提交扫描的环形游标（由近到远；中心/半径变化时重建）。 */
+    private com.lodview.core.RingWalker scanWalk;
+    private int scanCtx = Integer.MIN_VALUE;
+    private int scanCtz = Integer.MIN_VALUE;
+    private int scanRadius = -1;
     private int lastCtx = Integer.MIN_VALUE;
     private int lastCtz = Integer.MIN_VALUE;
     private long centerTile;
@@ -498,9 +504,23 @@ public final class LodRuntime {
 
         // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
         int submitted = 0;
-        outer:
-        for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
-            for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
+        if (scanWalk == null || scanCtx != ctx || scanCtz != ctz || scanRadius != radiusTiles) {
+            scanWalk = new com.lodview.core.RingWalker(radiusTiles);
+            scanCtx = ctx;
+            scanCtz = ctz;
+            scanRadius = radiusTiles;
+        }
+        final int[] scanPos = new int[2];
+        int scanned = 0;
+        final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
+        while (submitted < submitBudget && scanned < SCAN_BUDGET_TILES) {
+            if (!scanWalk.next(scanPos)) {
+                scanWalk = new com.lodview.core.RingWalker(radiusTiles);
+                scanWalk.next(scanPos);
+            }
+            scanned++;
+            final int dx = scanPos[0];
+            final int dz = scanPos[1];
                 final int tx = ctx + dx;
                 final int tz = ctz + dz;
                 final long k = MapLodStore.key(tx, tz);
@@ -571,11 +591,7 @@ public final class LodRuntime {
                 });
                 submitted++;
                 // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
-                if (submitted >= spec.budget(REBUILD_SUBMIT_BUDGET)) {
-                    break outer;
-                }
             }
-        }
 
         // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
