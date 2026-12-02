@@ -398,6 +398,8 @@ public final class LodGenQueue {
 
     /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。 */
     private static void prune(ChunkPos center) {
+        final long t0 = System.nanoTime();
+        final int gen0 = GEN.size(), gen20 = GEN2.size(), gen10 = GEN1.size(), seen0 = SEEN.size(), pend0 = PENDING.size();
         double pr = pruneRadius();
         double r2 = pr * pr;
         PENDING.removeIf(p -> {
@@ -431,6 +433,9 @@ public final class LodGenQueue {
                     + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
             return d2 > r2;
         });
+        final int removed = (gen0 - GEN.size()) + (gen20 - GEN2.size()) + (gen10 - GEN1.size())
+                + (seen0 - SEEN.size()) + (pend0 - PENDING.size());
+        com.lodview.core.Diag.prune(System.nanoTime() - t0, removed);
     }
 
     private static long cellKey(int x, int z, int shift) {

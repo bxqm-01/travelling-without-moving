@@ -111,7 +111,9 @@ final class OuterLayer {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
 
+        final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);
+        com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if ((ticks % 200) == 0) {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
@@ -140,7 +142,9 @@ final class OuterLayer {
                     if (snap == null) {
                         continue;
                     }
+                    final long bt0 = System.nanoTime();
                     final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
+                    com.lodview.core.Diag.build(System.nanoTime() - bt0);
                     try {
                         backend.upload(tx, tz, mesh);
                     } catch (RuntimeException e) {

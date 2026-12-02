@@ -347,6 +347,7 @@ public final class LodRuntime {
                         + "  mesh=+" + rt.meshRateKb + "KB/s"
                         + " build=+" + rt.buildRate + "/s"
                         + "  direct=" + directMb()
+                        + "  " + com.lodview.core.Diag.line()
         };
         int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
             final String line = lines[i];
@@ -506,7 +507,9 @@ public final class LodRuntime {
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
+        final long fillT0 = System.nanoTime();
         filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES), innerTiles, nowTick);
+        com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {
@@ -579,6 +582,7 @@ public final class LodRuntime {
                 // 主线程先把 34×34 的边界环采成纯数组：pipeline.build 之后若挪到 worker，
                 // 也不会再去读非线程安全的 store（审计 R 项）。cell 索引 [-1..32] → 0..33。
                 final int[] ringH = new int[34 * 34];
+                final long brdT0 = System.nanoTime();
                 for (int lz = -1; lz <= 32; lz++) {
                     for (int lx = -1; lx <= 32; lx++) {
                         final long wx = ((long) snap.tx() * TileSnapshot.SIZE + lx) * cell;
@@ -588,17 +592,20 @@ public final class LodRuntime {
                                 view == null || !view.present() ? BorderHeights.NONE : view.height();
                     }
                 }
+                com.lodview.core.Diag.borders(System.nanoTime() - brdT0, 34 * 34);
                 final BorderHeights borders = (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
                 // 构建交给单线程 worker：快照、环高数组、options 都是不可变输入，
                 // pipeline 只读它们 + 静态常量，所以不需要加锁。
                 final int ver = version;
                 meshPool.execute(() -> {
                     Mesh built = null;
+                    final long t0 = System.nanoTime();
                     try {
                         built = pipeline.build(snap, meshOptions(), borders);
                     } catch (Throwable t) {
                         LOG.error("[LodView] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
                     }
+                    com.lodview.core.Diag.build(System.nanoTime() - t0);
                     meshResults.add(new MeshResult(k, tx, tz, ver, built));
                 });
                 submitted++;
