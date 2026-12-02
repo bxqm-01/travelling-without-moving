@@ -86,9 +86,10 @@ public final class LodRuntime {
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
 
-    /** 运行时可调项（F7 亮度、F6 贪心）：不进 MeshOptions，只作为构建入参。 */
+    /** 运行时可调项（F6 亮度）：不进 MeshOptions，只作为构建入参。 */
     private static volatile int lightBoost = MeshOptions.DEFAULT_LIGHT_BOOST;
-    private static volatile boolean greedyTop;
+    /** 顶面贪心合并常开；没有开关（原先的 F7 已删除）。 */
+    private static final boolean greedyTop = true;
 
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
     private final LodLayer layer;
@@ -367,19 +368,6 @@ public final class LodRuntime {
         LOG.info("[LodView] light boost = {}", next);
     }
 
-    /**
-     * F7：切换顶面贪心合并（默认关）。只改几何、不改数据；清一次重建闸门，
-     * 让所有 tile 在接下来几 tick 内按新几何重建。用于实机对比接缝/色差。
-     */
-    public static void toggleGreedyTop() {
-        greedyTop = !greedyTop;
-        final LodRuntime rt = instance;
-        if (rt != null) {
-            rt.gate.clear();
-        }
-        LOG.info("[LodView] greedy top = {}", greedyTop);
-    }
-
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
     public static void shutdown() {
         final LodRuntime rt = instance;
@@ -501,7 +489,7 @@ public final class LodRuntime {
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
-        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES));
+        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES), innerTiles);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {

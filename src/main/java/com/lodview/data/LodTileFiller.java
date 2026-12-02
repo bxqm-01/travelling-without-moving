@@ -248,10 +248,11 @@ public final class LodTileFiller {
      *
      * @return 实际填了的 tile 数（受 budget 与半径共同限制）
      */
-    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles) {
+    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles, int skipRadiusTiles) {
         if (radiusTiles < 0 || budgetTiles <= 0) {
             return 0;
         }
+        final long skip2 = (long) skipRadiusTiles * skipRadiusTiles;
         // 扫描上限：覆盖区/无数据区都不产出，不能无限扫完整圈。
         final int maxAttempts = Math.max(budgetTiles * 8, 16);
         int produced = 0;
@@ -264,6 +265,10 @@ public final class LodTileFiller {
                     }
                     final int tx = centerTX + dx;
                     final int tz = centerTZ + dz;
+                    if (skip2 > 0 && (long) dx * dx + (long) dz * dz < skip2) {
+                        // 内圈由原版自己画（圆形覆盖）：不采样、不建网格，省 fill 与内存。
+                        continue;
+                    }
                     final long k = key(tx, tz);
                     final int st = records.fillState(k);
                     if ((st & COVERED) != 0) {

@@ -28,7 +28,6 @@ public final class LodSystem {
     private static ShaderInstance compositeShader;
     private static KeyMapping debugKey;
     private static KeyMapping lightKey;
-    private static KeyMapping greedyKey;
 
     private LodSystem() {
     }
@@ -67,10 +66,6 @@ public final class LodSystem {
         lightKey = new KeyMapping("key.lodview.light", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F6, "key.categories.lodview");
         event.register(lightKey);
-        // F7：顶面贪心合并开关（默认关，用于实机对比接缝/色差）。
-        greedyKey = new KeyMapping("key.lodview.greedy", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F7, "key.categories.lodview");
-        event.register(greedyKey);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
@@ -82,11 +77,6 @@ public final class LodSystem {
         if (lightKey != null) {
             while (lightKey.consumeClick()) {
                 LodRuntime.cycleLightBoost();
-            }
-        }
-        if (greedyKey != null) {
-            while (greedyKey.consumeClick()) {
-                LodRuntime.toggleGreedyTop();
             }
         }
     }
