@@ -31,6 +31,8 @@ final class OuterLayer {
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend;
     private final RebuildGate gate;
+    private final com.lodview.data.ColumnSupplier supplier;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
 
     /** 本层 tile 边长（方块）。 */
     private final int tileBlocks;
@@ -48,6 +50,7 @@ final class OuterLayer {
         this.skipTiles = START_BLOCKS / tileBlocks;
         this.backend = new GlRenderBackend(tileBlocks);
         this.gate = new RebuildGate(layer.records());
+        this.supplier = supplier;
     }
 
     int tiles() {
@@ -78,6 +81,12 @@ final class OuterLayer {
         final int ctz = Math.floorDiv(pz, tileBlocks);
 
         layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);
+        if ((ticks % 200) == 0) {
+            final int qx = px + 900;
+            final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
+            final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
+            LOG.info("[LodView] l3 probe at ({},{}): gen={} supplier={} filled={} tiles={}", qx, pz, gen, sample, filled(), tiles());
+        }
 
         int built = 0;
         for (int ring = skipTiles; ring <= radiusTiles && built < 2; ring++) {
