@@ -4,7 +4,7 @@ $root = $PSScriptRoot
 $javac = 'C:\Program Files\Zulu\zulu-21\bin\javac.exe'
 $jarTool = 'C:\Program Files\Zulu\zulu-21\bin\jar.exe'
 $classpath = 'D:\deepseekH\mrt\build\moddev\artifacts\neoforge-21.1.232-merged.jar'
-$libraries = 'D:\deepseekH\新建文件夹\libraries'
+$libraries = 'D:\deepseekH\鏂板缓鏂囦欢澶筡libraries'
 $libJars = Get-ChildItem $libraries -Recurse -Filter '*.jar' | ForEach-Object { $_.FullName }
 $classpath = (@($classpath) + $libJars) -join ';'
 Write-Host "classpath entries: $($libJars.Count), chars: $($classpath.Length)"
@@ -21,11 +21,11 @@ $srcs = Get-ChildItem (Join-Path $root 'src\main\java') -Recurse -Filter '*.java
 & $javac -encoding UTF-8 -d $classes -cp $classpath $srcs
 if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 
-# 处理 mods.toml 模板
+# 澶勭悊 mods.toml 妯℃澘
 $props = @{
     '${mod_id}' = 'lodview'
     '${mod_name}' = 'Travelling Without Moving'
-    '${mod_version}' = '1.4.3-beta'
+    '${mod_version}' = '1.4.4-beta'
     '${mod_license}' = 'All Rights Reserved'
     '${loader_version_range}' = '[1,)'
     '${neo_version}' = '21.1.232'
@@ -38,13 +38,13 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'META-INF') | Out-Nu
 
 Copy-Item (Join-Path $classes '*') $stage -Recurse -Force
 
-# 打 src/main/resources（shader、lang 等）
+# 鎵?src/main/resources锛坰hader銆乴ang 绛夛級
 $resources = Join-Path $root 'src\main\resources'
 if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
 }
 
-$outJar = Join-Path $libs 'travelling_without_moving-1.4.3-beta.jar'
+$outJar = Join-Path $libs 'travelling_without_moving-1.4.4-beta.jar'
 Remove-Item $outJar -Force -ErrorAction SilentlyContinue
 & $jarTool --create --file $outJar -C $stage .
 if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
