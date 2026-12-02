@@ -1,0 +1,158 @@
+package com.lodview.render;
+
+import com.lodview.pipeline.BorderHeights;
+import com.lodview.core.ColumnView;
+import com.lodview.core.FrustumInfo;
+import com.lodview.core.LayerLayout;
+import com.lodview.core.Mesh;
+import com.lodview.core.RebuildGate;
+import com.lodview.core.State;
+import com.lodview.core.TileEvictor;
+import com.lodview.core.TileSnapshot;
+import com.lodview.data.ColumnSupplier;
+import com.lodview.data.LodLayer;
+import com.lodview.data.LodTileFiller;
+import com.lodview.pipeline.ColumnPipeline;
+import com.lodview.core.MeshOptions;
+import net.minecraft.client.Minecraft;
+
+/**
+ * L3：cell=2（一个采样格 = 2 方块，tile = 64 方块），覆盖 768–1024 格。
+ *
+ * <p>它不是第二套管线：数据、填充、网格、槽池都复用 L2 的同一批类，
+ * 只是各自持有一份实例（不同粒度、不同半径）。这样两层的行为不会漂移。
+ */
+final class OuterLayer {
+
+    private static final int START_BLOCKS = 768;
+    private static final int END_BLOCKS = 1024;
+
+    private final LodLayer layer;
+    private final ColumnPipeline pipeline = new ColumnPipeline();
+    private final GlRenderBackend backend;
+    private final RebuildGate gate;
+
+    /** 本层 tile 边长（方块）。 */
+    private final int tileBlocks;
+    /** 外圈半径（tile 数）。 */
+    private final int radiusTiles;
+    /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
+    private final int skipTiles;
+
+    OuterLayer(ColumnSupplier supplier) {
+        final LayerLayout.Layer layout = new LayerLayout.Layer(3, 2, START_BLOCKS, END_BLOCKS);
+        this.layer = new LodLayer(layout, supplier, 3, END_BLOCKS / (LayerLayout.TILE_COLUMNS * layout.cell()));
+        this.tileBlocks = layout.tileBlocks();
+        this.radiusTiles = END_BLOCKS / tileBlocks;
+        this.skipTiles = START_BLOCKS / tileBlocks;
+        this.backend = new GlRenderBackend(tileBlocks);
+        this.gate = new RebuildGate(layer.records());
+    }
+
+    int tiles() {
+        return backend.tileCount();
+    }
+
+    int drawn() {
+        return backend.drawnTiles();
+    }
+
+    int usedMb() {
+        return backend.usedBytes() / (1024 * 1024);
+    }
+
+    /** 每 tick：先补 1 个 tile 的数据，再把至多 2 个 tile 建出来（同步，L3 一个 tile ≈1024 列）。 */
+    void tick(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.level == null) {
+            return;
+        }
+        final int px = (int) Math.floor(mc.player.getX());
+        final int pz = (int) Math.floor(mc.player.getZ());
+        final int ctx = Math.floorDiv(px, tileBlocks);
+        final int ctz = Math.floorDiv(pz, tileBlocks);
+
+        layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles);
+
+        int built = 0;
+        for (int ring = skipTiles; ring <= radiusTiles && built < 2; ring++) {
+            for (int dz = -ring; dz <= ring && built < 2; dz++) {
+                for (int dx = -ring; dx <= ring && built < 2; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    if ((long) dx * dx + (long) dz * dz < (long) skipTiles * skipTiles) {
+                        continue;
+                    }
+                    final int tx = ctx + dx;
+                    final int tz = ctz + dz;
+                    final long key = com.lodview.core.TileKey.of(tx, tz);
+                    final int version = layer.store().version(tx, tz);
+                    if (version < 0 || !gate.stale(key, version)) {
+                        continue;
+                    }
+                    final TileSnapshot snap = layer.store().snapshot(tx, tz);
+                    if (snap == null) {
+                        continue;
+                    }
+                    final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
+                    try {
+                        backend.upload(tx, tz, mesh);
+                    } catch (RuntimeException e) {
+                        continue; // 下个 tick 再试
+                    }
+                    gate.markBuilt(key, version);
+                    built++;
+                }
+            }
+        }
+
+        // 只在“已经离开本层覆盖范围”时删：内圈（<768）交给 L2/原版，不删数据。
+        final java.util.Set<Long> tracked = layer.filler().trackedTiles();
+        if (tracked != null) {
+            for (Long k : tracked) {
+                final int tx = (int) (k >> 32);
+                final int tz = (int) (long) k;
+                final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
+                // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
+                final boolean covered = Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) <= skipTiles - 1;
+                if (far || covered) {
+                    gate.forget(k);
+                    layer.filler().forget(tx, tz);
+                    layer.store().removeTile(tx, tz);
+                    backend.dispose(tx, tz);
+                }
+            }
+        }
+    }
+
+    void draw(FrustumInfo frustum) {
+        backend.draw(frustum, 1.0f);
+    }
+
+    void disposeAll() {
+        backend.disposeAll();
+        gate.clear();
+    }
+
+    private MeshOptions options() {
+        return new MeshOptions(layer.cell(), -0.05f, 24, true,
+                MeshOptions.LightMode.LIGHTMAP, MeshOptions.DEFAULT_LIGHT_BOOST, true);
+    }
+
+    /** 34×34 边界环：主线程先采成数组，pipeline 只读它（与 L2 同口径）。 */
+    private BorderHeights borders(int tx, int tz) {
+        final int cell = layer.cell();
+        final int[] ringH = new int[34 * 34];
+        for (int lz = -1; lz <= 32; lz++) {
+            for (int lx = -1; lx <= 32; lx++) {
+                final long wx = ((long) tx * TileSnapshot.SIZE + lx) * cell;
+                final long wz = ((long) tz * TileSnapshot.SIZE + lz) * cell;
+                final ColumnView view = layer.store().column((int) wx, (int) wz);
+                ringH[(lz + 1) * 34 + (lx + 1)] =
+                        view == null || !view.present() || view.state() == State.NONE
+                                ? BorderHeights.NONE : view.height();
+            }
+        }
+        return (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
+    }
+}

@@ -42,8 +42,15 @@ public final class LodGenQueue {
     // 生成半径必须与 L1 实际覆盖范围对齐：tile 半径 = min(24, rd+2) tile × 32 = 最多 768 格 = 24 区块。
     // 之前这里是 64（1024 格），超出的 24–64 环永远没有 tile 去消费，prune 又按 1.4 倍留着，
     // 表现就是“站定不动 gen 还在涨”。
-    private static final int RADIUS_CHUNKS = 24;
-    private static final double PRUNE_RADIUS = RADIUS_CHUNKS * 1.3;
+    private static volatile int RADIUS_CHUNKS = 24;
+
+    /** L3 往外扩时把生成半径一起放大（上限由调用方负责）。 */
+    public static void setGenRadius(int chunks) {
+        RADIUS_CHUNKS = Math.max(8, Math.min(chunks, 72));
+    }
+    private static double pruneRadius() {
+        return RADIUS_CHUNKS * 1.3;
+    }
     private static final int REFILL_CAP = 8192;
     private static final int MAX_INFLIGHT = 24;
     private static final long MIN_INTERVAL_MS = 5L;
@@ -391,7 +398,8 @@ public final class LodGenQueue {
 
     /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。 */
     private static void prune(ChunkPos center) {
-        double r2 = PRUNE_RADIUS * PRUNE_RADIUS;
+        double pr = pruneRadius();
+        double r2 = pr * pr;
         PENDING.removeIf(p -> {
             double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
             return d2 > r2;

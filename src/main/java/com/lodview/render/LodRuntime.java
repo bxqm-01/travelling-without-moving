@@ -93,6 +93,8 @@ public final class LodRuntime {
 
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
     private final LodLayer layer;
+    /** L3: cell=2, 768-1024. null = disabled. */
+    private com.lodview.render.OuterLayer outer;
     private final MapLodStore store;
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 + 两个可调项。 */
     private MeshOptions meshOptions() {
@@ -206,6 +208,10 @@ public final class LodRuntime {
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 LodGenQueue::dataAt);
         this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
+        if (!Boolean.getBoolean("lodview.l3off")) {
+            this.outer = new com.lodview.render.OuterLayer(supplier);
+            com.lodview.client.LodGenQueue.setGenRadius(64);
+        }
         this.store = layer.store();
         this.filler = layer.filler();
         this.gate = new com.lodview.core.RebuildGate(layer.records());
@@ -319,6 +325,7 @@ public final class LodRuntime {
                 "TWM " + (LodRuntime.enabled ? "on" : "off")
                         + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                         + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + "  l3=" + (rt.outer == null ? "off" : rt.outer.tiles() + "/" + rt.outer.drawn())
                         + "  boost=" + lightBoost
                         + "  greedy=" + (greedyTop ? "on" : "off")
                         + "  merge=" + greedyPct()
@@ -383,6 +390,9 @@ public final class LodRuntime {
             rt.store.clear();
             rt.gate.clear();
             rt.backend.disposeAll();
+            if (rt.outer != null) {
+                rt.outer.disposeAll();
+            }
             // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
             RegionSampler.reset();
             LodGenQueue.reset();
@@ -591,6 +601,9 @@ public final class LodRuntime {
         // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
         evictBeyond(ctx, ctz);
+        if (outer != null) {
+            outer.tick(mc);
+        }
 
         // 4) HUD 统计 5Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 200ms 一次。
         if ((++hudTick % 10) == 0) {
@@ -831,6 +844,9 @@ public final class LodRuntime {
 
     private void render(FrustumInfo frustum) {
         backend.draw(frustum, 1.0f);
+        if (outer != null) {
+            outer.draw(frustum);
+        }
         if (!firstDrawLogged && backend.drawnTiles() > 0) {
             firstDrawLogged = true;
             LOG.info("[LodView] first draw ok: tiles={} drawn={} arena={}MB/{}MB",

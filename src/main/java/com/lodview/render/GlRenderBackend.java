@@ -50,6 +50,17 @@ public final class GlRenderBackend implements RenderBackend {
     /** tile 判定用的采样高度（径向剔除探针）。 */
     private static final float TILE_PROBE_Y = 80.0f;
 
+    /** 一个 tile 的边长（方块）：L2=32，L3=64。仅用于剔除中心计算。 */
+    private final int tileBlocks;
+
+    public GlRenderBackend() {
+        this(32);
+    }
+
+    public GlRenderBackend(int tileBlocks) {
+        this.tileBlocks = Math.max(1, tileBlocks);
+    }
+
     private int vao;
     private int vbo;
     private int capacity;
@@ -293,7 +304,7 @@ public final class GlRenderBackend implements RenderBackend {
                     final long key = entry.getKey();
                     final int tx = (int) (key >> 32);
                     final int tz = (int) key;
-                    if (RadialCull.culls(cull, tx * 32.0f + 16.0f, TILE_PROBE_Y, tz * 32.0f + 16.0f)) {
+                    if (RadialCull.culls(cull, tx * (float) tileBlocks + tileBlocks * 0.5f, TILE_PROBE_Y, tz * (float) tileBlocks + tileBlocks * 0.5f)) {
                         skippedTiles++;
                         continue;
                     }
