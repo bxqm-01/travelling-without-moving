@@ -54,6 +54,10 @@ public final class LodTileFiller {
     /** tile 状态位：一个 tile 只留一条记录，取代原来 filled/covered 两个集合。 */
     private static final int FILLED = 1;
     private static final int COVERED = 2;
+    /** 没数据的 tile 隔多久重试（tick）：给 region 落盘/GEN 到达留时间。 */
+    private static final int EMPTY_RETRY_TICKS = 60;
+    /** 坏数据/异常的重试间隔：比空数据更保守，避免反复撞同一块坏数据。 */
+    private static final int ERROR_RETRY_TICKS = 200;
 
     /** per-tile 记录（与 RebuildGate 共享同一张表）。 */
     private final com.lodview.core.RecordStore records;
@@ -234,7 +238,10 @@ public final class LodTileFiller {
             }
         }
 
-        records.orFillState(key(tx, tz), FILLED);
+        // 只有真正写入过数据才算“填过”：全空 tile 必须留待重试，否则外圈会永久空洞。
+        if (written > 0) {
+            records.orFillState(key(tx, tz), FILLED);
+        }
         return written;
     }
 
@@ -248,7 +255,7 @@ public final class LodTileFiller {
      *
      * @return 实际填了的 tile 数（受 budget 与半径共同限制）
      */
-    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles, int skipRadiusTiles) {
+    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles, int skipRadiusTiles, int nowTick) {
         if (radiusTiles < 0 || budgetTiles <= 0) {
             return 0;
         }
@@ -277,19 +284,26 @@ public final class LodTileFiller {
                     if ((st & FILLED) != 0) {
                         continue; // 已经填过；新数据由 chunkLoaded/region 回调 forget 后再来
                     }
-                    // 先记“已填”再填：即使 fillTile 抛异常，这一轮也不会无限重试同一个 tile。
-                    records.orFillState(k, st | FILLED);
+                    final int retryAt = records.retryAt(k);
+                    if (retryAt != 0 && nowTick < retryAt) {
+                        continue; // 退避中：等数据到达或时间到再试
+                    }
                     if (++attempts > maxAttempts) {
                         return produced;
                     }
                     try {
                         if (fillTile(tx, tz) > 0) {
+                            records.orFillState(k, FILLED);
+                            records.setRetryAt(k, 0);
                             produced++;
+                        } else {
+                            // 没数据（region 未写盘 / GEN 还没到）：不标 FILLED，退避后再试。
+                            records.setRetryAt(k, nowTick + EMPTY_RETRY_TICKS);
                         }
                     } catch (RuntimeException ex) {
-                        // 失败就撤销标记：否则这个 tile 会以“半套数据”状态挂到本局结束。
+                        // 单个 tile 坏数据不该关掉整个模组：清标记 + 退避重试。
                         records.clearFill(k);
-                        throw ex;
+                        records.setRetryAt(k, nowTick + ERROR_RETRY_TICKS);
                     }
                 }
             }

@@ -186,19 +186,19 @@ public final class FillerCheck {
         final FakeSupplier someFloor = FakeSupplier.uniform(FLOOR_H, FLOOR_RGB);
         final LodTileFiller some = new LodTileFiller(someStore, someFloor);
 
-        require(some.fillSome(0, 0, 1, 0, 0) == 0, "预算 0 应一个都不填");
-        require(some.fillSome(0, 0, -1, 5, 0) == 0, "半径负数应一个都不填");
+        require(some.fillSome(0, 0, 1, 0, 0, 0) == 0, "预算 0 应一个都不填");
+        require(some.fillSome(0, 0, -1, 5, 0, 0) == 0, "半径负数应一个都不填");
         require(some.filledTiles() == 0, "上两步不应留下副作用");
 
-        final int firstTwo = some.fillSome(0, 0, 1, 2, 0);
+        final int firstTwo = some.fillSome(0, 0, 1, 2, 0, 0);
         require(firstTwo == 2, "预算 2 应填 2 个 tile，实际 " + firstTwo);
         require(someFloor.order.size() == 2, "应只查询 2 个 tile 的列，实际 " + someFloor.order.size());
         require(someFloor.order.get(0)[0] == 0 && someFloor.order.get(0)[1] == 0, "第一个应是中心 tile (0,0)");
         require(chebyshev(someFloor.order.get(1), 0, 0) == 1, "第二个应是距离 1 的环上 tile");
 
-        final int rest = some.fillSome(0, 0, 1, 100, 0);
+        final int rest = some.fillSome(0, 0, 1, 100, 0, 0);
         require(rest == 7, "半径 1 共 9 个 tile，已填 2 个，应再填 7 个，实际 " + rest);
-        require(some.fillSome(0, 0, 1, 100, 0) == 0, "已填过的 tile 不应再填");
+        require(some.fillSome(0, 0, 1, 100, 0, 0) == 0, "已填过的 tile 不应再填");
         require(some.filledTiles() == 9, "半径 1 的 3×3 应全部填过");
 
         final List<long[]> order = someFloor.order;
@@ -228,7 +228,7 @@ public final class FillerCheck {
         final MapLodStore offsetStore = new MapLodStore();
         final FakeSupplier offsetFloor = FakeSupplier.uniform(FLOOR_H, FLOOR_RGB);
         final LodTileFiller offset = new LodTileFiller(offsetStore, offsetFloor);
-        require(offset.fillSome(5, -4, 2, 1, 0) == 1, "半径 2 预算 1 应只填中心");
+        require(offset.fillSome(5, -4, 2, 1, 0, 0) == 1, "半径 2 预算 1 应只填中心");
         require(offsetFloor.order.get(0)[0] == 5 && offsetFloor.order.get(0)[1] == -4, "第一个应是 (5,-4)");
         System.out.println("-> budget=2 先填 " + fmt(someFloor.order.get(0)) + " " + fmt(someFloor.order.get(1))
                 + "；半径 1 共 9 tile 的查询顺序 " + fmtAll(order));

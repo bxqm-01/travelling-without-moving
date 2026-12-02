@@ -94,6 +94,16 @@ public final class RecordStore {
         }
     }
 
+    /** 该 tile 下次允许重试的时刻（tick）；0 = 立即可试。 */
+    public int retryAt(long key) {
+        final LodRecord r = records.get(key);
+        return r == null ? 0 : r.retryAt;
+    }
+
+    public void setRetryAt(long key, int tick) {
+        record(key).retryAt = tick;
+    }
+
     /** 已填过的 tile 键集合（覆盖位也算，便于淘汰求并集）。 */
     public Set<Long> trackedFill() {
         final Set<Long> out = new HashSet<>();

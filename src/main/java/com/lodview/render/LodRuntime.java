@@ -144,6 +144,8 @@ public final class LodRuntime {
     /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
     private volatile LodStats hudStats;
     private int hudTick;
+    /** 单调 tick 计数：只用于“没数据/坏数据”的退避，不参与逻辑判定。 */
+    private int nowTick;
     private long lastMeshBytes;
     private long lastBuilds;
     private int meshRateKb;
@@ -231,6 +233,9 @@ public final class LodRuntime {
                 shutdown();
             }
             return;
+        }
+        if (instance != null) {
+            instance.nowTick++;
         }
         if (mc.level != lastLevel.get()) {
             // 换世界/维度是一次完整的重来：把 fail() 关掉的开关重新打开，
@@ -388,6 +393,8 @@ public final class LodRuntime {
             rt.building.clear();
             rt.meshResults.clear();
             rt.store.clear();
+            DIRTY_TILES.clear();
+            QUEUED.clear();
             rt.gate.clear();
             rt.backend.disposeAll();
             if (rt.outer != null) {
@@ -499,7 +506,7 @@ public final class LodRuntime {
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
-        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES), innerTiles);
+        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES), innerTiles, nowTick);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {
@@ -538,7 +545,7 @@ public final class LodRuntime {
                     final long ddz = cz - pz;
                     if (ddx * ddx + ddz * ddz < (long) innerTiles * tileBlocks * innerTiles * tileBlocks) {
                         if (gate.hasBuilt(k)) {
-                            com.lodview.core.TileEvictor.mesh(evictSink, k, tx, tz);
+                            com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                         }
                         // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
                         LodCacheStore.requestLoad(tx, tz);
@@ -549,7 +556,7 @@ public final class LodRuntime {
                 if (version < 0) {
                     // tile 不存在：顺手清掉可能残留的 VBO（store.clear 之外的擦除路径）
                     if (gate.hasBuilt(k)) {
-                        com.lodview.core.TileEvictor.mesh(evictSink, k, tx, tz);
+                        com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                     }
                     continue;
                 }

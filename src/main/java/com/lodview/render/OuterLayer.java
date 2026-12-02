@@ -38,6 +38,7 @@ final class OuterLayer {
     private final int radiusTiles;
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
+    private int ticks;
 
     OuterLayer(ColumnSupplier supplier) {
         final LayerLayout.Layer layout = new LayerLayout.Layer(3, 2, START_BLOCKS, END_BLOCKS);
@@ -71,7 +72,7 @@ final class OuterLayer {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
 
-        layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles);
+        layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);
 
         int built = 0;
         for (int ring = skipTiles; ring <= radiusTiles && built < 2; ring++) {
