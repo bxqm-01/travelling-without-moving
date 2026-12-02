@@ -85,7 +85,8 @@ final class OuterLayer {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
-            LOG.info("[LodView] l3 probe at ({},{}): gen={} supplier={} filled={} tiles={}", qx, pz, gen, sample, filled(), tiles());
+            final int direct = layer.filler().fillTile(ctx + 14, ctz);
+            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} direct={} filled={} tiles={}", qx, pz, ticks, gen, sample, direct, filled(), tiles());
         }
 
         int built = 0;
