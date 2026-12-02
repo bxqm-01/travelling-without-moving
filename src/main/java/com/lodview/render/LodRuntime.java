@@ -141,6 +141,10 @@ public final class LodRuntime {
     /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
     private volatile LodStats hudStats;
     private int hudTick;
+    private long lastMeshBytes;
+    private long lastBuilds;
+    private int meshRateKb;
+    private int buildRate;
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -327,8 +331,8 @@ public final class LodRuntime {
                         + "  " + LodCacheStore.statsLine(),
                 "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                         + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB"
-                        + "  mesh=" + (ColumnPipeline.MESH_BYTES.get() >> 20) + "MB"
-                        + " build=" + ColumnPipeline.BUILDS.get()
+                        + "  mesh=+" + meshRateKb + "KB/s"
+                        + " build=+" + buildRate + "/s"
                         + "  direct=" + directMb()
         };
         int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
@@ -603,6 +607,15 @@ public final class LodRuntime {
         // 4) HUD 统计 5Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 200ms 一次。
         if ((++hudTick % 10) == 0) {
             hudStats = store.stats();
+            // 区间增量：把“进程累计”换算成每秒速率，才能看出现在是不是在建东西。
+            final long meshBytes = ColumnPipeline.MESH_BYTES.get();
+            final long builds = ColumnPipeline.BUILDS.get();
+            if (hudTick > 10) {
+                meshRateKb = (int) ((meshBytes - lastMeshBytes) / 1024L * 5L);
+                buildRate = (int) ((builds - lastBuilds) * 5L);
+            }
+            lastMeshBytes = meshBytes;
+            lastBuilds = builds;
         }
 
         // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。
