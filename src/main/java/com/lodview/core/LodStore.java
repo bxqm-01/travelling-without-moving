@@ -33,10 +33,6 @@ public interface LodStore extends AutoCloseable {
     /** 该 tile 的当前版本号；无数据返回 -1。 */
     int version(int tx, int tz);
 
-    void addListener(TileListener listener);
-
-    void removeListener(TileListener listener);
-
     LodStats stats();
 
     /** 释放全部数据（换世界时调用）。 */

@@ -4,13 +4,10 @@ import com.lodview.core.ColumnView;
 import com.lodview.core.LodStats;
 import com.lodview.core.LodStore;
 import com.lodview.core.State;
-import com.lodview.core.TileListener;
 import com.lodview.core.TileSnapshot;
 
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 内存版数据层：{@code ConcurrentHashMap<(tx,tz), Tile>} + 每个 tile 一张 32×32 列表。
@@ -20,12 +17,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   <li>map 本身用 {@link ConcurrentHashMap}，tile 的创建走 {@code computeIfAbsent}，
  *       映射函数内不做任何回调；</li>
  *   <li>单个 tile 的列数组由该 tile 自己的 {@code lock} 保护，因此不同 tile 的写入互不阻塞；</li>
- *   <li>监听器一律在 tile 锁<b>外</b>调用（{@code TileListener} 约定里也写明“立即返回、不得做重活”），
- *       所以监听器里可以安全地回头调 {@link #column}/{@link #snapshot}/{@link #version}。</li>
  * </ul>
  *
  * <p>版本语义：一次写入只有在 (height, rgb, light, state) 四元组真正变化时才让 {@code version++}，
- * 重复写同值不产生版本、也不通知监听器。新建 tile 的第一列有效数据视为一次变化（version 0 → 1）。
+ * 重复写同值不产生版本。新建 tile 的第一列有效数据视为一次变化（version 0 → 1）。
  * 往不存在的 tile 写“默认值”（height=0、rgb=0、state=NONE）不会创建 tile，避免空 tile 污染统计
  * ——此时 light 无意义（NONE 列不产生几何），所以判据里不看它。
  */
@@ -35,7 +30,6 @@ public final class MapLodStore implements LodStore {
     private static final State[] STATES = State.values();
 
     private final ConcurrentHashMap<Long, Tile> tiles = new ConcurrentHashMap<>();
-    private final List<TileListener> listeners = new CopyOnWriteArrayList<>();
     /** 每列覆盖的方块边长；所有世界坐标 ↔ tile/列索引的换算都以它为准。 */
     private final int cell;
 
@@ -95,13 +89,8 @@ public final class MapLodStore implements LodStore {
         }
 
         final boolean changed;
-        final int version;
         synchronized (tile.lock) {
             changed = apply(tile, idx, h, rgb, l, s);
-            version = tile.version;
-        }
-        if (changed) {
-            notifyChanged(tx, tz, version); // 锁外回调
         }
         return changed;
     }
@@ -138,12 +127,6 @@ public final class MapLodStore implements LodStore {
         tile.state[idx] = s;
         tile.version++;
         return true;
-    }
-
-    private void notifyChanged(int tx, int tz, int version) {
-        for (TileListener listener : listeners) {
-            listener.onTileChanged(tx, tz, version);
-        }
     }
 
     // ------------------------------------------------------------------ 读接口
@@ -233,18 +216,6 @@ public final class MapLodStore implements LodStore {
     }
 
     @Override
-    public void addListener(TileListener listener) {
-        if (listener != null) {
-            listeners.add(listener);
-        }
-    }
-
-    @Override
-    public void removeListener(TileListener listener) {
-        listeners.remove(listener);
-    }
-
-    @Override
     public void clear() {
         tiles.clear();
         // clear 不逐个 tile 通知：调用方（换世界）本来就要整体丢弃渲染资源。
@@ -259,7 +230,6 @@ public final class MapLodStore implements LodStore {
     @Override
     public void close() {
         clear();
-        listeners.clear();
     }
 
     // ------------------------------------------------------------------ 存储
