@@ -4,6 +4,7 @@ import com.lodview.core.ColumnView;
 import com.lodview.core.LodStats;
 import com.lodview.core.LodStore;
 import com.lodview.core.State;
+import com.lodview.core.TileKey;
 import com.lodview.core.TileSnapshot;
 
 import java.util.Objects;
@@ -52,7 +53,7 @@ public final class MapLodStore implements LodStore {
 
     /** tile 键：高 32 位 tx，低 32 位 tz。 */
     public static long key(int tx, int tz) {
-        return ((long) tx << 32) ^ (tz & 0xffffffffL);
+        return TileKey.of(tx, tz);
     }
 
     // ------------------------------------------------------------------ 写入口

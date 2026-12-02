@@ -57,6 +57,6 @@ public final class Column {
 
     /** tile 键：高 32 位 tx，低 32 位 tz。 */
     public static long key(int tx, int tz) {
-        return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
+        return TileKey.of(tx, tz);
     }
 }

@@ -10,6 +10,7 @@ import java.util.Set;
 import com.lodview.core.ColumnView;
 import com.lodview.core.LodStore;
 import com.lodview.core.State;
+import com.lodview.core.TileKey;
 import com.lodview.store.MapLodStore;
 
 /**
@@ -316,6 +317,6 @@ public final class LodTileFiller {
     }
 
     private static long key(int tx, int tz) {
-        return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
+        return TileKey.of(tx, tz);
     }
 }

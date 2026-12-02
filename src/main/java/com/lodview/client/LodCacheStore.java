@@ -213,7 +213,7 @@ public final class LodCacheStore {
     }
 
     private static long key(int tx, int tz) {
-        return ((long) tx << 32) ^ (tz & 0xffffffffL);
+        return com.lodview.core.TileKey.of(tx, tz);
     }
 
 
