@@ -62,6 +62,11 @@ public final class LodGenQueue {
 
     private static final Logger LOG = LoggerFactory.getLogger("LodView");
     private static final ArrayList<ChunkPos> PENDING = new ArrayList<>();
+    /**
+     * L3 环带（cheb ≥ 48）的独立队列。与 {@link #PENDING} 分开管理、各自限额，
+     * 否则单一距离队列会让内环几千块永远排在前面，L3 只能偶尔捡漏。
+     */
+    private static final ArrayList<ChunkPos> OUTER = new ArrayList<>();
     private static final Set<Long> SEEN = new HashSet<>();
     /** 每个区块上次抽数的步长（1/2/8）：玩家走近后据此重抽，避免 8 格旧值留在近景。 */
     private static final Map<Long, Integer> STEP = new ConcurrentHashMap<>();
@@ -128,8 +133,8 @@ public final class LodGenQueue {
         long now = System.currentTimeMillis();
         if (now - lastLog >= 5000L) {
             lastLog = now;
-            LOG.info("[LodView] gen queue: pending={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
-                    PENDING.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
+            LOG.info("[LodView] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
+                    PENDING.size(), OUTER.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
                     level.getChunkSource().getLoadedChunksCount(),
                     String.format("%.1f", server.getCurrentSmoothedTickTime()));
@@ -151,12 +156,12 @@ public final class LodGenQueue {
         if (server.getCurrentSmoothedTickTime() > MSPT_PAUSE) {
             return;
         }
-        if (PENDING.size() < 64) {
+        if (PENDING.size() < 64 || OUTER.size() < 64) {
             refill(center);
         }
         ServerChunkCache cache = level.getChunkSource();
         int issued = 0;
-        while (issued < 8 && !PENDING.isEmpty() && INFLIGHT.get() < MAX_INFLIGHT) {
+        while (issued < 8 && (!PENDING.isEmpty() || !OUTER.isEmpty()) && INFLIGHT.get() < MAX_INFLIGHT) {
             if (now - lastRequest < MIN_INTERVAL_MS) {
                 break;
             }
@@ -164,7 +169,9 @@ public final class LodGenQueue {
             if (now - lastRequest > 200L) {
                 lastRequest = now;
             }
-            ChunkPos pos = PENDING.remove(0);
+            // 三发里留一发给外环：内环再多也不会把 L3 饿死。
+            final boolean takeOuter = !OUTER.isEmpty() && (issued % 3 == 2 || PENDING.isEmpty());
+            ChunkPos pos = takeOuter ? OUTER.remove(0) : PENDING.remove(0);
             LevelChunk live = cache.getChunkNow(pos.x, pos.z);
             if (live != null && !(live instanceof net.minecraft.world.level.chunk.EmptyLevelChunk)) {
                 // 真正已加载的区块：直接抽数据，不重复生成
@@ -331,6 +338,14 @@ public final class LodGenQueue {
         }
     }
 
+    private static void enqueue(int ring, int cx, int cz) {
+        if (ring >= OUTER_BAND_BONUS_FROM) {
+            OUTER.add(new ChunkPos(cx, cz));
+        } else {
+            PENDING.add(new ChunkPos(cx, cz));
+        }
+    }
+
     private static void refill(ChunkPos center) {
         lastCenterX = center.x;
         lastCenterZ = center.z;
@@ -355,7 +370,7 @@ public final class LodGenQueue {
                         if (old != null && old > desired) {
                             dropChunkData(cx, cz);
                             STEP.remove(key);
-                            PENDING.add(new ChunkPos(cx, cz));
+                            enqueue(ring, cx, cz);
                             if (++added >= REFILL_CAP) {
                                 return;
                             }
@@ -363,7 +378,7 @@ public final class LodGenQueue {
                         continue;
                     }
                     STEP.put(key, desired);
-                    PENDING.add(new ChunkPos(cx, cz));
+                    enqueue(ring, cx, cz);
                     if (++added >= REFILL_CAP) {
                         return;
                     }
@@ -393,6 +408,7 @@ public final class LodGenQueue {
         final int cx = center.x;
         final int cz = center.z;
         PENDING.sort((a, b) -> Long.compare(weight(a, cx, cz), weight(b, cx, cz)));
+        OUTER.sort((a, b) -> Long.compare(weight(a, cx, cz), weight(b, cx, cz)));
     }
 
     /**
@@ -421,6 +437,10 @@ public final class LodGenQueue {
         double pr = pruneRadius();
         double r2 = pr * pr;
         PENDING.removeIf(p -> {
+            double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
+            return d2 > r2;
+        });
+        OUTER.removeIf(p -> {
             double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
             return d2 > r2;
         });
@@ -485,6 +505,7 @@ public final class LodGenQueue {
 
     public static void reset() {
         PENDING.clear();
+        OUTER.clear();
         SEEN.clear();
         STEP.clear();
         GEN.clear();
