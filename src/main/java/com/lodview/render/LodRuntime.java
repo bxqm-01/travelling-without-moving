@@ -124,7 +124,7 @@ public final class LodRuntime {
      * 重建闸门：记住“哪一版已建好 / 哪一版构建失败过”。
      * 失败也记，避免同一份坏数据每 tick 重占 8 个重建名额；纯逻辑，见 {@link com.lodview.core.RebuildGate}。
      */
-    private final com.lodview.core.RebuildGate gate = new com.lodview.core.RebuildGate();
+    private final com.lodview.core.RebuildGate gate;
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -164,6 +164,7 @@ public final class LodRuntime {
         this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
         this.store = layer.store();
         this.filler = layer.filler();
+        this.gate = new com.lodview.core.RebuildGate(layer.records());
         // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
         RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }

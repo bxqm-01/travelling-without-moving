@@ -55,8 +55,8 @@ public final class LodTileFiller {
     private static final int FILLED = 1;
     private static final int COVERED = 2;
 
-    /** tile → 状态位（FILLED / COVERED）。 */
-    private final Map<Long, Integer> tileState = new HashMap<>();
+    /** per-tile 记录（与 RebuildGate 共享同一张表）。 */
+    private final com.lodview.core.RecordStore records;
 
     // 本地缓冲：一次 fillTile 内复用，避免每 tile 分配 3 个 1024 元素数组
     private final short[] heights = new short[COLUMNS];
@@ -78,6 +78,16 @@ public final class LodTileFiller {
      * @param interpPasses 补洞最多迭代几遍；{@code 1} = 单遍，{@code >=3} 可把 4×4 的洞填满（见类注释）
      */
     public LodTileFiller(LodStore store, ColumnSupplier supplier, int interpPasses) {
+        this(store, supplier, interpPasses, new com.lodview.core.RecordStore());
+    }
+
+    /**
+     * @param records 与 {@code RebuildGate} 共用的 per-tile 记录表；传同一个实例才能让
+     *                “已填/已建/失败”三种记忆落在一条记录上。
+     */
+    public LodTileFiller(LodStore store, ColumnSupplier supplier, int interpPasses,
+                         com.lodview.core.RecordStore records) {
+        this.records = Objects.requireNonNull(records, "records");
         this.store = requireWritable(store);
         this.supplier = Objects.requireNonNull(supplier, "supplier");
         this.cell = this.store.cell();
@@ -115,7 +125,7 @@ public final class LodTileFiller {
         // 真实数据已铺满：任何更低来源都改进不了它，直接记“已覆盖”并返回。
         // 这是“已加载区域不反复重读、预算花在没数据的地方”的第一道闸。
         if (store.isCovered(tx, tz)) {
-            tileState.merge(tk, COVERED | FILLED, (a, b) -> a | b);
+            records.orFillState(tk, COVERED | FILLED);
             return 0;
         }
 
@@ -224,7 +234,7 @@ public final class LodTileFiller {
             }
         }
 
-        tileState.merge(key(tx, tz), FILLED, (a, b) -> a | b);
+        records.orFillState(key(tx, tz), FILLED);
         return written;
     }
 
@@ -255,7 +265,7 @@ public final class LodTileFiller {
                     final int tx = centerTX + dx;
                     final int tz = centerTZ + dz;
                     final long k = key(tx, tz);
-                    final int st = tileState.getOrDefault(k, 0);
+                    final int st = records.fillState(k);
                     if ((st & COVERED) != 0) {
                         continue; // 全是 LIVE/REGION，谁也改进不了它
                     }
@@ -263,7 +273,7 @@ public final class LodTileFiller {
                         continue; // 已经填过；新数据由 chunkLoaded/region 回调 forget 后再来
                     }
                     // 先记“已填”再填：即使 fillTile 抛异常，这一轮也不会无限重试同一个 tile。
-                    tileState.put(k, st | FILLED);
+                    records.orFillState(k, st | FILLED);
                     if (++attempts > maxAttempts) {
                         return produced;
                     }
@@ -273,7 +283,7 @@ public final class LodTileFiller {
                         }
                     } catch (RuntimeException ex) {
                         // 失败就撤销标记：否则这个 tile 会以“半套数据”状态挂到本局结束。
-                        tileState.remove(k);
+                        records.clearFill(k);
                         throw ex;
                     }
                 }
@@ -284,23 +294,17 @@ public final class LodTileFiller {
 
     /** 诊断用：该 tile 是否被本实例填过（排查“不加载”时用）。 */
     public boolean isFilled(int tx, int tz) {
-        return (tileState.getOrDefault(key(tx, tz), 0) & FILLED) != 0;
+        return (records.fillState(key(tx, tz)) & FILLED) != 0;
     }
 
     /** 与淘汰配对：tile 被丢弃后必须忘掉“已填”标记，否则飞回来再也不会重填（V6）。 */
     public void forget(int tx, int tz) {
-        tileState.remove(key(tx, tz));
+        records.clearFill(key(tx, tz));
     }
 
     /** 诊断用：本实例累计填过的 tile 数（HUD/排查；零运行成本，勿删）。 */
     public int filledTiles() {
-        int n = 0;
-        for (int st : tileState.values()) {
-            if ((st & FILLED) != 0) {
-                n++;
-            }
-        }
-        return n;
+        return records.fillCount();
     }
 
     /**
@@ -308,7 +312,7 @@ public final class LodTileFiller {
      * {@code LodRuntime.builtVersion} 里，只按后者淘汰会让状态表只增不减（tile 泄漏）。
      */
     public Set<Long> trackedTiles() {
-        return new HashSet<>(tileState.keySet());
+        return records.trackedFill();
     }
 
     /** 四舍五入的整数除法（height/gain 都用它，避免通道间串色、避免向下取整偏一）。 */

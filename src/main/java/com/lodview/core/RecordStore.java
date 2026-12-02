@@ -74,6 +74,47 @@ public final class RecordStore {
         }
     }
 
+    // ---- 填充期状态位（FILLED/COVERED）：与版本记忆同表，但清除语义不同 ----
+
+    /** 填充位：bit0=FILLED、bit1=COVERED；无记录返回 0。 */
+    public int fillState(long key) {
+        final LodRecord r = records.get(key);
+        return r == null ? 0 : r.fillState;
+    }
+
+    public void orFillState(long key, int bits) {
+        record(key).fillState |= bits;
+    }
+
+    /** 只清填充位，不动版本记忆（数据没变、只是要重填时用）。 */
+    public void clearFill(long key) {
+        final LodRecord r = records.get(key);
+        if (r != null) {
+            r.fillState = 0;
+        }
+    }
+
+    /** 已填过的 tile 键集合（覆盖位也算，便于淘汰求并集）。 */
+    public Set<Long> trackedFill() {
+        final Set<Long> out = new HashSet<>();
+        for (Map.Entry<Long, LodRecord> e : records.entrySet()) {
+            if (e.getValue().fillState != 0) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
+    public int fillCount() {
+        int n = 0;
+        for (LodRecord r : records.values()) {
+            if ((r.fillState & 1) != 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     /** 删掉整条记录（真正不需要它了；区别于 forget 只清版本记忆）。 */
     public void remove(long key) {
         records.remove(key);

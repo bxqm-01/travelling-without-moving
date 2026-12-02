@@ -17,14 +17,21 @@ public final class LodLayer {
     private final LayerLayout.Layer layout;
     private final MapLodStore store;
     private final LodTileFiller filler;
+    private final com.lodview.core.RecordStore records;
     private final int maxRadiusTiles;
 
     public LodLayer(LayerLayout.Layer layout, ColumnSupplier supplier,
                     int interpPasses, int maxRadiusTiles) {
         this.layout = layout;
         this.store = new MapLodStore(layout.cell());
-        this.filler = new LodTileFiller(store, supplier, interpPasses);
+        this.records = new com.lodview.core.RecordStore();
+        this.filler = new LodTileFiller(store, supplier, interpPasses, records);
         this.maxRadiusTiles = maxRadiusTiles;
+    }
+
+    /** 本层唯一的 per-tile 记录表（填充位与版本记忆共用）。 */
+    public com.lodview.core.RecordStore records() {
+        return records;
     }
 
     public LayerLayout.Layer layout() {
