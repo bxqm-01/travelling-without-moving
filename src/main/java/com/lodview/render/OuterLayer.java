@@ -41,6 +41,9 @@ final class OuterLayer {
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
+    /** GEN/region 数据到达时要重读的 L3 tile（按 64 格对齐，去重）。 */
+    private final java.util.Queue<Long> dirty = new java.util.ArrayDeque<>();
+    private final java.util.Set<Long> dirtySet = new java.util.HashSet<>();
 
     OuterLayer(ColumnSupplier supplier) {
         final LayerLayout.Layer layout = new LayerLayout.Layer(3, 2, START_BLOCKS, END_BLOCKS);
@@ -62,6 +65,32 @@ final class OuterLayer {
         return s == null ? -1 : s.size();
     }
 
+    /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。 */
+    void onChunkLoaded(int cx, int cz) {
+        final int tx = Math.floorDiv(cx * 16, tileBlocks);
+        final int tz = Math.floorDiv(cz * 16, tileBlocks);
+        final long key = com.lodview.core.TileKey.of(tx, tz);
+        if (dirtySet.add(key) && dirtySet.size() <= 512) {
+            dirty.add(key);
+        }
+    }
+
+    /** 每 tick 最多重读 4 个脏 tile：GEN 是逐块到达的，不能一次性全刷。 */
+    private void drainDirty() {
+        for (int i = 0; i < 4; i++) {
+            final Long key = dirty.poll();
+            if (key == null) {
+                return;
+            }
+            dirtySet.remove(key);
+            final int tx = (int) (key >> 32);
+            final int tz = (int) (long) key;
+            gate.forget(key);
+            layer.filler().forget(tx, tz);
+            layer.filler().fillTile(tx, tz);
+        }
+    }
+
     int drawn() {
         return backend.drawnTiles();
     }
@@ -75,6 +104,8 @@ final class OuterLayer {
         if (mc == null || mc.player == null || mc.level == null) {
             return;
         }
+        ticks++;
+        drainDirty();
         final int px = (int) Math.floor(mc.player.getX());
         final int pz = (int) Math.floor(mc.player.getZ());
         final int ctx = Math.floorDiv(px, tileBlocks);
@@ -85,14 +116,13 @@ final class OuterLayer {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
-            final int direct = layer.filler().fillTile(ctx + 14, ctz);
-            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} direct={} filled={} tiles={}", qx, pz, ticks, gen, sample, direct, filled(), tiles());
+            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={}", qx, pz, ticks, gen, sample, filled(), tiles());
         }
 
         int built = 0;
-        for (int ring = skipTiles; ring <= radiusTiles && built < 2; ring++) {
-            for (int dz = -ring; dz <= ring && built < 2; dz++) {
-                for (int dx = -ring; dx <= ring && built < 2; dx++) {
+        for (int ring = skipTiles; ring <= radiusTiles && built < 1; ring++) {
+            for (int dz = -ring; dz <= ring && built < 1; dz++) {
+                for (int dx = -ring; dx <= ring && built < 1; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                         continue;
                     }
