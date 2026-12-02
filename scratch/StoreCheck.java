@@ -260,52 +260,48 @@ public final class StoreCheck {
         }
         System.out.println("STORE CHECK: snapshot immutable, copy arrays independent (incl. light)");
 
-        // ---------------------------------------------------------------- 7. 监听器
+        // ---------------------------------------------------------------- 7. 版本语义（无监听器）
         MapLodStore s3 = new MapLodStore();
         AtomicInteger calls = new AtomicInteger();
         Map<Long, Integer> perTile = new HashMap<>();
-        s3.addListener((ltx, ltz, version) -> {
-            calls.incrementAndGet();
-            perTile.merge(MapLodStore.key(ltx, ltz), 1, Integer::sum);
-            // 监听器在 tile 锁外回调：这里回头读必须不阻塞、不抛异常。
-            require(s3.version(ltx, ltz) == version,
-                    "listener observed stale version " + s3.version(ltx, ltz) + " != " + version);
-            ColumnView cv = s3.column(ltx * SIZE, ltz * SIZE);
-            require(cv != null, "listener re-entrant column returned null");
-            require(s3.snapshot(ltx, ltz) != null, "listener re-entrant snapshot returned null");
-        });
 
         int[][] targets = {{2, -1}, {-3, 4}};
         int changes = 0;
         for (int[] target : targets) {
             for (int k = 0; k < 4; k++) {
-                s3.setColumn(target[0] * SIZE + 1 + k, target[1] * SIZE + 2 + k, -40 + k, 0x223344 + k, 0x30 + k, State.GEN);
+                boolean changed = s3.setColumn(target[0] * SIZE + 1 + k, target[1] * SIZE + 2 + k,
+                        -40 + k, 0x223344 + k, 0x30 + k, State.GEN);
+                if (changed) {
+                    calls.incrementAndGet();
+                    perTile.merge(MapLodStore.key(target[0], target[1]), 1, Integer::sum);
+                }
                 changes++;
             }
         }
-        require(calls.get() >= targets.length, "listener fired " + calls.get() + " times, expected >= " + targets.length);
-        require(calls.get() <= changes, "listener fired " + calls.get() + " times, expected <= " + changes);
+        require(calls.get() >= targets.length, "changed writes " + calls.get() + ", expected >= " + targets.length);
+        require(calls.get() <= changes, "changed writes " + calls.get() + ", expected <= " + changes);
         for (int[] target : targets) {
             int n = perTile.getOrDefault(MapLodStore.key(target[0], target[1]), 0);
-            require(n >= 1, "listener missed tile (" + target[0] + "," + target[1] + ")");
+            require(n >= 1, "tile (" + target[0] + "," + target[1] + ") saw no changed write");
         }
-        System.out.println("STORE CHECK: listener calls=" + calls.get() + " for " + changes
-                + " changes across " + targets.length + " tiles (perTile=" + perTile + ")");
+        System.out.println("STORE CHECK: changed writes=" + calls.get() + " for " + changes
+                + " sets across " + targets.length + " tiles (perTile=" + perTile + ")");
 
         int stableVersion = s3.version(2, -1);
         calls.set(0);
         perTile.clear();
-        s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x30, State.GEN);
-        require(calls.get() == 0, "identical rewrite must not notify, got " + calls.get());
+        boolean same = s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x30, State.GEN);
+        require(!same, "identical rewrite must not report change");
+        require(calls.get() == 0, "identical rewrite must not count, got " + calls.get());
         require(s3.version(2, -1) == stableVersion, "identical rewrite bumped version");
-        System.out.println("STORE CHECK: identical rewrite -> 0 listener calls, version stable");
+        System.out.println("STORE CHECK: identical rewrite -> no change, version stable");
 
-        // light 单独变化也必须算一次变更：比较包含 light，监听器照常通知。
-        s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x31, State.GEN);
+        // light 单独变化也必须算一次变更：比较包含 light。
+        boolean lightChanged = s3.setColumn(2 * SIZE + 1, -1 * SIZE + 2, -40, 0x223344, 0x31, State.GEN);
+        require(lightChanged, "light-only change must report change");
         require(s3.version(2, -1) == stableVersion + 1,
                 "light-only change should bump version: " + stableVersion + " -> " + s3.version(2, -1));
-        require(calls.get() == 1, "light-only change should notify once, got " + calls.get());
-        System.out.println("STORE CHECK: light-only change -> 1 listener call, version=" + s3.version(2, -1));
+        System.out.println("STORE CHECK: light-only change -> changed, version=" + s3.version(2, -1));
 
         // 写默认值不得凭空造 tile
         MapLodStore s4 = new MapLodStore();
@@ -315,17 +311,11 @@ public final class StoreCheck {
         require(s4.stats().tiles() == 0, "default write must not create tile, tiles=" + s4.stats().tiles());
         require(s4.version(31, -32) == -1, "default write made version readable");
 
-        s3.removeListener(null);
-        System.out.println("STORE CHECK: listener remove(null) tolerated");
+        System.out.println("STORE CHECK: default write -> no tile");
 
         // ---------------------------------------------------------------- 8. 并发写 + 并发读（同一 tile 争锁）
         MapLodStore s5 = new MapLodStore();
         AtomicInteger concurrentCalls = new AtomicInteger();
-        s5.addListener((ltx, ltz, version) -> {
-            concurrentCalls.incrementAndGet();
-            s5.stats();                     // 监听器内读统计（锁外回调，不得死锁）
-            s5.snapshot(ltx, ltz);
-        });
         final int writers = 4;
         final int perWriter = COLUMNS / writers;
         Thread[] threads = new Thread[writers];
@@ -333,7 +323,9 @@ public final class StoreCheck {
             final int base = w * perWriter;
             threads[w] = new Thread(() -> {
                 for (int c = base; c < base + perWriter; c++) {
-                    s5.setColumn(-SIZE + c % SIZE, -SIZE + c / SIZE, -50 + c, 0x334455 + c, c & 0xFF, State.LIVE);
+                    if (s5.setColumn(-SIZE + c % SIZE, -SIZE + c / SIZE, -50 + c, 0x334455 + c, c & 0xFF, State.LIVE)) {
+                        concurrentCalls.incrementAndGet();
+                    }
                 }
             }, "writer-" + w);
         }
