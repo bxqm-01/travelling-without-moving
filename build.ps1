@@ -4,7 +4,7 @@ $root = $PSScriptRoot
 $javac = 'C:\Program Files\Zulu\zulu-21\bin\javac.exe'
 $jarTool = 'C:\Program Files\Zulu\zulu-21\bin\jar.exe'
 $classpath = 'D:\deepseekH\mrt\build\moddev\artifacts\neoforge-21.1.232-merged.jar'
-$libraries = 'D:\deepseekH\鏂板缓鏂囦欢澶筡libraries'
+$libraries = 'D:\deepseekH\新建文件夹\libraries'
 $libJars = Get-ChildItem $libraries -Recurse -Filter '*.jar' | ForEach-Object { $_.FullName }
 $classpath = (@($classpath) + $libJars) -join ';'
 Write-Host "classpath entries: $($libJars.Count), chars: $($classpath.Length)"
