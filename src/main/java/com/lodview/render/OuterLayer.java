@@ -31,6 +31,13 @@ final class OuterLayer {
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend;
     private final RebuildGate gate;
+    /** 每 200 tick 汇总一次的扫描计数，用来判断 L3 卡在哪一步。 */
+    private int scanNoVer;
+    private int scanBuilt;
+    private int scanCand;
+    private int scanNoSnap;
+    private int scanEmpty;
+    private int scanUpFail;
     private final com.lodview.data.ColumnSupplier supplier;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
 
@@ -128,6 +135,14 @@ final class OuterLayer {
                     qx, pz, ticks, gen, sample, filled(), tiles(),
                     probeTx, ctz, w, vBefore, layer.store().version(probeTx, ctz),
                     px2, ctz * tileBlocks, supplier.column(px2, ctz * tileBlocks));
+            LOG.info("[LodView] l3 scan: noVer={} built={} cand={} noSnap={} empty={} upFail={} uploaded={}",
+                    scanNoVer, scanBuilt, scanCand, scanNoSnap, scanEmpty, scanUpFail, tiles());
+            scanNoVer = 0;
+            scanBuilt = 0;
+            scanCand = 0;
+            scanNoSnap = 0;
+            scanEmpty = 0;
+            scanUpFail = 0;
         }
 
         int built = 0;
@@ -144,20 +159,35 @@ final class OuterLayer {
                     final int tz = ctz + dz;
                     final long key = com.lodview.core.TileKey.of(tx, tz);
                     final int version = layer.store().version(tx, tz);
-                    if (version < 0 || !gate.stale(key, version)) {
+                    if (version < 0) {
+                        scanNoVer++;
                         continue;
                     }
+                    if (!gate.stale(key, version)) {
+                        scanBuilt++;
+                        continue;
+                    }
+                    scanCand++;
                     final TileSnapshot snap = layer.store().snapshot(tx, tz);
                     if (snap == null) {
+                        scanNoSnap++;
                         continue;
                     }
                     final long bt0 = System.nanoTime();
                     final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
                     com.lodview.core.Diag.build(System.nanoTime() - bt0);
+                    if (mesh == null || mesh.vertexCount() == 0) {
+                        // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
+                        scanEmpty++;
+                        gate.markFailed(key, version);
+                        continue;
+                    }
                     try {
                         backend.upload(tx, tz, mesh);
                     } catch (RuntimeException e) {
-                        continue; // 下个 tick 再试
+                        scanUpFail++;
+                        gate.markFailed(key, version);
+                        continue;
                     }
                     gate.markBuilt(key, version);
                     built++;
