@@ -125,6 +125,10 @@ public final class LodRuntime {
      * 失败也记，避免同一份坏数据每 tick 重占 8 个重建名额；纯逻辑，见 {@link com.lodview.core.RebuildGate}。
      */
     private final com.lodview.core.RebuildGate gate;
+
+    /** 上一 tick 的玩家 tile 坐标（用于识别传送跳变）。 */
+    private int lastCtx = Integer.MIN_VALUE;
+    private int lastCtz = Integer.MIN_VALUE;
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -447,6 +451,19 @@ public final class LodRuntime {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
         centerTile = MapLodStore.key(ctx, ctz);
+
+        // 传送/跨维度跳变：一次移动超过 64 个 tile 时，把上一位置的待重读队列清掉，
+        // 免得新位置先花几十 tick 处理旧位置的脏 tile；数据由下面的 evictBeyond 按新中心淘汰。
+        if (lastCtx != Integer.MIN_VALUE) {
+            final int jump = Math.max(Math.abs(ctx - lastCtx), Math.abs(ctz - lastCtz));
+            if (jump > 64) {
+                LOG.info("[LodView] teleport jump {} tiles, flush dirty queue", jump);
+                DIRTY_TILES.clear();
+                QUEUED.clear();
+            }
+        }
+        lastCtx = ctx;
+        lastCtz = ctz;
 
         final int rd = Math.max(2, mc.options.getEffectiveRenderDistance());
         // 比原版视距多 2 个 tile：保证 LOD 至少有一圈露在真地形之外（否则被合成器全让位，等于没画）
@@ -774,7 +791,7 @@ public final class LodRuntime {
         for (long k : tracked) {
             final int tx = (int) (k >> 32);
             final int tz = (int) k;
-            if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
+            if (com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
                 com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
             }
         }

@@ -51,4 +51,9 @@ public final class TileEvictor {
     public static void fill(Sink sink, int tx, int tz) {
         sink.forgetFill(tx, tz);
     }
+
+    /** 淘汰判定：Chebyshev 距离超过 {@code limit} 个 tile。 */
+    public static boolean outside(int tx, int tz, int centerTx, int centerTz, int limit) {
+        return Math.max(Math.abs(tx - centerTx), Math.abs(tz - centerTz)) > limit;
+    }
 }
