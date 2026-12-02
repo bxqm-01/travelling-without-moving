@@ -52,6 +52,9 @@ public final class LodGenQueue {
         return RADIUS_CHUNKS * 1.3;
     }
     private static final int REFILL_CAP = 8192;
+    /** L3 环带起点（区块）：从这里开始的外环在排队时享受折扣，避免被内环饿死。 */
+    private static final int OUTER_BAND_BONUS_FROM = 48;
+    private static final int OUTER_BAND_BONUS = 24;
     private static final int MAX_INFLIGHT = 24;
     private static final long MIN_INTERVAL_MS = 5L;
     private static final float MSPT_PAUSE = 40.0f;
@@ -389,11 +392,26 @@ public final class LodGenQueue {
         }
         final int cx = center.x;
         final int cz = center.z;
-        PENDING.sort((a, b) -> {
-            long da = (long) (a.x - cx) * (a.x - cx) + (long) (a.z - cz) * (a.z - cz);
-            long db = (long) (b.x - cx) * (b.x - cx) + (long) (b.z - cz) * (b.z - cz);
-            return Long.compare(da, db);
-        });
+        PENDING.sort((a, b) -> Long.compare(weight(a, cx, cz), weight(b, cx, cz)));
+    }
+
+    /**
+     * 排队权重：距离，但外环（L3 环带，cheb ≥ {@link #OUTER_BAND_BONUS_FROM}）打折，
+     * 让它和中环交错出队。否则内环几千个区块会把外环饿到几分钟后都轮不到，
+     * 表现为"L3 随机、极慢地偶尔冒一块"。
+     */
+    private static long weight(ChunkPos p, int cx, int cz) {
+        long dx = p.x - cx;
+        long dz = p.z - cz;
+        long d2 = dx * dx + dz * dz;
+        final long cheb = Math.max(Math.abs(dx), Math.abs(dz));
+        if (cheb >= OUTER_BAND_BONUS_FROM) {
+            // 用"距离平方"口径做等同折扣：把 24 区块的差距减掉。
+            final long d = Math.round(Math.sqrt((double) d2)) - OUTER_BAND_BONUS;
+            final long dd = Math.max(0L, d);
+            return dd * dd;
+        }
+        return d2;
     }
 
     /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。 */
