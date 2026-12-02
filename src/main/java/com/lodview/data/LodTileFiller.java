@@ -264,8 +264,17 @@ public final class LodTileFiller {
         final int maxAttempts = Math.max(budgetTiles * 8, 16);
         int produced = 0;
         int attempts = 0;
-        for (int ring = 0; ring <= radiusTiles && produced < budgetTiles; ring++) {
-            for (int dz = -ring; dz <= ring && produced < budgetTiles; dz++) {
+        final int startRing = Math.min(Math.max(skipRadiusTiles, 0), radiusTiles);
+        final int span = radiusTiles - startRing + 1;
+        // 起点随 tick 轮转：否则每 tick 都从同一条边的同一批 tile 开始，
+        // 它们退避到期后又占满预算，后面的 tile（可能有数据）永远轮不到 —— L3 就是这样被饿死的。
+        final int ringPhase = (int) Math.floorMod(nowTick, Math.max(1, span));
+        for (int ri = 0; ri < span && produced < budgetTiles; ri++) {
+            final int ring = startRing + (ri + ringPhase) % span;
+            final int side = 2 * ring + 1;
+            final int dzPhase = (int) Math.floorMod(nowTick * 7L + ri * 13L, side);
+            for (int di = 0; di < side && produced < budgetTiles; di++) {
+                final int dz = -ring + (di + dzPhase) % side;
                 for (int dx = -ring; dx <= ring && produced < budgetTiles; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                         continue; // 只走当前这一圈，避免重复
