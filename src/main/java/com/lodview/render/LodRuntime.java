@@ -151,6 +151,29 @@ public final class LodRuntime {
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
+    /** 唯一删除路径的落点：网格/数据/填充位/版本记忆。 */
+    private final com.lodview.core.TileEvictor.Sink evictSink = new com.lodview.core.TileEvictor.Sink() {
+        @Override
+        public void forgetRecord(long key) {
+            gate.forget(key);
+        }
+
+        @Override
+        public void disposeMesh(int tx, int tz) {
+            backend.dispose(tx, tz);
+        }
+
+        @Override
+        public void dropData(int tx, int tz) {
+            store.removeTile(tx, tz);
+        }
+
+        @Override
+        public void forgetFill(int tx, int tz) {
+            filler.forget(tx, tz);
+        }
+    };
+
     /** 与 DIRTY_TILES 配对的去重集合，防止同一 tile 被重复排队或邻居乒乓。 */
     private static final java.util.Set<Long> QUEUED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -468,8 +491,7 @@ public final class LodRuntime {
                     final long ddz = cz - pz;
                     if (ddx * ddx + ddz * ddz < (long) innerTiles * tileBlocks * innerTiles * tileBlocks) {
                         if (gate.hasBuilt(k)) {
-                            gate.forget(k);
-                            backend.dispose(tx, tz);
+                            com.lodview.core.TileEvictor.mesh(evictSink, k, tx, tz);
                         }
                         // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
                         LodCacheStore.requestLoad(tx, tz);
@@ -480,8 +502,7 @@ public final class LodRuntime {
                 if (version < 0) {
                     // tile 不存在：顺手清掉可能残留的 VBO（store.clear 之外的擦除路径）
                     if (gate.hasBuilt(k)) {
-                        gate.forget(k);
-                        backend.dispose(tx, tz);
+                        com.lodview.core.TileEvictor.mesh(evictSink, k, tx, tz);
                     }
                     continue;
                 }
@@ -754,10 +775,7 @@ public final class LodRuntime {
             final int tx = (int) (k >> 32);
             final int tz = (int) k;
             if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > limit) {
-                gate.forget(k);
-                backend.dispose(tx, tz);
-                store.removeTile(tx, tz);
-                filler.forget(tx, tz);
+                com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
             }
         }
     }
