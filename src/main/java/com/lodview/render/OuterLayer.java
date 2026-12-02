@@ -118,7 +118,16 @@ final class OuterLayer {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
-            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={}", qx, pz, ticks, gen, sample, filled(), tiles());
+            // 直接问一次“这一圈里到底能不能写出列”：0 说明 supplier 全是 NONE（没数据），
+            // 非 0 说明数据有、但 fillSome 没走到这里（预算/跳过/退避）。
+            final int probeTx = ctx + skipTiles;
+            final int vBefore = layer.store().version(probeTx, ctz);
+            final int w = layer.filler().fillTile(probeTx, ctz);
+            final int px2 = probeTx * tileBlocks;
+            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}) written={} ver {}->{} col({},{})={}",
+                    qx, pz, ticks, gen, sample, filled(), tiles(),
+                    probeTx, ctz, w, vBefore, layer.store().version(probeTx, ctz),
+                    px2, ctz * tileBlocks, supplier.column(px2, ctz * tileBlocks));
         }
 
         int built = 0;
