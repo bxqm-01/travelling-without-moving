@@ -71,6 +71,8 @@ public final class LodRuntime {
     private static final int INTERP_PASSES = 3;
     /** 每客户端 tick 最多新填 2 个 tile：单帧建 mesh 预算 ≤3ms 的一半留给重建。 */
     private static final int FILL_BUDGET_TILES = 6;
+    /** 每 tick 重读几个脏 tile（与填充共用层预算）。 */
+    private static final int DRAIN_BUDGET_TILES = 6;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
     private static final int MAX_RADIUS_TILES = 24;
 
@@ -126,7 +128,8 @@ public final class LodRuntime {
      */
     private final com.lodview.core.RebuildGate gate;
 
-    /** 上一 tick 的玩家 tile 坐标（用于识别传送跳变）。 */
+    /** 本层规格（cell/范围/预算占比）；层是配置，计算路径只有一条。 */
+    private final com.lodview.core.LayerSpec spec;
     private int lastCtx = Integer.MIN_VALUE;
     private int lastCtz = Integer.MIN_VALUE;
     private long centerTile;
@@ -192,6 +195,8 @@ public final class LodRuntime {
         this.store = layer.store();
         this.filler = layer.filler();
         this.gate = new com.lodview.core.RebuildGate(layer.records());
+        final com.lodview.core.LayerLayout.Layer l = layer.layout();
+        this.spec = com.lodview.core.LayerSpec.of(l.index(), l.cell(), l.startBlocks(), l.endBlocks(), 100);
         // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
         RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }
@@ -483,7 +488,7 @@ public final class LodRuntime {
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
-        filler.fillSome(ctx, ctz, radiusTiles, FILL_BUDGET_TILES);
+        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES));
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
         if ((++refreshCounter % 5) == 0) {
@@ -566,7 +571,7 @@ public final class LodRuntime {
                 });
                 submitted++;
                 // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
-                if (submitted >= REBUILD_SUBMIT_BUDGET) {
+                if (submitted >= spec.budget(REBUILD_SUBMIT_BUDGET)) {
                     break outer;
                 }
             }
@@ -719,7 +724,7 @@ public final class LodRuntime {
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
     private void drainDirtyTiles() {
-        for (int n = 0; n < 6; n++) {
+        for (int n = 0; n < spec.budget(DRAIN_BUDGET_TILES); n++) {
             final Long k = DIRTY_TILES.poll();
             if (k == null) {
                 return;
