@@ -331,8 +331,8 @@ public final class LodRuntime {
                         + "  " + LodCacheStore.statsLine(),
                 "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                         + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB"
-                        + "  mesh=+" + meshRateKb + "KB/s"
-                        + " build=+" + buildRate + "/s"
+                        + "  mesh=+" + rt.meshRateKb + "KB/s"
+                        + " build=+" + rt.buildRate + "/s"
                         + "  direct=" + directMb()
         };
         int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
