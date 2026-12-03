@@ -134,6 +134,7 @@ public final class LodTileFiller {
         }
 
         Arrays.fill(states, NONE);
+        final int before = store.columnsWithData(tx, tz);
         int written = 0;
 
         // 第一遍：supplier 有数据的列直接落库，同时在本地数组里留下“谁 present”
@@ -238,8 +239,12 @@ public final class LodTileFiller {
             }
         }
 
-        // 只有真正写入过数据才算“填过”：全空 tile 必须留待重试，否则外圈会永久空洞。
-        if (written > 0) {
+        // 完成判定不能用 written：written 只统计“值发生变化”的列，部分填充也会 >0，
+        // 于是一块只写到一半的 tile 被当成“填过了”，之后再也不重试（外圈永久空洞）。
+        // 规则：铺满 1024 列 → 完成；已有数据但本轮没长出新列 → 静默（等事件或下一轮）；
+        // 一列都没有 → 不标记，交给退避重试。
+        final int after = store.columnsWithData(tx, tz);
+        if (after >= COLUMNS || (after > 0 && after == before && written == 0)) {
             records.orFillState(key(tx, tz), FILLED);
         }
         return written;
