@@ -544,14 +544,10 @@ public final class LodRuntime {
                 final int tx = ctx + dx;
                 final int tz = ctz + dz;
                 final long k = MapLodStore.key(tx, tz);
-                if (Math.max(Math.abs(dx), Math.abs(dz)) < innerTiles) {
+                if (com.lodview.core.TilePolicy.withinInner(dx, dz, innerTiles)) {
                     // 原版覆盖判定用圆形（欧氏）而不是方形：方形会在圆-方之间留出三角空带，
                     // 那条带既被我们挖空、又不在原版的实际渲染范围内。
-                    final int cx = (tx * tileBlocks + tileBlocks / 2);
-                    final int cz = (tz * tileBlocks + tileBlocks / 2);
-                    final long ddx = cx - px;
-                    final long ddz = cz - pz;
-                    if (ddx * ddx + ddz * ddz < (long) innerTiles * tileBlocks * innerTiles * tileBlocks) {
+                    if (com.lodview.core.TilePolicy.coveredByVanilla(tx, tz, tileBlocks, innerTiles, px, pz)) {
                         if (gate.hasBuilt(k)) {
                             com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                         }

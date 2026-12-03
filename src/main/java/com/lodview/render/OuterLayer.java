@@ -9,6 +9,7 @@ import com.lodview.core.RebuildGate;
 import com.lodview.core.State;
 import com.lodview.core.TileEvictor;
 import com.lodview.core.TileKey;
+import com.lodview.core.TilePolicy;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
 import com.lodview.data.LodLayer;
@@ -204,7 +205,7 @@ final class OuterLayer {
                 final int tz = TileKey.tz(k);
                 final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
                 // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
-                final boolean covered = Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) <= skipTiles - 1;
+                final boolean covered = TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles);
                 if (far || covered) {
                     gate.forget(k);
                     layer.filler().forget(tx, tz);
