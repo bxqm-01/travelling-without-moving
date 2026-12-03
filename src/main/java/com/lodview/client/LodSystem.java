@@ -22,7 +22,7 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class LodSystem {
     private static final String MODID = "lodview";
-    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving");
 
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
@@ -65,12 +65,12 @@ public final class LodSystem {
 
     private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         // F12：显隐调试 HUD，不改变任何渲染行为。
-        debugKey = new KeyMapping("key.lodview.debug", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F12, "key.categories.lodview");
+        debugKey = new KeyMapping("key.twm.debug", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F12, "key.categories.twm");
         event.register(debugKey);
         // F6：采样列的天光补偿（夜里远景太黑时手动加亮，0/2/4/6 循环）。
-        lightKey = new KeyMapping("key.lodview.light", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F6, "key.categories.lodview");
+        lightKey = new KeyMapping("key.twm.light", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F6, "key.categories.twm");
         event.register(lightKey);
     }
 
@@ -93,13 +93,13 @@ public final class LodSystem {
                     ResourceLocation.fromNamespaceAndPath(MODID, "lod_terrain"),
                     DefaultVertexFormat.POSITION_COLOR), shader -> {
                         terrainShader = shader;
-                        LOG.info("[LodView] terrain shader loaded: {}", shader.getName());
+                        LOG.info("[TWM] terrain shader loaded: {}", shader.getName());
                     });
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
                     ResourceLocation.fromNamespaceAndPath(MODID, "lod_composite"),
                     DefaultVertexFormat.POSITION), shader -> {
                         compositeShader = shader;
-                        LOG.info("[LodView] composite shader loaded: {}", shader.getName());
+                        LOG.info("[TWM] composite shader loaded: {}", shader.getName());
                     });
         } catch (Exception e) {
             // 失败必须把引用清空：资源重载失败时旧的 ShaderInstance 可能已被关闭，
@@ -107,11 +107,11 @@ public final class LodSystem {
             terrainShader = null;
             compositeShader = null;
             Throwable cause = e.getCause();
-            LOG.error("[LodView] custom shader FAILED: {}", e.toString());
+            LOG.error("[TWM] custom shader FAILED: {}", e.toString());
             if (cause != null) {
-                LOG.error("[LodView] custom shader cause: {}", cause.toString(), cause);
+                LOG.error("[TWM] custom shader cause: {}", cause.toString(), cause);
             }
-            LOG.error("[LodView] shader registration stack", e);
+            LOG.error("[TWM] shader registration stack", e);
         }
     }
 

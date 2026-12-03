@@ -42,7 +42,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class GlRenderBackend implements RenderBackend {
 
-    private static final Logger LOG = LoggerFactory.getLogger("LodView");
+    private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
     /** ColumnPipeline 的顶点格式：3×float + 4×ubyte。 */
     private static final int VERTEX_BYTES = 16;
@@ -106,7 +106,7 @@ public final class GlRenderBackend implements RenderBackend {
         final ByteBuffer src = decodeSource(mesh);
         final int vertices = src == null ? 0 : Math.min(mesh.vertexCount(), src.remaining() / VERTEX_BYTES);
         if (src != null && vertices < mesh.vertexCount()) {
-            LOG.warn("[LodView] mesh({},{}) 声明 {} 顶点但缓冲只有 {}，按 {} 处理",
+            LOG.warn("[TWM] mesh({},{}) 声明 {} 顶点但缓冲只有 {}，按 {} 处理",
                     tx, tz, mesh.vertexCount(), src.remaining() / VERTEX_BYTES, vertices);
         }
         if (vertices <= 0) {
@@ -461,7 +461,7 @@ public final class GlRenderBackend implements RenderBackend {
         }
         if (!warnedThread) {
             warnedThread = true;
-            LOG.warn("[LodView] GlRenderBackend.{} 在非渲染线程被调用，已忽略（后续同类调用不再提示）", what);
+            LOG.warn("[TWM] GlRenderBackend.{} 在非渲染线程被调用，已忽略（后续同类调用不再提示）", what);
         }
         return false;
     }

@@ -66,7 +66,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class LodRuntime {
 
-    private static final Logger LOG = LoggerFactory.getLogger("LodView");
+    private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
     /** 与 {@code LodTileFiller} 的三参构造对齐：3 轮 INTERP 扩散，边界过渡更连续。 */
     private static final int INTERP_PASSES = 3;
@@ -113,7 +113,7 @@ public final class LodRuntime {
      */
     private final java.util.concurrent.ExecutorService meshPool =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                final Thread t = new Thread(r, "LodView-mesh");
+                final Thread t = new Thread(r, "TWM-mesh");
                 t.setDaemon(true);
                 return t;
             });
@@ -383,7 +383,7 @@ public final class LodRuntime {
         if (rt != null) {
             rt.gate.clear();
         }
-        LOG.info("[LodView] light boost = {}", next);
+        LOG.info("[TWM] light boost = {}", next);
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -410,7 +410,7 @@ public final class LodRuntime {
             RegionSampler.reset();
             LodGenQueue.reset();
         } catch (Throwable t) {
-            LOG.error("[LodView] v2 shutdown 失败：{}", t.toString());
+            LOG.error("[TWM] v2 shutdown 失败：{}", t.toString());
         }
     }
 
@@ -438,7 +438,7 @@ public final class LodRuntime {
             return -1L;
         }
         if (LIVE_DBG.getAndIncrement() < 10) {
-            LOG.info("[LodView] live column ({},{}) h={} state={} rgb={}",
+            LOG.info("[TWM] live column ({},{}) h={} state={} rgb={}",
                     x, z, surface, state, Integer.toHexString(rgbRaw));
         }
         final int block;
@@ -458,7 +458,7 @@ public final class LodRuntime {
             if (rs > 0) {
                 int rh = com.lodview.core.Column.height(rs);
                 if (rh != surface + 1) {
-                    LOG.info("[LodView] height diff live={} region={} at ({},{})", surface + 1, rh, x, z);
+                    LOG.info("[TWM] height diff live={} region={} at ({},{})", surface + 1, rh, x, z);
                 }
             }
         }
@@ -486,7 +486,7 @@ public final class LodRuntime {
         if (lastCtx != Integer.MIN_VALUE) {
             final int jump = Math.max(Math.abs(ctx - lastCtx), Math.abs(ctz - lastCtz));
             if (jump > 64) {
-                LOG.info("[LodView] teleport jump {} tiles, flush dirty queue", jump);
+                LOG.info("[TWM] teleport jump {} tiles, flush dirty queue", jump);
                 DIRTY_TILES.clear();
                 QUEUED.clear();
             }
@@ -612,7 +612,7 @@ public final class LodRuntime {
                     try {
                         built = pipeline.build(snap, meshOptions(), borders);
                     } catch (Throwable t) {
-                        LOG.error("[LodView] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
+                        LOG.error("[TWM] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
                     }
                     com.lodview.core.Diag.build(System.nanoTime() - t0);
                     meshResults.add(new MeshResult(k, tx, tz, ver, built));
@@ -650,12 +650,12 @@ public final class LodRuntime {
         }
 
         if (submitted > 0) {
-            LOG.debug("[LodView] v2 center={} radius={} submitted={} building={} vbo={}",
+            LOG.debug("[TWM] v2 center={} radius={} submitted={} building={} vbo={}",
                     centerTile, radiusTiles, submitted, building.size(), backend.tileCount());
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
         if ((++statsTick % 100) == 0) {
-            LOG.info("[LodView] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
+            LOG.info("[TWM] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
                     store.stats().tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
                     store.stats().validColumns());
             rebuiltAcc = 0;
@@ -664,7 +664,7 @@ public final class LodRuntime {
         // 每 10 秒一行内存归因：站定不动时哪一项在涨，就是它。
         if ((++memTick % 200) == 0) {
             final Runtime r = Runtime.getRuntime();
-            LOG.info("[LodView] mem heap={}/{}MB direct={}MB arena={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
+            LOG.info("[TWM] mem heap={}/{}MB direct={}MB arena={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
                     (r.totalMemory() - r.freeMemory()) >> 20, r.maxMemory() >> 20, directMb(),
                     backend.usedBytes() >> 20, backend.capacityBytes() >> 20,
                     backend.copiesCount(), backend.copiesBytes() >> 20,
@@ -700,7 +700,7 @@ public final class LodRuntime {
             } catch (RuntimeException e) {
                 // 不记“已建”，下个 tick 会带着同一版本重试；这里只留痕一次，避免每 tick 刷屏。
                 if (uploadFailLogged.add(r.key())) {
-                    LOG.error("[LodView] upload({},{}) 失败，将重试：{}", r.tx(), r.tz(), e.toString());
+                    LOG.error("[TWM] upload({},{}) 失败，将重试：{}", r.tx(), r.tz(), e.toString());
                 }
                 continue;
             }
@@ -721,7 +721,7 @@ public final class LodRuntime {
     }
 
     /** F12 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
-    private void logHoles(int ctx, int ctz) {        LOG.info("[LodView] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
+    private void logHoles(int ctx, int ctz) {        LOG.info("[TWM] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
         int logged = 0;
         for (int dz = -6; dz <= 6 && logged < 6; dz++) {
             for (int dx = -6; dx <= 6 && logged < 6; dx++) {
@@ -738,7 +738,7 @@ public final class LodRuntime {
                     }
                 }
                 if (none > 0) {
-                    LOG.info("[LodView] holes tile=({},{}) none={}/1024 dist={}",
+                    LOG.info("[TWM] holes tile=({},{}) none={}/1024 dist={}",
                             ctx + dx, ctz + dz, none,
                             Math.round(Math.hypot(dx * 32.0, dz * 32.0)));
                     logged++;
@@ -888,7 +888,7 @@ public final class LodRuntime {
         }
         if (!firstDrawLogged && backend.drawnTiles() > 0) {
             firstDrawLogged = true;
-            LOG.info("[LodView] first draw ok: tiles={} drawn={} arena={}MB/{}MB",
+            LOG.info("[TWM] first draw ok: tiles={} drawn={} arena={}MB/{}MB",
                     backend.tileCount(), backend.drawnTiles(),
                     backend.usedBytes() / 1048576, backend.capacityBytes() / 1048576);
         }
@@ -963,7 +963,7 @@ public final class LodRuntime {
         if ((++matrixLogTick % 100) != 0) {
             return;
         }
-        LOG.info("[LodView] mtx mv=[{},{},{} t=({},{},{})] proj=[{},{},{}]",
+        LOG.info("[TWM] mtx mv=[{},{},{} t=({},{},{})] proj=[{},{},{}]",
                 fmt(mv.m00()), fmt(mv.m11()), fmt(mv.m22()),
                 fmt(mv.m30()), fmt(mv.m31()), fmt(mv.m32()),
                 fmt(proj.m00()), fmt(proj.m11()), fmt(proj.m22()));
@@ -977,8 +977,8 @@ public final class LodRuntime {
 
     /** 一次异常就关掉 v2（并打完整栈），避免每帧刷屏把日志写爆。 */
     private static void fail(String where, Throwable t) {
-        LOG.error("[LodView] v2 {} 异常，已关闭：{}", where, t.toString());
-        LOG.error("[LodView] v2 failure", t);
+        LOG.error("[TWM] v2 {} 异常，已关闭：{}", where, t.toString());
+        LOG.error("[TWM] v2 failure", t);
         enabled = false;
         try {
             shutdown();

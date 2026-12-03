@@ -55,7 +55,7 @@ public final class RegionSampler {
 
     // 主线程绝不能读盘：异步单线程读，主线程只取已完成的结果
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "LodView-region-io");
+        Thread t = new Thread(r, "TWM-region-io");
         t.setDaemon(true);
         return t;
     });
@@ -228,8 +228,8 @@ public final class RegionSampler {
         // 自发光方块保留真实贴图色；亮不亮交给光照（白天不加、夜里 block light 顶起来）。
         if (DBG.getAndIncrement() < 8) {
             BlockState dbgState = Block.stateById(stateId);
-            org.slf4j.LoggerFactory.getLogger("LodView").info(
-                    "[LodView] region sample id={} state={} h={} rgb={}",
+            org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving").info(
+                    "[TWM] region sample id={} state={} h={} rgb={}",
                     stateId, dbgState, h, Integer.toHexString(rgb));
         }
         // bit 24 单独存「这一列有光源方块」标记（rgb 只占 0..23），

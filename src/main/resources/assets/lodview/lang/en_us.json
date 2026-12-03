@@ -1,6 +1,5 @@
 {
-  "key.categories.lodview": "Travelling Without Moving",
-  "key.lodview.debug": "Toggle LOD debug HUD",
-  "key.lodview.light": "Cycle distant light boost (0/2/4/6)",
-  "key.lodview.greedy": "Toggle greedy top-face merge (experimental)"
+  "key.categories.twm": "Travelling Without Moving",
+  "key.twm.debug": "Toggle LOD debug HUD",
+  "key.twm.light": "Cycle distant light boost (0/2/4/6)"
 }

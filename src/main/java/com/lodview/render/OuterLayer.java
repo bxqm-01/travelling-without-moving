@@ -40,7 +40,7 @@ final class OuterLayer {
     private int scanEmpty;
     private int scanUpFail;
     private final com.lodview.data.ColumnSupplier supplier;
-    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("LodView");
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving");
 
     /** 本层 tile 边长（方块）。 */
     private final int tileBlocks;
@@ -132,11 +132,11 @@ final class OuterLayer {
             final int vBefore = layer.store().version(probeTx, ctz);
             final int w = layer.filler().fillTile(probeTx, ctz);
             final int px2 = probeTx * tileBlocks;
-            LOG.info("[LodView] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}) written={} ver {}->{} col({},{})={}",
+            LOG.info("[TWM] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}) written={} ver {}->{} col({},{})={}",
                     qx, pz, ticks, gen, sample, filled(), tiles(),
                     probeTx, ctz, w, vBefore, layer.store().version(probeTx, ctz),
                     px2, ctz * tileBlocks, supplier.column(px2, ctz * tileBlocks));
-            LOG.info("[LodView] l3 scan: noVer={} built={} cand={} noSnap={} empty={} upFail={} uploaded={}",
+            LOG.info("[TWM] l3 scan: noVer={} built={} cand={} noSnap={} empty={} upFail={} uploaded={}",
                     scanNoVer, scanBuilt, scanCand, scanNoSnap, scanEmpty, scanUpFail, tiles());
             scanNoVer = 0;
             scanBuilt = 0;

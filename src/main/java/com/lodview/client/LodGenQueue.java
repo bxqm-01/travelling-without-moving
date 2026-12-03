@@ -60,7 +60,7 @@ public final class LodGenQueue {
     private static final float MSPT_PAUSE = 40.0f;
     private static final int SORT_EVERY = 128;
 
-    private static final Logger LOG = LoggerFactory.getLogger("LodView");
+    private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
     private static final ArrayList<ChunkPos> PENDING = new ArrayList<>();
     /**
      * L3 环带（cheb ≥ 48）的独立队列。与 {@link #PENDING} 分开管理、各自限额，
@@ -133,7 +133,7 @@ public final class LodGenQueue {
         long now = System.currentTimeMillis();
         if (now - lastLog >= 5000L) {
             lastLog = now;
-            LOG.info("[LodView] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
+            LOG.info("[TWM] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
                     PENDING.size(), OUTER.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
                     level.getChunkSource().getLoadedChunksCount(),

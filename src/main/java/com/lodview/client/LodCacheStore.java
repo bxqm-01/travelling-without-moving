@@ -27,15 +27,15 @@ import org.slf4j.LoggerFactory;
  * <p>安全原则：缓存永远只是**候选数据**。读回的东西由调用方按 {@code State.GEN}
  * 提交给 store，写入口的等级守卫会把 LIVE/REGION 挡在上面，所以缓存盖不过真值。
  *
- * <p>目录：{@code <gameDir>/lodview-cache/<worldKey>/<tx>_<tz>.bin}，每个 tile 约 8–9 KB。
+ * <p>目录：{@code <gameDir>/twm-cache/<worldKey>/<tx>_<tz>.bin}，每个 tile 约 8–9 KB。
  */
 public final class LodCacheStore {
 
-    private static final Logger LOG = LoggerFactory.getLogger("LodView");
+    private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
     /** 单线程 IO：读盘/写盘都不占客户端线程。 */
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
-        final Thread t = new Thread(r, "LodView-cache");
+        final Thread t = new Thread(r, "TWM-cache");
         t.setDaemon(true);
         return t;
     });
@@ -91,12 +91,12 @@ public final class LodCacheStore {
         REQUESTED.clear();
         TRIED.clear();
         LOADED.clear();
-        dir = mc.gameDirectory.toPath().resolve("lodview-cache")
+        dir = mc.gameDirectory.toPath().resolve("twm-cache")
                 .resolve(String.format(Locale.ROOT, "%016x", w));
         try {
             Files.createDirectories(dir);
         } catch (IOException e) {
-            LOG.warn("[LodView] 无法创建缓存目录 {}：{}", dir, e.toString());
+            LOG.warn("[TWM] 无法创建缓存目录 {}：{}", dir, e.toString());
             dir = null;
         }
     }
@@ -141,7 +141,7 @@ public final class LodCacheStore {
                 REQUESTED.remove(k);
             } catch (IOException | RuntimeException e) {
                 REQUESTED.remove(k);
-                LOG.debug("[LodView] 缓存读取失败 ({},{}): {}", tx, tz, e.toString());
+                LOG.debug("[TWM] 缓存读取失败 ({},{}): {}", tx, tz, e.toString());
             }
         });
     }
@@ -188,7 +188,7 @@ public final class LodCacheStore {
                 // 否则 TRIED 会把它记成“这个会话已经试过了”。
                 TRIED.remove(key(snap.tx(), snap.tz()));
             } catch (IOException | RuntimeException e) {
-                LOG.debug("[LodView] 缓存写入失败 ({},{}): {}", snap.tx(), snap.tz(), e.toString());
+                LOG.debug("[TWM] 缓存写入失败 ({},{}): {}", snap.tx(), snap.tz(), e.toString());
             }
         });
     }
