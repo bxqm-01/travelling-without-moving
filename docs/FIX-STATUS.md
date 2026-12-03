@@ -161,3 +161,15 @@
 - **1.3.11** 12B 顶点编码层 core/VertexLayout + VertexPackCheck（2 万随机+边界值往返全等）；渲染接线未做，见 docs/VERTEX-12B.md。
 - 检查：17 份 scratch 全绿（含修掉 PipelineCheck 的 V3 裙边断言、StoreCheck 的 tier 守卫断言）。
 - 待实机：①② 的 copies=/gen= 读数；F7 开启后的接缝/色差；12B 接线。
+## 1.4.11–1.4.16（X1–X3 + S1/S2/S3c）
+
+- X1 dfacd13：TileKey 增加解码访问器（tx/tz/layer/cell/…），6 处手写 >>32 迁走。
+- X2 8d0117d：RegionSampler 按维度读 region 目录（DIM-1/DIM1/dimensions/*）；chunk() 在 IO 前快照 dir+generation，reset/换世界后回来的结果整份丢弃、不写 MISSING。
+  - gen 半径**未**降到 32：L3 需要到 1024 格（64 区块），降到 32 会让 L3 环带无数据源（1.4.10 的 l3=0 就是这个症状）。真正该做的是跳过 28..47 无人消费的环（见 PLAN-1.4.11 R1）。
+- X3 d3ad70e：HUD 增加 miss=（有列但 version<0 的 tile 数，5Hz 窗口）。
+- S1 3aee8a1：完成判定改为“铺满 1024 列，或已有数据但本轮不再增长”，不再用 written>0；部分填充的 tile 会重试而不是被永久钉死。
+- S2 4038407：ChunkEvent.Unload 也触发重读；chunkLoaded 同时喂 L3 的脏通道（此前 L3 的 onChunkLoaded 无人调用）。
+- S3c 93ec72f：缓存 TRIED 在解码失败/重写后撤销，miss 可重试。
+- 门禁：VertDump 恒 17346/ec205625…；FillerCheck 180、LodCacheCheck 16 PASS；jar 1.4.16（111322 B）已部署。
+
+待实机：miss= 是否趋 0、外圈空洞是否补上、L3 的 l3= 是否持续增长、卸载后重进是否正确。
