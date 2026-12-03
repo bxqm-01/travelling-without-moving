@@ -75,6 +75,11 @@ public final class LodRuntime {
     /** 每 tick 重读几个脏 tile（与填充共用层预算）。 */
     private static final int DRAIN_BUDGET_TILES = 6;
     private static final int SCAN_BUDGET_TILES = 512;
+    /**
+     * 被原版覆盖后先等多少 tick 再让位：区块“在内存里”不等于它“已经画出来”，
+     * Sodium 的重建是异步排队的；立刻挖空会在四个交界方向留下瞬时小三角。
+     */
+    private static final int CARVE_GRACE_TICKS = 40;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
     private static final int MAX_RADIUS_TILES = 24;
 
@@ -147,6 +152,8 @@ public final class LodRuntime {
     private int hudTick;
     /** 单调 tick 计数：只用于“没数据/坏数据”的退避，不参与逻辑判定。 */
     private int nowTick;
+    /** 已被原版覆盖、正在等待宽限的 tile → 首次发现它的 tick（宽度受 carve 环限制，量很小）。 */
+    private final Map<Long, Integer> carveSeen = new HashMap<>();
     private long lastMeshBytes;
     private long lastBuilds;
     private int meshRateKb;
@@ -549,13 +556,26 @@ public final class LodRuntime {
                     // 那条带既被我们挖空、又不在原版的实际渲染范围内。
                     if (com.lodview.core.TilePolicy.coveredByVanillaFully(tx, tz, tileBlocks, innerTiles, px, pz)
                             && chunksReady(mc, tx, tz, tileBlocks)) {
+                        // 区块“在”不等于原版“画完”：Sodium 的重建是排队异步做的。
+                        // 立刻挖空会在它的网格还没上传时留下四个方向的小三角，等它建完才补上。
+                        // 这里给一个短暂的宽限：覆盖后先观察若干 tick，确认原版已经画了才真正让位。
+                        final Integer since = carveSeen.get(k);
+                        if (since == null) {
+                            carveSeen.put(k, nowTick);
+                            continue;
+                        }
+                        if (nowTick - since < CARVE_GRACE_TICKS) {
+                            continue;
+                        }
                         if (gate.hasBuilt(k)) {
                             com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                         }
+                        carveSeen.remove(k);
                         // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
                         LodCacheStore.requestLoad(tx, tz);
                         continue;
                     }
+                    carveSeen.remove(k);
                 }
                 final int version = store.version(tx, tz);
                 if (version < 0) {
@@ -842,8 +862,9 @@ public final class LodRuntime {
             return false;
         }
         final int n = Math.max(1, tileBlocks / 16);
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
+        // 多要一圈邻区块：原版画到边界时，边上的区块往往比 tile 内那几块晚一步就绪。
+        for (int i = -1; i <= n; i++) {
+            for (int j = -1; j <= n; j++) {
                 if (!mc.level.hasChunk(tx * n + i, tz * n + j)) {
                     return false;
                 }

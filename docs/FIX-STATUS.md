@@ -177,3 +177,7 @@
 - L3 构建扫描起点按 tick 轮转（`OuterLayer` 的 ring 起点 = skipTiles + ticks % ringSpan），修“固定从 -x/-z 环开始、有数据的方向永远轮不到”的同类饥饿；预算仍为 1 tile/tick。
 - 未改：L3 采样仍 cell=2；未接磁盘缓存（键需带 cell，属下一版）。
 - 偏离 PLAN-1.4.11：X2 的“gen 半径回 32”未执行——L3 环带 768–1024 的唯一数据源是 GEN，降到 32 区块（512 格）会直接掐掉它；实测 64 区块才让 `l3=560` 起来。若以后要降，必须先给 L3 接独立数据源。
+## 1.4.21 (carve grace + chunk margin)
+- carve: tile 被原版完全覆盖后先观察 40 tick（CARVE_GRACE_TICKS）再让位，避免 Sodium 异步重建期间出现瞬时小三角。
+- chunksReady: 额外要求 tile 四周各一圈邻区块存在。
+- VertDump: verts=17346 sha=ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7（不变）。
