@@ -148,7 +148,12 @@ final class OuterLayer {
         }
 
         int built = 0;
-        for (int ring = skipTiles; ring <= radiusTiles && built < 1; ring++) {
+        // 扫描起点按 tick 轮转：固定从 skipTiles 环开始会让靠近 -x/-z 的那一圈永远先被看到，
+        // 其余方向的有数据 tile 每 tick 都轮不到（与 1.4.10 修 L2 的同一类饥饿，只是这里预算为 1）。
+        final int ringSpan = radiusTiles - skipTiles + 1;
+        final int ringStart = skipTiles + (int) (ticks % ringSpan);
+        for (int ri = 0; ri < ringSpan && built < 1; ri++) {
+            final int ring = skipTiles + (int) ((ringStart - skipTiles + ri) % ringSpan);
             for (int dz = -ring; dz <= ring && built < 1; dz++) {
                 for (int dx = -ring; dx <= ring && built < 1; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
