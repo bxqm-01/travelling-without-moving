@@ -547,7 +547,8 @@ public final class LodRuntime {
                 if (com.lodview.core.TilePolicy.withinInner(dx, dz, innerTiles)) {
                     // 原版覆盖判定用圆形（欧氏）而不是方形：方形会在圆-方之间留出三角空带，
                     // 那条带既被我们挖空、又不在原版的实际渲染范围内。
-                    if (com.lodview.core.TilePolicy.coveredByVanilla(tx, tz, tileBlocks, innerTiles, px, pz)) {
+                    if (com.lodview.core.TilePolicy.coveredByVanillaFully(tx, tz, tileBlocks, innerTiles, px, pz)
+                            && chunksReady(mc, tx, tz, tileBlocks)) {
                         if (gate.hasBuilt(k)) {
                             com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                         }
@@ -826,6 +827,29 @@ public final class LodRuntime {
                 enqueueTile(nk);
             }
         }
+    }
+
+    /**
+     * tile 覆盖到的所有区块是否都已经在客户端里。
+     *
+     * <p>只判“几何上在原版渲染半径内”不够：刚移动/刚传送时，圆内的边缘区块可能还没到，
+     * 原版这一帧根本不画它。这时如果先把 LOD 删掉，就会露出一条三角/楔形缺口，等区块到了
+     * 才被补上——这正是“L2 加载完后三角才消失”的来源。tile 覆盖 2×2（32 格）或 4×4
+     * （64 格）个区块，全部在才算“可以交给原版”。
+     */
+    private static boolean chunksReady(Minecraft mc, int tx, int tz, int tileBlocks) {
+        if (mc == null || mc.level == null) {
+            return false;
+        }
+        final int n = Math.max(1, tileBlocks / 16);
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (!mc.level.hasChunk(tx * n + i, tz * n + j)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**

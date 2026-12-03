@@ -46,6 +46,34 @@ public final class PolicyCheck {
             }
         }
 
+        // 4) coveredByVanillaFully 必须比中心判据更保守：fully => center，且存在“中心在圆内、四角不全在圆内”的边界 tile
+        int strict = 0;
+        for (int tileBlocks : new int[]{32, 64}) {
+            for (int inner = 1; inner <= 8; inner++) {
+                for (int px = -90; px <= 90; px += 7) {
+                    for (int pz = -90; pz <= 90; pz += 7) {
+                        for (int tx = -8; tx <= 8; tx++) {
+                            for (int tz = -8; tz <= 8; tz++) {
+                                boolean center = TilePolicy.coveredByVanilla(tx, tz, tileBlocks, inner, px, pz);
+                                boolean fully = TilePolicy.coveredByVanillaFully(tx, tz, tileBlocks, inner, px, pz);
+                                if (fully && !center) {
+                                    throw new AssertionError("fully must imply center: tb=" + tileBlocks
+                                            + " inner=" + inner + " p=(" + px + "," + pz + ") t=(" + tx + "," + tz + ")");
+                                }
+                                if (center && !fully) {
+                                    strict++;
+                                }
+                                checks++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (strict == 0) {
+            throw new AssertionError("fully should reject some center-covered boundary tiles");
+        }
+        System.out.println("POLICY CHECK: boundary-tiles-kept-by-fully=" + strict);
         // 3) 边界：inner=0 一律不覆盖
         if (TilePolicy.coveredByVanilla(0, 0, 32, 0, 0, 0)) {
             throw new AssertionError("inner=0 should not cover");
