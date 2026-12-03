@@ -40,6 +40,12 @@ public final class RegionSampler {
 
     private static boolean tried;
     private static Path regionDir;
+    /**
+     * 目录代次：reset()/换世界时自增。IO 线程读盘回来时若代次已变，结果整份丢弃，
+     * 更不能写 MISSING——否则会把“上一局/上一维度没有这个文件”记成本局永久缺失。
+     */
+    private static final java.util.concurrent.atomic.AtomicLong GENERATION =
+            new java.util.concurrent.atomic.AtomicLong();
     /** 当前 regionDir 对应的世界身份（路径字符串）：换存档必须换缓存。 */
     private static String worldKey;
     /** region 里的高度是相对 minY 的；取方块时必须换回绝对 y。 */
@@ -76,6 +82,27 @@ public final class RegionSampler {
         tried = false;
         regionDir = null;
         worldKey = null;
+        GENERATION.incrementAndGet();
+    }
+
+    /**
+     * region 文件所在维度子目录：主世界在存档根，下界 {@code DIM-1}，末地 {@code DIM1}，
+     * 自定义维度在 {@code dimensions/<ns>/<path>}。以前一律读根目录的 region，
+     * 下界/末地会拿主世界的 mca 当 REGION 级真值，画面直接串台。
+     */
+    private static String dimensionFolder(net.minecraft.world.level.Level level) {
+        if (level == null) {
+            return "";
+        }
+        var key = level.dimension().location();
+        if ("minecraft".equals(key.getNamespace())) {
+            return switch (key.getPath()) {
+                case "the_nether" -> "DIM-1";
+                case "the_end" -> "DIM1";
+                default -> "";
+            };
+        }
+        return "dimensions/" + key.getNamespace() + "/" + key.getPath();
     }
 
     /** 注册读盘完成回调（区块坐标）。 */
@@ -132,13 +159,16 @@ public final class RegionSampler {
             if (server == null) {
                 return;
             }
-            final Path dir = server.getWorldPath(LevelResource.ROOT).resolve("region");
+            final Path dir = server.getWorldPath(LevelResource.ROOT)
+                    .resolve(dimensionFolder(mc.level))
+                    .resolve("region");
             final String key = dir.toAbsolutePath().toString();
             if (!key.equals(worldKey)) {
                 // 换了存档/换了世界：旧缓存一律作废。
                 CACHE.clear();
                 PENDING.clear();
                 MISSING.clear();
+                GENERATION.incrementAndGet();
                 worldKey = key;
             }
             regionDir = dir;
@@ -243,10 +273,19 @@ public final class RegionSampler {
         if (MISSING.contains(key)) {
             return null;
         }
+        // 目录与代次都在主线程取快照：IO 途中 reset()/换世界不会把结果写回错的世界。
+        final Path dir = regionDir;
+        if (dir == null) {
+            return null;
+        }
+        final long gen = GENERATION.get();
         if (PENDING.add(key)) {
             IO.execute(() -> {
                 try {
-                    long[] data = readChunkData(cx, cz);
+                    long[] data = readChunkData(dir, cx, cz);
+                    if (gen != GENERATION.get()) {
+                        return; // 旧世界/旧维度的结果：丢弃，不写缓存也不写 MISSING
+                    }
                     if (data != null) {
                         CACHE.put(key, data);
                         // 读到真值必须通知：否则这一块永远停在 GEN/INTERP，直到玩家走近。
@@ -266,9 +305,9 @@ public final class RegionSampler {
     }
 
     /** 在 IO 线程把整个区块压成 256 列，主线程只做颜色查表。 */
-    private static long[] readChunkData(int cx, int cz) {
+    private static long[] readChunkData(Path dir, int cx, int cz) {
         try {
-            CompoundTag tag = readChunk(cx, cz);
+            CompoundTag tag = readChunk(dir, cx, cz);
             if (tag == null) {
                 return null;
             }
@@ -364,9 +403,9 @@ public final class RegionSampler {
         }
     }
 
-    private static CompoundTag readChunk(int cx, int cz) {
+    private static CompoundTag readChunk(Path dir, int cx, int cz) {
         try {
-            Path file = regionDir.resolve("r." + (cx >> 5) + "." + (cz >> 5) + ".mca");
+            Path file = dir.resolve("r." + (cx >> 5) + "." + (cz >> 5) + ".mca");
             if (!Files.isRegularFile(file)) {
                 return null;
             }
