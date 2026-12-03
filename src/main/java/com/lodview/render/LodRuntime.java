@@ -750,6 +750,20 @@ public final class LodRuntime {
     /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
     public static void chunkLoaded(int cx, int cz) {
         enqueueTile(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
+        // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
+        // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
+        final LodRuntime rt = instance;
+        if (rt != null && rt.outer != null) {
+            rt.outer.onChunkLoaded(cx, cz);
+        }
+    }
+
+    /**
+     * 区块卸载 → 同样重读：LIVE 列已经不在内存里，剩下的真值只能来自 region，
+     * 不重读会把卸载前的 LIVE 数据（可能被挖过/建过）一直当成权威。
+     */
+    public static void chunkUnloaded(int cx, int cz) {
+        chunkLoaded(cx, cz);
     }
 
     /** 方块事件在大类之外，拿不到 store 实例；由层在装配时写入（L2 默认 32）。 */

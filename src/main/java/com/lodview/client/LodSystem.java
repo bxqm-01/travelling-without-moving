@@ -46,6 +46,12 @@ public final class LodSystem {
                 LodRuntime.chunkLoaded(e.getChunk().getPos().x, e.getChunk().getPos().z);
             }
         });
+        // 卸载也要通知：LIVE 列离开内存后，这一块的真值只剩 region，必须重读一次。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Unload e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.chunkUnloaded(e.getChunk().getPos().x, e.getChunk().getPos().z);
+            }
+        });
         // 玩家改方块后 LOD 必须跟着改，否则远处的建筑/坑洞永远停在旧样子。
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) ->
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
