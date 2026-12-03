@@ -151,6 +151,9 @@ public final class LodRuntime {
     private long lastBuilds;
     private int meshRateKb;
     private int buildRate;
+    /** 有列却拿不到 version 的 tile 数（5Hz 采样窗口内累计）；HUD 的 miss=。 */
+    private volatile int missScan;
+    private int missAcc;
     private long centerTile;
     private int radiusTiles;
     private int refreshCounter;
@@ -348,6 +351,7 @@ public final class LodRuntime {
                         + "  mesh=+" + rt.meshRateKb + "KB/s"
                         + " build=+" + rt.buildRate + "/s"
                         + "  direct=" + directMb()
+                        + "  miss=" + rt.missScan
                         + "  " + com.lodview.core.Diag.line()
         };
         int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
@@ -558,6 +562,10 @@ public final class LodRuntime {
                 }
                 final int version = store.version(tx, tz);
                 if (version < 0) {
+                    // 有列但没有 version = 这一块永远构不出来。单列出来，否则只会表现为“缺块”。
+                    if (store.columnsWithData(tx, tz) > 0) {
+                        missAcc++;
+                    }
                     // tile 不存在：顺手清掉可能残留的 VBO（store.clear 之外的擦除路径）
                     if (gate.hasBuilt(k)) {
                         com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
@@ -632,6 +640,8 @@ public final class LodRuntime {
             }
             lastMeshBytes = meshBytes;
             lastBuilds = builds;
+            missScan = missAcc;
+            missAcc = 0;
         }
 
         // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。

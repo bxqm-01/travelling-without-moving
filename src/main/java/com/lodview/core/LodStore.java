@@ -33,6 +33,14 @@ public interface LodStore extends AutoCloseable {
     /** 该 tile 的当前版本号；无数据返回 -1。 */
     int version(int tx, int tz);
 
+    /**
+     * 该 tile 已写入的列数（state != NONE）。无该 tile 返回 0。
+     *
+     * <p>与 {@link #version} 的区别：version 只有在整块被填满后才 +1，所以
+     * “version &lt; 0 但列数 &gt; 0”就是“有数据却一直构不出来”——HUD 的 miss 用它度量。
+     */
+    int columnsWithData(int tx, int tz);
+
     LodStats stats();
 
     /** 释放全部数据（换世界时调用）。 */

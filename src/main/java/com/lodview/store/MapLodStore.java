@@ -189,14 +189,28 @@ public final class MapLodStore implements LodStore {
     }
 
     /** 各状态列数（下标 = {@link State#ordinal()}），无该 tile 时返回 null。 */
-    public int[] stateCounts(int tx, int tz) {
-        final Tile tile = tiles.get(key(tx, tz));
+    public int[] stateCounts(int tx, int tz) {        final Tile tile = tiles.get(key(tx, tz));
         if (tile == null) {
             return null;
         }
         synchronized (tile.lock) {
             return tile.byState.clone();
         }
+    }
+
+    @Override
+    public int columnsWithData(int tx, int tz) {
+        final int[] counts = stateCounts(tx, tz);
+        if (counts == null) {
+            return 0;
+        }
+        int sum = 0;
+        for (int i = 0; i < counts.length; i++) {
+            if (i != State.NONE.ordinal()) {
+                sum += counts[i];
+            }
+        }
+        return sum;
     }
 
     @Override
