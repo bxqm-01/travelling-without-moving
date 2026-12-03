@@ -12,6 +12,7 @@ import com.lodview.LodView;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.Mesh;
 import com.lodview.core.RenderBackend;
+import com.lodview.core.TileKey;
 import com.lodview.store.MapLodStore;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -302,8 +303,8 @@ public final class GlRenderBackend implements RenderBackend {
                 final RadialCull.Frame cull = RadialCull.frame(view, proj, camX, camY, camZ);
                 for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
                     final long key = entry.getKey();
-                    final int tx = (int) (key >> 32);
-                    final int tz = (int) key;
+                    final int tx = TileKey.tx(key);
+                    final int tz = TileKey.tz(key);
                     if (RadialCull.culls(cull, tx * (float) tileBlocks + tileBlocks * 0.5f, TILE_PROBE_Y, tz * (float) tileBlocks + tileBlocks * 0.5f)) {
                         skippedTiles++;
                         continue;

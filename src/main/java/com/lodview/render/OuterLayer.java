@@ -8,6 +8,7 @@ import com.lodview.core.Mesh;
 import com.lodview.core.RebuildGate;
 import com.lodview.core.State;
 import com.lodview.core.TileEvictor;
+import com.lodview.core.TileKey;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
 import com.lodview.data.LodLayer;
@@ -90,8 +91,8 @@ final class OuterLayer {
                 return;
             }
             dirtySet.remove(key);
-            final int tx = (int) (key >> 32);
-            final int tz = (int) (long) key;
+            final int tx = TileKey.tx(key);
+            final int tz = TileKey.tz(key);
             gate.forget(key);
             layer.filler().forget(tx, tz);
             layer.filler().fillTile(tx, tz);
@@ -199,8 +200,8 @@ final class OuterLayer {
         final java.util.Set<Long> tracked = layer.filler().trackedTiles();
         if (tracked != null) {
             for (Long k : tracked) {
-                final int tx = (int) (k >> 32);
-                final int tz = (int) (long) k;
+                final int tx = TileKey.tx(k);
+                final int tz = TileKey.tz(k);
                 final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
                 // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
                 final boolean covered = Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) <= skipTiles - 1;

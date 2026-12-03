@@ -20,6 +20,7 @@ import com.lodview.core.Mesh;
 import com.lodview.core.MeshOptions;
 import com.lodview.core.RingWalker;
 import com.lodview.core.State;
+import com.lodview.core.TileKey;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
 import com.lodview.data.LodLayer;
@@ -782,8 +783,8 @@ public final class LodRuntime {
                 return;
             }
             QUEUED.remove(k);
-            final int tx = (int) (k >> 32);
-            final int tz = (int) (long) k;
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
@@ -846,8 +847,8 @@ public final class LodRuntime {
         tracked.addAll(gate.builtKeys());
         tracked.addAll(gate.failedKeys());
         for (long k : tracked) {
-            final int tx = (int) (k >> 32);
-            final int tz = (int) k;
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
             if (com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
                 com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
             }
@@ -1025,8 +1026,8 @@ public final class LodRuntime {
             preheatEpoch = epoch;
             preheat = new RingWalker(radiusTiles);
         }
-        final int ctx = (int) (centerTile >> 32);
-        final int ctz = (int) centerTile;
+        final int ctx = TileKey.tx(centerTile);
+        final int ctz = TileKey.tz(centerTile);
         final int[] p = new int[2];
         int budget = 12;
         while (budget > 0 && preheat.next(p)) {

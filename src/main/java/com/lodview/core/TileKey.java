@@ -17,6 +17,38 @@ public final class TileKey {
         return ((long) tx << 32) ^ (tz & 0xffffffffL);
     }
 
+    // ---- 解码（唯一入口：任何地方都不许再手写 >> 32 / 掩码）----
+
+    /** 兼容编码下的 tile x。 */
+    public static int tx(long key) {
+        return (int) (key >> 32);
+    }
+
+    /** 兼容编码下的 tile z。 */
+    public static int tz(long key) {
+        return (int) key;
+    }
+
+    /** 带层号编码的层号（0–7）；兼容编码上无意义。 */
+    public static int layer(long key) {
+        return (int) ((key >>> 61) & 7L);
+    }
+
+    /** 带层号编码的 cell 边长（2 的幂）；兼容编码上无意义。 */
+    public static int cell(long key) {
+        return 1 << (int) ((key >>> 57) & 15L);
+    }
+
+    /** 带层号编码下的 tile x（28 位符号扩展）。 */
+    public static int txStacked(long key) {
+        return (int) ((key << 7) >> 36);
+    }
+
+    /** 带层号编码下的 tile z（28 位符号扩展）。 */
+    public static int tzStacked(long key) {
+        return (int) ((key << 36) >> 36);
+    }
+
     /**
      * 带层号编码：{@code layer(3) | cellLog2(4) | tx(28) | tz(28)}，
      * tx/tz 取低 28 位（±1.34 亿 tile，远超世界边界）。
