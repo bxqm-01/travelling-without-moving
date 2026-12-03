@@ -133,6 +133,7 @@ public final class LodCacheStore {
                 if (snap == null) {
                     MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
                     REQUESTED.remove(k); // 允许以后（文件被重写后）再读一次
+                    TRIED.remove(k);     // TRIED 必须在“失败”时也撤销，否则本会话永久 miss
                     return;
                 }
                 HITS.incrementAndGet();
@@ -183,6 +184,9 @@ public final class LodCacheStore {
                 final Path f = d.resolve(snap.tx() + "_" + snap.tz() + ".bin");
                 Files.write(f, data);
                 SAVES.incrementAndGet();
+                // 刚写出的文件允许被再读一次（例如写完后立刻传送回来），
+                // 否则 TRIED 会把它记成“这个会话已经试过了”。
+                TRIED.remove(key(snap.tx(), snap.tz()));
             } catch (IOException | RuntimeException e) {
                 LOG.debug("[LodView] 缓存写入失败 ({},{}): {}", snap.tx(), snap.tz(), e.toString());
             }
