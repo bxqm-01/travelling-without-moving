@@ -430,47 +430,59 @@ public final class LodGenQueue {
         return d2;
     }
 
-    /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。 */
+    /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。
+     *  6 张表轮流清，每次只清一张：此前一次清 6 张要 18ms（约 139 万个键），
+     *  在 10 秒周期上表现成可感知的卡顿；轮转后单次约 2–4ms，一张表最多 60 秒轮一次。 */
+    private static int pruneStage;
+
     private static void prune(ChunkPos center) {
         final long t0 = System.nanoTime();
         final int gen0 = GEN.size(), gen20 = GEN2.size(), gen10 = GEN1.size(), seen0 = SEEN.size(), pend0 = PENDING.size();
         double pr = pruneRadius();
         double r2 = pr * pr;
-        PENDING.removeIf(p -> {
-            double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
-            return d2 > r2;
-        });
-        OUTER.removeIf(p -> {
-            double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
-            return d2 > r2;
-        });
-        SEEN.removeIf(key -> {
-            int x = (int) (key >> 32);
-            int z = (int) (long) key;
-            double d2 = (double) (x - center.x) * (x - center.x) + (double) (z - center.z) * (z - center.z);
-            return d2 > r2;
-        });
-        GEN.keySet().removeIf(key -> {
-            int x = (int) (key >> 32) << 3;
-            int z = (int) (long) key << 3;
-            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
-                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
-            return d2 > r2;
-        });
-        GEN2.keySet().removeIf(key -> {
-            int x = (int) (key >> 32) << 1;
-            int z = (int) (long) key << 1;
-            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
-                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
-            return d2 > r2;
-        });
-        GEN1.keySet().removeIf(key -> {
-            int x = (int) (key >> 32);
-            int z = (int) (long) key;
-            double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
-                    + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
-            return d2 > r2;
-        });
+        final int stage = pruneStage++ % 6;
+        if (stage == 0) {
+            PENDING.removeIf(p -> {
+                double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
+                return d2 > r2;
+            });
+        } else if (stage == 1) {
+            OUTER.removeIf(p -> {
+                double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
+                return d2 > r2;
+            });
+        } else if (stage == 2) {
+            SEEN.removeIf(key -> {
+                int x = (int) (key >> 32);
+                int z = (int) (long) key;
+                double d2 = (double) (x - center.x) * (x - center.x) + (double) (z - center.z) * (z - center.z);
+                return d2 > r2;
+            });
+        } else if (stage == 3) {
+            GEN.keySet().removeIf(key -> {
+                int x = (int) (key >> 32) << 3;
+                int z = (int) (long) key << 3;
+                double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                        + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+                return d2 > r2;
+            });
+        } else if (stage == 4) {
+            GEN2.keySet().removeIf(key -> {
+                int x = (int) (key >> 32) << 1;
+                int z = (int) (long) key << 1;
+                double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                        + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+                return d2 > r2;
+            });
+        } else {
+            GEN1.keySet().removeIf(key -> {
+                int x = (int) (key >> 32);
+                int z = (int) (long) key;
+                double d2 = ((double) (x >> 4) - center.x) * ((double) (x >> 4) - center.x)
+                        + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
+                return d2 > r2;
+            });
+        }
         final int removed = (gen0 - GEN.size()) + (gen20 - GEN2.size()) + (gen10 - GEN1.size())
                 + (seen0 - SEEN.size()) + (pend0 - PENDING.size());
         com.lodview.core.Diag.prune(System.nanoTime() - t0, removed);
