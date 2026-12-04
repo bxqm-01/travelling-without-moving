@@ -183,6 +183,9 @@ public final class LodRuntime {
     /** 进世界后“由近到远”请求磁盘缓存的游标。 */
     private RingWalker preheat;
     private int preheatEpoch = -1;
+    private int preheatCtx = Integer.MIN_VALUE;
+    private int preheatCtz = Integer.MIN_VALUE;
+    private int preheatRadius = -1;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
     private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -496,6 +499,10 @@ public final class LodRuntime {
                 LOG.info("[TWM] teleport jump {} tiles, flush dirty queue", jump);
                 DIRTY_TILES.clear();
                 QUEUED.clear();
+                carveSeen.clear();
+                if (outer != null) {
+                    outer.flush();
+                }
             }
         }
         lastCtx = ctx;
@@ -1103,9 +1110,18 @@ public final class LodRuntime {
         if (epoch != preheatEpoch || preheat == null) {
             preheatEpoch = epoch;
             preheat = new RingWalker(radiusTiles);
+            preheatCtx = Integer.MIN_VALUE;
+            preheatRadius = -1;
         }
         final int ctx = TileKey.tx(centerTile);
         final int ctz = TileKey.tz(centerTile);
+        // 游标只在“世界/中心/半径”都没变时保留；否则调大视距后 maxRing 耗尽会永久停摆。
+        if (ctx != preheatCtx || ctz != preheatCtz || radiusTiles != preheatRadius) {
+            preheatCtx = ctx;
+            preheatCtz = ctz;
+            preheatRadius = radiusTiles;
+            preheat = new RingWalker(radiusTiles);
+        }
         final int[] p = new int[2];
         int budget = 12;
         while (budget > 0 && preheat.next(p)) {

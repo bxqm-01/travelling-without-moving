@@ -96,6 +96,12 @@ final class OuterLayer {
         }
     }
 
+    /** 传送/跨维度：旧位置的待重读 tile 全部作废（否则新位置先花几十 tick 处理旧脏块）。 */
+    void flush() {
+        dirty.clear();
+        dirtySet.clear();
+    }
+
     /** 每 tick 最多重读 4 个脏 tile：GEN 是逐块到达的，不能一次性全刷。 */
     private void drainDirty() {
         for (int i = 0; i < 4; i++) {
@@ -218,20 +224,27 @@ final class OuterLayer {
         }
 
         // 只在“已经离开本层覆盖范围”时删：内圈（<768）交给 L2/原版，不删数据。
+        // 键来源必须取并集：只遍历 trackedTiles 会漏掉“已建 VBO 但 fill 标记已被清”的 tile，
+        // 它们会永远留在 gate/backend/records 里（L2 的 evictBeyond 一直是这样做的）。
         final java.util.Set<Long> tracked = layer.filler().trackedTiles();
+        final java.util.Set<Long> keys = new java.util.LinkedHashSet<>();
         if (tracked != null) {
-            for (Long k : tracked) {
-                final int tx = TileKey.tx(k);
-                final int tz = TileKey.tz(k);
-                final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
-                // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
-                final boolean covered = TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles);
-                if (far || covered) {
-                    gate.forget(k);
-                    layer.filler().forget(tx, tz);
-                    layer.store().removeTile(tx, tz);
-                    backend.dispose(tx, tz);
-                }
+            keys.addAll(tracked);
+        }
+        keys.addAll(gate.builtKeys());
+        keys.addAll(gate.failedKeys());
+        for (Long k : keys) {
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
+            final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
+            // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
+            final boolean covered = TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles);
+            if (far || covered) {
+                gate.forget(k);
+                layer.filler().forget(tx, tz);
+                layer.store().removeTile(tx, tz);
+                layer.records().remove(k);
+                backend.dispose(tx, tz);
             }
         }
     }
