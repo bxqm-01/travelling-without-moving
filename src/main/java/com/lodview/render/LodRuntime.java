@@ -611,7 +611,7 @@ public final class LodRuntime {
                 // 旧路径的 heights 是 34×34、外面一圈是真实邻列，所以 tile 公共边上照常出墙；
                 // 这里按同一口径把快照外那一圈（cell 索引 lx/lz ∈ [-1,32]）从 store 采出来，
                 // 让 v2 的边界墙与旧路径逐顶点一致（少了它每个 tile 边界会留 1 格竖缝）。
-                final int cell = MeshOptions.DEFAULT.cell();
+                final int cell = store.cell();
                 // 主线程先把 34×34 的边界环采成纯数组：pipeline.build 之后若挪到 worker，
                 // 也不会再去读非线程安全的 store（审计 R 项）。cell 索引 [-1..32] → 0..33。
                 final int[] ringH = new int[34 * 34];
