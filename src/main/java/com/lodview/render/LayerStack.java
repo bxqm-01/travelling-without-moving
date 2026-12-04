@@ -1,0 +1,76 @@
+package com.lodview.render;
+
+import com.lodview.core.FrustumInfo;
+import net.minecraft.client.Minecraft;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 多层容器：目前只装 L2 之外的外层（L3），但接口按“列表”设计。
+ *
+ * <p>每层必须是独立实例：{@code GlRenderBackend} 的剔除中心、{@code MapLodStore} 的 cell、
+ * {@code RebuildGate} 的版本表都按层固定，不能共享。共享的只有调度预算与数据源。
+ */
+final class LayerStack {
+
+    private final List<OuterLayer> layers = new ArrayList<>(2);
+
+    void add(OuterLayer layer) {
+        layers.add(layer);
+    }
+
+    boolean isEmpty() {
+        return layers.isEmpty();
+    }
+
+    int size() {
+        return layers.size();
+    }
+
+    List<OuterLayer> layers() {
+        return Collections.unmodifiableList(layers);
+    }
+
+    void tick(Minecraft mc) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).tick(mc);
+        }
+    }
+
+    void draw(FrustumInfo frustum) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).draw(frustum);
+        }
+    }
+
+    void onChunkLoaded(int cx, int cz) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).onChunkLoaded(cx, cz);
+        }
+    }
+
+    void resetAll() {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).resetAll();
+        }
+    }
+
+    void disposeAll() {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).disposeAll();
+        }
+    }
+
+    /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充。 */
+    String[] hudLines() {
+        final String[] out = new String[layers.size()];
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            out[i] = "[L" + l.index() + "] cell" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
+                    + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled();
+        }
+        return out;
+    }
+}

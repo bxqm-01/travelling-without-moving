@@ -107,7 +107,7 @@ public final class LodRuntime {
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
     private final LodLayer layer;
     /** L3: cell=2, 768-1024. null = disabled. */
-    private com.lodview.render.OuterLayer outer;
+    private com.lodview.render.LayerStack stack;
     private final MapLodStore store;
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 + 两个可调项。 */
     private MeshOptions meshOptions() {
@@ -231,8 +231,16 @@ public final class LodRuntime {
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 LodGenQueue::dataAt);
         this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
-        if (!Boolean.getBoolean("lodview.l3off")) {
-            this.outer = new com.lodview.render.OuterLayer(supplier);
+        this.stack = new com.lodview.render.LayerStack();
+        for (com.lodview.core.LayerLayout.Layer planLayer : com.lodview.core.LayerPlan.active()) {
+            if (planLayer.cell() == 1) {
+                continue;   // L2 由 this.layer/store/filler 直接管理
+            }
+            final int skip = com.lodview.core.LayerPlan.skipTiles(planLayer,
+                    mc.options.renderDistance().get(), Math.max(1, mc.options.renderDistance().get() / 2));
+            this.stack.add(new com.lodview.render.OuterLayer(planLayer, skip, supplier));
+        }
+        if (!this.stack.isEmpty()) {
             com.lodview.client.LodGenQueue.setGenRadius(64);
         }
         this.store = layer.store();
@@ -346,40 +354,31 @@ public final class LodRuntime {
         }
         final LodStats stats = rt.hudStats != null ? rt.hudStats : rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
-        // 原版 F3 的文字挤在两侧，我们只在右下角放 4 行短句 + 半透明底，避免和 F3 抢宽度。
-        final String[] lines = {
-                "TWM " + (LodRuntime.enabled ? "on" : "off")
-                        + "  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
-                        + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
-                + "  l3=" + (rt.outer == null ? "off" : rt.outer.filled() + "/" + rt.outer.tiles() + "/" + rt.outer.drawn())
-                        + "  boost=" + lightBoost
-                        + "  greedy=" + (greedyTop ? "on" : "off")
-                        + "  merge=" + greedyPct()
-                        + "  layer=L" + LayerLayout.active()[0].index()
-                        + "/" + LayerLayout.active()[0].endBlocks(),
-                "live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
-                        + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
-                        + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE),
-                "arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes()) + "/" + mb(rt.backend.capacityBytes()) + "MB"
-                        + "  job=" + rt.building.size() + "/" + rt.meshResults.size()
-                        + "  " + LodCacheStore.statsLine(),
-                "heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
-                        + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB"
-                        + "  mesh=+" + rt.meshRateKb + "KB/s"
-                        + " build=+" + rt.buildRate + "/s"
-                        + "  direct=" + directMb()
-                        + "  miss=" + rt.missScan
-                        + "  " + com.lodview.core.Diag.line()
-        };
-        int y = g.guiHeight() - 8;        for (int i = lines.length - 1; i >= 0; i--) {
-            final String line = lines[i];
-            final int w = mc.font.width(line);
-            final int x = g.guiWidth() - 6 - w;
-            // 暗底 + 白字（带阴影）：直接盖在天空/雪地上也能看清。
-            g.fill(x - 3, y - 2, x + w + 3, y + 9, 0xB0000000);
-            g.drawString(mc.font, line, x, y, 0xFFFFFFFF, true);
-            y -= 11;
+        final java.util.List<String> out = new java.util.ArrayList<>(8);
+        out.add("[TWM] " + (LodRuntime.enabled ? "on" : "off")
+                + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
+                + "  rd=" + mc.options.renderDistance().get()
+                + "  boost=" + lightBoost + "  greedy=" + (greedyTop ? "on" : "off")
+                + "  merge=" + greedyPct());
+        out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
+                + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
+                + "/" + mb(rt.backend.capacityBytes()) + "MB");
+        if (rt.stack != null && !rt.stack.isEmpty()) {
+            for (String s : rt.stack.hudLines()) {
+                out.add(s);
+            }
         }
+        out.add("[src] live=" + stats.count(State.LIVE) + " region=" + stats.count(State.REGION)
+                + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
+                + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE));
+        out.add("[work] build=+" + rt.buildRate + "/s  up=+" + rt.meshRateKb + "KB/s  job="
+                + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
+                + "  " + com.lodview.core.Diag.line());
+        out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
+                + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
+                + "  " + LodCacheStore.statsLine());
+        HudPanel.draw(g, mc, out.toArray(new String[0]));
     }
 
     /**
@@ -419,8 +418,8 @@ public final class LodRuntime {
         backend.disposeAll();
         store.clear();
         gate.clear();
-        if (outer != null) {
-            outer.resetAll();
+        if (stack != null && !stack.isEmpty()) {
+            stack.resetAll();
         }
         preheatEpoch = -1;
         preheatCtx = Integer.MIN_VALUE;
@@ -446,8 +445,8 @@ public final class LodRuntime {
             QUEUED.clear();
             rt.gate.clear();
             rt.backend.disposeAll();
-            if (rt.outer != null) {
-                rt.outer.disposeAll();
+            if (rt.stack != null && !rt.stack.isEmpty()) {
+                rt.stack.disposeAll();
             }
             // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
             RegionSampler.reset();
@@ -676,8 +675,8 @@ public final class LodRuntime {
         // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
         evictBeyond(ctx, ctz);
-        if (outer != null) {
-            outer.tick(mc);
+        if (stack != null && !stack.isEmpty()) {
+            stack.tick(mc);
         }
 
         // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
@@ -805,8 +804,8 @@ public final class LodRuntime {
         // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
         // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
         final LodRuntime rt = instance;
-        if (rt != null && rt.outer != null) {
-            rt.outer.onChunkLoaded(cx, cz);
+        if (rt != null && rt.stack != null && !rt.stack.isEmpty()) {
+            rt.stack.onChunkLoaded(cx, cz);
         }
     }
 
@@ -999,8 +998,8 @@ public final class LodRuntime {
 
     private void render(FrustumInfo frustum) {
         backend.draw(frustum, 1.0f);
-        if (outer != null) {
-            outer.draw(frustum);
+        if (stack != null && !stack.isEmpty()) {
+            stack.draw(frustum);
         }
         if (!firstDrawLogged && backend.drawnTiles() > 0) {
             firstDrawLogged = true;

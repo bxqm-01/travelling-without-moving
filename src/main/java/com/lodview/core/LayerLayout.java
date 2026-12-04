@@ -33,15 +33,20 @@ public final class LayerLayout {
     }
 
     /**
-     * 当前声明的层表。L2 是唯一实际启用的层（cell=1，0–768）；
-     * L3 只是占位（cell=2，768–2048），接线时才启用，避免“声明了却没数据”的假象。
+     * 层表（唯一真相）。每一层的 {@code endBlocks} 必须等于下一层的 {@code startBlocks}，
+     * 且必须是该层 tile 边长的整数倍——这两条由 {@code LayerStackCheck} 断言。
+     *
+     * <p>注意：这里的“覆盖区间”是<b>设计口径</b>。运行时的内洞（L2 让给原版的那一圈）
+     * 不等于 {@code startBlocks}：它随视距变化（{@code rd/2} tile），所以
+     * {@code LayerPass} 的 skipTiles 必须由调用方显式传入，不能从这里推导。
      */
     private static final Layer[] DECLARED = {
             new Layer(2, 1, 0, 768),
-            new Layer(3, 2, 768, 2048),
-            new Layer(4, 4, 2048, 4096),
-            new Layer(5, 8, 4096, 8192),
-            new Layer(6, 16, 8192, 16384),
+            new Layer(3, 2, 768, 1024),
+            new Layer(4, 4, 1024, 2048),
+            new Layer(5, 8, 2048, 4096),
+            new Layer(6, 16, 4096, 8192),
+            new Layer(7, 32, 8192, 16384),
     };
 
     private LayerLayout() {

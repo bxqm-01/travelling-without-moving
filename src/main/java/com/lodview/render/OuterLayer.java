@@ -4,6 +4,7 @@ import com.lodview.pipeline.BorderHeights;
 import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.LayerLayout;
+import com.lodview.core.LayerPlan;
 import com.lodview.core.Mesh;
 import com.lodview.core.RebuildGate;
 import com.lodview.core.State;
@@ -26,9 +27,6 @@ import net.minecraft.client.Minecraft;
  */
 final class OuterLayer {
 
-    private static final int START_BLOCKS = 768;
-    private static final int END_BLOCKS = 1024;
-
     private final LodLayer layer;
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend;
@@ -42,6 +40,7 @@ final class OuterLayer {
     private int scanUpFail;
     private final com.lodview.data.ColumnSupplier supplier;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving");
+    private final LayerLayout.Layer layout;
 
     /** 本层 tile 边长（方块）。 */
     private final int tileBlocks;
@@ -58,15 +57,31 @@ final class OuterLayer {
     private volatile int playerTileX;
     private volatile int playerTileZ;
 
-    OuterLayer(ColumnSupplier supplier) {
-        final LayerLayout.Layer layout = new LayerLayout.Layer(3, 2, START_BLOCKS, END_BLOCKS);
-        this.layer = new LodLayer(layout, supplier, 3, END_BLOCKS / (LayerLayout.TILE_COLUMNS * layout.cell()));
+    OuterLayer(LayerLayout.Layer layout, int skipTiles, ColumnSupplier supplier) {
+        this.layout = layout;
+        this.layer = new LodLayer(layout, supplier, 3, LayerPlan.radiusTiles(layout));
         this.tileBlocks = layout.tileBlocks();
-        this.radiusTiles = END_BLOCKS / tileBlocks;
-        this.skipTiles = START_BLOCKS / tileBlocks;
+        this.radiusTiles = LayerPlan.radiusTiles(layout);
+        this.skipTiles = Math.max(1, skipTiles);
         this.backend = new GlRenderBackend(tileBlocks);
         this.gate = new RebuildGate(layer.records());
         this.supplier = supplier;
+    }
+
+    int index() {
+        return layout.index();
+    }
+
+    int cell() {
+        return layout.cell();
+    }
+
+    int startBlocks() {
+        return layout.startBlocks();
+    }
+
+    int endBlocks() {
+        return layout.endBlocks();
     }
 
     int tiles() {
