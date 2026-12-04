@@ -101,6 +101,38 @@ public final class MapLodStore implements LodStore {
         return setColumn(wx, wz, height, rgb, ColumnView.DEFAULT_LIGHT, state);
     }
 
+    /**
+     * 区块卸载时把该 tile 里所有 LIVE 列降回 NONE，让下一次 fillTile 用 region/GEN 重写。
+     * <p>不降级的话，{@code LodTileFiller} 的 isCovered 短路会把“卸载前的 LIVE 快照”当成永久权威，
+     * 这段时间里 /setblock、破坏方块在 LOD 上永远不会体现。
+     *
+     * @return 被降级的列数
+     */
+    public int demoteLive(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
+            return 0;
+        }
+        int n = 0;
+        synchronized (tile.lock) {
+            final byte live = (byte) State.LIVE.ordinal();
+            final byte none = (byte) State.NONE.ordinal();
+            for (int i = 0; i < tile.state.length; i++) {
+                if (tile.state[i] == live) {
+                    tile.byState[live]--;
+                    tile.byState[none]++;
+                    tile.valid--;
+                    tile.state[i] = none;
+                    n++;
+                }
+            }
+            if (n > 0) {
+                tile.version++;
+            }
+        }
+        return n;
+    }
+
     /** 调用方必须持有 {@code tile.lock}。 */
     private static boolean apply(Tile tile, int idx, short h, int rgb, byte l, byte s) {
         final byte oldState = tile.state[idx];

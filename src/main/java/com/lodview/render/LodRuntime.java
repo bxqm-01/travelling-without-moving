@@ -776,10 +776,23 @@ public final class LodRuntime {
     }
 
     /**
-     * 区块卸载 → 同样重读：LIVE 列已经不在内存里，剩下的真值只能来自 region，
-     * 不重读会把卸载前的 LIVE 数据（可能被挖过/建过）一直当成权威。
+     * 区块卸载 → 先把该 tile 的 LIVE 列降回 NONE，再重读：
+     * 卸载后 LIVE 快照已不可信（可能被挖过/建过），不降级会让 isCovered 短路永远挡住 region 真值。
      */
     public static void chunkUnloaded(int cx, int cz) {
+        final LodRuntime rt = instance;
+        if (rt != null) {
+            final int tb = rt.store.tileBlocks();
+            final int x0 = Math.floorDiv(cx * 16, tb);
+            final int x1 = Math.floorDiv(cx * 16 + 15, tb);
+            final int z0 = Math.floorDiv(cz * 16, tb);
+            final int z1 = Math.floorDiv(cz * 16 + 15, tb);
+            for (int tz = z0; tz <= z1; tz++) {
+                for (int tx = x0; tx <= x1; tx++) {
+                    rt.store.demoteLive(tx, tz);
+                }
+            }
+        }
         chunkLoaded(cx, cz);
     }
 
