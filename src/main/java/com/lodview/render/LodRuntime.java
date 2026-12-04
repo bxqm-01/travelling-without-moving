@@ -85,6 +85,11 @@ public final class LodRuntime {
     /** 每 tick 最多淘汰多少个 tile：视距缩小时避免一帧上千次 GL 删除（传送另有硬重置）。 */
     private static final int MAX_EVICT_PER_TICK = 256;
 
+    /** C1/C2：淘汰隔 tick 跑，容器复用（避免每 tick 新建集合）。 */
+    private int evictPhase;
+    private final java.util.LinkedHashSet<Long> evictTracked = new java.util.LinkedHashSet<>();
+    private final java.util.ArrayList<Long> evictOutside = new java.util.ArrayList<>();
+
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
 
@@ -949,25 +954,31 @@ public final class LodRuntime {
      * 每 tick 都跑（哪怕本帧没有新 tile），保证“卸载一定被执行到”。
      */
     private void evictBeyond(int ctx, int ctz) {
+        // C1：隔 tick 跑。一次视距收缩 2000+ 个 tile 时，2 tick 一次、每次 256 个，20 tick/s
+        // 下仍有 2560 个/s 的额度；同时把“每 tick 全表扫描 + 三个集合复制”的固定成本减半。
+        if ((evictPhase++ & 1) != 0) {
+            return;
+        }
         final int limit = radiusTiles + 2;
-        // 已建 VBO 的 + 仅填充/覆盖过的，都要按同一半径淘汰；否则后两类永远留在集合里。
-        final java.util.LinkedHashSet<Long> tracked = new java.util.LinkedHashSet<>(filler.trackedTiles());
+        // C2：复用容器。稳态下这里每 tick 会新建 LinkedHashSet + ArrayList，
+        // 20 tick/s 的垃圾量不小，改成清空复用。
+        final java.util.LinkedHashSet<Long> tracked = evictTracked;
+        tracked.clear();
+        tracked.addAll(filler.trackedTiles());
         tracked.addAll(gate.builtKeys());
         tracked.addAll(gate.failedKeys());
         // 先把“越界”的挑出来，再按距玩家从远到近删——一次视距收缩可能有上千个 tile，
         // 若在同一 tick 全删，每个都要一次 GL 删除，会顶出一帧几十毫秒的尖峰。
-        java.util.ArrayList<Long> outside = null;
+        final java.util.ArrayList<Long> outside = evictOutside;
+        outside.clear();
         for (long k : tracked) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
-                if (outside == null) {
-                    outside = new java.util.ArrayList<>();
-                }
                 outside.add(k);
             }
         }
-        if (outside == null) {
+        if (outside.isEmpty()) {
             return;
         }
         if (outside.size() > MAX_EVICT_PER_TICK) {
