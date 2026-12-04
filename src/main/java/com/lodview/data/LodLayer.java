@@ -50,9 +50,15 @@ public final class LodLayer {
         return layout.cell();
     }
 
+    /**
+     * L2 必须覆盖到 768 格（L3 的起点），否则低视距时 L2/L3 之间会留下空白环。
+     * tile 23 覆盖 [736,768)，正好抵达 768；取 24 会多出 768–800 与 L3 重叠 32 格。
+     */
+    private static final int MIN_RADIUS_TILES = 23;
+
     /** 本层要建到多少个 tile 半径（tile 数）。原版视距越远，外圈越宽。 */
     public int radiusTiles(int renderDistanceChunks) {
-        return Math.min(maxRadiusTiles, renderDistanceChunks + 2);
+        return Math.min(maxRadiusTiles, Math.max(renderDistanceChunks + 2, MIN_RADIUS_TILES));
     }
 
     /** 本层是否覆盖这个方块范围（用于“内圈让位给原版”这类判断）。 */

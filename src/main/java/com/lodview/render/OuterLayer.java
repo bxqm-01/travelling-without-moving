@@ -253,6 +253,20 @@ final class OuterLayer {
         backend.draw(frustum, 1.0f);
     }
 
+    /** 传送/跨维度：整层丢弃（与 L2 的硬重置同口径），一次 disposeAll 代替逐 tile GL 删除。 */
+    void resetAll() {
+        flush();
+        backend.disposeAll();
+        layer.store().clear();
+        gate.clear();
+        scanNoVer = 0;
+        scanBuilt = 0;
+        scanCand = 0;
+        scanNoSnap = 0;
+        scanEmpty = 0;
+        scanUpFail = 0;
+    }
+
     void disposeAll() {
         backend.disposeAll();
         gate.clear();

@@ -82,6 +82,8 @@ public final class LodRuntime {
     private static final int CARVE_GRACE_TICKS = 40;
     /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
     private static final int MAX_RADIUS_TILES = 24;
+    /** 每 tick 最多淘汰多少个 tile：视距缩小时避免一帧上千次 GL 删除（传送另有硬重置）。 */
+    private static final int MAX_EVICT_PER_TICK = 256;
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
@@ -396,6 +398,32 @@ public final class LodRuntime {
         LOG.info("[TWM] light boost = {}", next);
     }
 
+    /**
+     * 传送/跨维度：整表硬重置，用一次 {@code disposeAll} 代替逐 tile 的 {@code glDeleteBuffers}。
+     *
+     * <p>增量淘汰在传送时一帧要删 1500–2500 个 tile，每个都走一次 GL 删除 + 四次表清理，
+     * 是“传送一下大卡”的主要来源；这里整体丢弃后靠磁盘缓存重建，代价是短暂的空画面。
+     */
+    private void hardReset() {
+        DIRTY_TILES.clear();
+        QUEUED.clear();
+        carveSeen.clear();
+        building.clear();
+        meshResults.clear();
+        uploadFailLogged.clear();
+        backend.disposeAll();
+        store.clear();
+        gate.clear();
+        if (outer != null) {
+            outer.resetAll();
+        }
+        preheatEpoch = -1;
+        preheatCtx = Integer.MIN_VALUE;
+        preheatCtz = Integer.MIN_VALUE;
+        preheatRadius = -1;
+        refreshRing = 0;
+    }
+
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
     public static void shutdown() {
         final LodRuntime rt = instance;
@@ -496,13 +524,8 @@ public final class LodRuntime {
         if (lastCtx != Integer.MIN_VALUE) {
             final int jump = Math.max(Math.abs(ctx - lastCtx), Math.abs(ctz - lastCtz));
             if (jump > 64) {
-                LOG.info("[TWM] teleport jump {} tiles, flush dirty queue", jump);
-                DIRTY_TILES.clear();
-                QUEUED.clear();
-                carveSeen.clear();
-                if (outer != null) {
-                    outer.flush();
-                }
+                LOG.info("[TWM] teleport jump {} tiles, hard reset", jump);
+                hardReset();
             }
         }
         lastCtx = ctx;
@@ -931,12 +954,33 @@ public final class LodRuntime {
         final java.util.LinkedHashSet<Long> tracked = new java.util.LinkedHashSet<>(filler.trackedTiles());
         tracked.addAll(gate.builtKeys());
         tracked.addAll(gate.failedKeys());
+        // 先把“越界”的挑出来，再按距玩家从远到近删——一次视距收缩可能有上千个 tile，
+        // 若在同一 tick 全删，每个都要一次 GL 删除，会顶出一帧几十毫秒的尖峰。
+        java.util.ArrayList<Long> outside = null;
         for (long k : tracked) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
-                com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
+                if (outside == null) {
+                    outside = new java.util.ArrayList<>();
+                }
+                outside.add(k);
             }
+        }
+        if (outside == null) {
+            return;
+        }
+        if (outside.size() > MAX_EVICT_PER_TICK) {
+            final int fx = ctx;
+            final int fz = ctz;
+            outside.sort((a, b) -> Integer.compare(
+                    Math.max(Math.abs(TileKey.tx(b) - fx), Math.abs(TileKey.tz(b) - fz)),
+                    Math.max(Math.abs(TileKey.tx(a) - fx), Math.abs(TileKey.tz(a) - fz))));
+        }
+        final int n = Math.min(outside.size(), MAX_EVICT_PER_TICK);
+        for (int i = 0; i < n; i++) {
+            final long k = outside.get(i);
+            com.lodview.core.TileEvictor.evict(evictSink, k, TileKey.tx(k), TileKey.tz(k));
         }
     }
 
