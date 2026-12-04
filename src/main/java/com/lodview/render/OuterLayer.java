@@ -50,9 +50,13 @@ final class OuterLayer {
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
-    /** GEN/region 数据到达时要重读的 L3 tile（按 64 格对齐，去重）。 */
-    private final java.util.Queue<Long> dirty = new java.util.ArrayDeque<>();
-    private final java.util.Set<Long> dirtySet = new java.util.HashSet<>();
+    /** GEN/region 数据到达时要重读的 L3 tile（按 64 格对齐，去重）。
+     *  回调发生在 region IO 线程，必须用并发容器；L2 一直如此（LodRuntime 的 DIRTY_TILES/QUEUED）。 */
+    private final java.util.Queue<Long> dirty = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.Set<Long> dirtySet = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
+    private volatile int playerTileX;
+    private volatile int playerTileZ;
 
     OuterLayer(ColumnSupplier supplier) {
         final LayerLayout.Layer layout = new LayerLayout.Layer(3, 2, START_BLOCKS, END_BLOCKS);
@@ -74,12 +78,20 @@ final class OuterLayer {
         return s == null ? -1 : s.size();
     }
 
-    /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。 */
+    /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
+     *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
     void onChunkLoaded(int cx, int cz) {
         final int tx = Math.floorDiv(cx * 16, tileBlocks);
         final int tz = Math.floorDiv(cz * 16, tileBlocks);
+        final int cheb = Math.max(Math.abs(tx - playerTileX), Math.abs(tz - playerTileZ));
+        if (cheb < skipTiles) {
+            return;
+        }
         final long key = com.lodview.core.TileKey.of(tx, tz);
-        if (dirtySet.add(key) && dirtySet.size() <= 512) {
+        if (dirtySet.size() >= 512) {
+            return;
+        }
+        if (dirtySet.add(key)) {
             dirty.add(key);
         }
     }
@@ -114,11 +126,14 @@ final class OuterLayer {
             return;
         }
         ticks++;
-        drainDirty();
         final int px = (int) Math.floor(mc.player.getX());
         final int pz = (int) Math.floor(mc.player.getZ());
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
+        // 先更新玩家 tile：onChunkLoaded 在 IO 线程用它判断“这个 tile 归不归 L3”。
+        playerTileX = ctx;
+        playerTileZ = ctz;
+        drainDirty();
 
         final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);

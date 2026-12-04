@@ -645,15 +645,15 @@ public final class LodRuntime {
             outer.tick(mc);
         }
 
-        // 4) HUD 统计 5Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 200ms 一次。
+        // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
         if ((++hudTick % 10) == 0) {
             hudStats = store.stats();
-            // 区间增量：把“进程累计”换算成每秒速率，才能看出现在是不是在建东西。
+            // 区间增量：采样窗口是 10 tick = 0.5 s，所以要乘 2 才是每秒；乘 5 会把读数放大 2.5 倍。
             final long meshBytes = ColumnPipeline.MESH_BYTES.get();
             final long builds = ColumnPipeline.BUILDS.get();
             if (hudTick > 10) {
-                meshRateKb = (int) ((meshBytes - lastMeshBytes) / 1024L * 5L);
-                buildRate = (int) ((builds - lastBuilds) * 5L);
+                meshRateKb = (int) ((meshBytes - lastMeshBytes) / 1024L * 2L);
+                buildRate = (int) ((builds - lastBuilds) * 2L);
             }
             lastMeshBytes = meshBytes;
             lastBuilds = builds;
