@@ -144,7 +144,7 @@ final class OuterLayer {
         final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
-        if ((ticks % 200) == 0) {
+        if (LodRuntime.debugHud && (ticks % 200) == 0) {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
