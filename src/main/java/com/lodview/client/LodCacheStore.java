@@ -24,39 +24,51 @@ import org.slf4j.LoggerFactory;
 /**
  * 磁盘 LOD 缓存（P2）。只负责“文件 ↔ 快照”，不碰 store、不碰 GL。
  *
- * <p>安全原则：缓存永远只是**候选数据**。读回的东西由调用方按 {@code State.GEN}
- * 提交给 store，写入口的等级守卫会把 LIVE/REGION 挡在上面，所以缓存盖不过真值。
+ * <p>安全原则：缓存永远只是<b>候选数据</b>。读回的东西由调用方按 {@code State.GEN} 提交给 store，
+ * 写入口的等级守卫会把 LIVE/REGION 拦在上面，所以缓存盖不过真值。
  *
- * <p>目录：{@code <gameDir>/twm-cache/<worldKey>/<tx>_<tz>.bin}，每个 tile 约 8–9 KB。
+ * <p><b>按 cell 隔离</b>：同一 tx/tz 在 cell=1（L2，32 格 tile）与 cell=2（L3，64 格 tile）
+ * 下覆盖的世界范围差一倍。文件名与内存键都带 cell，读写各走各的命名空间；
+ * 旧格式（cell-blind、FORMAT=1）读不到就重新生成，不做迁移。
+ *
+ * <p>目录：{@code <gameDir>/twm-cache/<worldKey>/c<cell>_<tx>_<tz>.bin}，每个 tile 约 8–9 KB。
  */
 public final class LodCacheStore {
 
     private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
-    /** 单线程 IO：读盘/写盘都不占客户端线程。 */
+    /** 单线程 IO：读盘、写盘都不占客户端线程。 */
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
         final Thread t = new Thread(r, "TWM-cache");
         t.setDaemon(true);
         return t;
     });
 
-    /** 已请求、尚未读回的 tile（避免重复排队）。 */
+    /** 一个读回的 tile：带 cell（决定它属于哪一层）。 */
+    public record Entry(int cell, TileSnapshot snap) {
+    }
+
+    /** 已请求、尚未读回的 tile（避免重复排队）。key 含 cell。 */
     private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
-    /** 每个 tile 每个世界只尝试读一次：否则缺文件的 tile 会每 tick 重新 stat+REQUESTS，白烧 IO 与计数。 */
+    /** 每个 tile 每个世界只尝试读一次。key 含 cell。 */
     private static final Set<Long> TRIED = ConcurrentHashMap.newKeySet();
     /** 换世界计数：LodRuntime 用它重置“从近到远”的预热游标。 */
-    private static final java.util.concurrent.atomic.AtomicInteger EPOCH = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger EPOCH =
+            new java.util.concurrent.atomic.AtomicInteger();
     /** 观测计数：请求过多少、真正读到多少、跳过多少（文件不存在/过期/坏）。 */
-    private static final java.util.concurrent.atomic.AtomicInteger REQUESTS = new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicInteger HITS = new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicInteger MISSES = new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicInteger SAVES = new java.util.concurrent.atomic.AtomicInteger();
-    /** 读回、等客户端线程应用的快照。 */
-    private static final ConcurrentLinkedQueue<TileSnapshot> LOADED = new ConcurrentLinkedQueue<>();
+    private static final java.util.concurrent.atomic.AtomicInteger REQUESTS =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger HITS =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger MISSES =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger SAVES =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** 读回、等客户端线程应用的快照（带 cell）。 */
+    private static final ConcurrentLinkedQueue<Entry> LOADED = new ConcurrentLinkedQueue<>();
     /** 本世界是否已算过目录（换世界要重置）。 */
     private static volatile long world;
     private static volatile Path dir;
-
 
     private LodCacheStore() {
     }
@@ -102,12 +114,12 @@ public final class LodCacheStore {
     }
 
     /** 请求读一个 tile（幂等；文件不存在时自然什么也不发生）。 */
-    public static void requestLoad(int tx, int tz) {
+    public static void requestLoad(int cell, int tx, int tz) {
         final Path d = dir;
         if (d == null) {
             return;
         }
-        final long k = key(tx, tz);
+        final long k = key(cell, tx, tz);
         if (!TRIED.add(k)) {
             return;
         }
@@ -120,7 +132,7 @@ public final class LodCacheStore {
         final int epoch = EPOCH.get();
         IO.execute(() -> {
             try {
-                final Path f = d.resolve(tx + "_" + tz + ".bin");
+                final Path f = d.resolve(file(cell, tx, tz));
                 if (!Files.isRegularFile(f)) {
                     MISSES.incrementAndGet();
                     return;
@@ -129,7 +141,7 @@ public final class LodCacheStore {
                 if (EPOCH.get() != epoch) {
                     return; // 旧世界的结果直接丢弃，别灌进新世界
                 }
-                final TileSnapshot snap = LodCache.decode(data, w);
+                final TileSnapshot snap = LodCache.decode(data, w, cell);
                 if (snap == null) {
                     MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
                     REQUESTED.remove(k); // 允许以后（文件被重写后）再读一次
@@ -137,25 +149,25 @@ public final class LodCacheStore {
                     return;
                 }
                 HITS.incrementAndGet();
-                LOADED.add(snap);
+                LOADED.add(new Entry(cell, snap));
                 REQUESTED.remove(k);
             } catch (IOException | RuntimeException e) {
                 REQUESTED.remove(k);
-                LOG.debug("[TWM] 缓存读取失败 ({},{}): {}", tx, tz, e.toString());
+                LOG.debug("[TWM] 缓存读取失败 (c{}, {},{}): {}", cell, tx, tz, e.toString());
             }
         });
     }
 
-    /** 客户端线程：取出读回的 tile（调用方负责写进 store）。 */
     /** Diagnostic: number of decoded snapshots waiting for the client thread. */
     public static int loadedSize() {
         return LOADED.size();
     }
 
-    public static List<TileSnapshot> drainLoaded(int limit) {
-        final List<TileSnapshot> out = new ArrayList<>(limit);
+    /** 客户端线程：取出读回的 tile（调用方负责写进对应层的 store）。 */
+    public static List<Entry> drainLoaded(int limit) {
+        final List<Entry> out = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
-            final TileSnapshot s = LOADED.poll();
+            final Entry s = LOADED.poll();
             if (s == null) {
                 break;
             }
@@ -170,30 +182,30 @@ public final class LodCacheStore {
      * <p>刻意不加存在性检查：省下的那次 stat 很小，但会让“数据后来变好了”的 tile
      * 永远写不进缓存（首写时往往还是 GEN 粗数据）。覆盖写只有几十 KB/秒。
      */
-    public static void submitSave(TileSnapshot snap) {
+    public static void submitSave(int cell, TileSnapshot snap) {
         final Path d = dir;
         if (d == null || snap == null) {
             return;
         }
-        final byte[] data = LodCache.encode(world, snap);
+        final byte[] data = LodCache.encode(world, cell, snap);
         if (data == null) {
             return;
         }
         IO.execute(() -> {
             try {
-                final Path f = d.resolve(snap.tx() + "_" + snap.tz() + ".bin");
+                final Path f = d.resolve(file(cell, snap.tx(), snap.tz()));
                 Files.write(f, data);
                 SAVES.incrementAndGet();
                 // 刚写出的文件允许被再读一次（例如写完后立刻传送回来），
                 // 否则 TRIED 会把它记成“这个会话已经试过了”。
-                TRIED.remove(key(snap.tx(), snap.tz()));
+                TRIED.remove(key(cell, snap.tx(), snap.tz()));
             } catch (IOException | RuntimeException e) {
-                LOG.debug("[TWM] 缓存写入失败 ({},{}): {}", snap.tx(), snap.tz(), e.toString());
+                LOG.debug("[TWM] 缓存写入失败 (c{}, {},{}): {}", cell, snap.tx(), snap.tz(), e.toString());
             }
         });
     }
 
-    /** 该 tile 是否已经请求过（HUD 诊断用）。 */
+    /** 读 tile 是否已经请求过（HUD 诊断用）。 */
     public static int pendingLoads() {
         return REQUESTED.size();
     }
@@ -216,9 +228,14 @@ public final class LodCacheStore {
         world = 0;
     }
 
-    private static long key(int tx, int tz) {
-        return com.lodview.core.TileKey.of(tx, tz);
+    /** 内存键：8 位 cell + 28 位 tx + 28 位 tz（±1.34 亿方块，远超任何视距）。 */
+    private static long key(int cell, int tx, int tz) {
+        return ((long) (cell & 0xFF) << 56)
+                | ((long) (tx & 0xFFFFFFF) << 28)
+                | (tz & 0xFFFFFFFL);
     }
 
-
+    private static String file(int cell, int tx, int tz) {
+        return "c" + cell + "_" + tx + "_" + tz + ".bin";
+    }
 }

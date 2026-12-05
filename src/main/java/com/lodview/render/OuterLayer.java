@@ -204,6 +204,9 @@ final class OuterLayer {
                     final int version = layer.store().version(tx, tz);
                     if (version < 0) {
                         scanNoVer++;
+                        // 没有数据：先问磁盘缓存（每 tile 每世界只问一次，TRIED 里记着）。
+                        // 有缓存就先出一版 L3，之后 region/GEN 到了照旧覆盖。
+                        com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
                         continue;
                     }
                     if (!gate.stale(key, version)) {
@@ -233,6 +236,8 @@ final class OuterLayer {
                         continue;
                     }
                     gate.markBuilt(key, version);
+                    // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
+                    com.lodview.client.LodCacheStore.submitSave(cell(), snap);
                     built++;
                 }
             }
@@ -261,6 +266,38 @@ final class OuterLayer {
                 layer.records().remove(k);
                 backend.dispose(tx, tz);
             }
+        }
+    }
+
+    /** 把读回的缓存快照按 GEN 等级写进本层 store；已有 REGION/LIVE 的列不动。 */
+    void applyCache(TileSnapshot s) {
+        if (s == null) {
+            return;
+        }
+        final int tb = tileBlocks;
+        final int c = cell();
+        final int baseX = s.tx() * tb;
+        final int baseZ = s.tz() * tb;
+        boolean wrote = false;
+        for (int lz = 0; lz < TileSnapshot.SIZE; lz++) {
+            for (int lx = 0; lx < TileSnapshot.SIZE; lx++) {
+                if (!s.present(lx, lz)) {
+                    continue;
+                }
+                final int wx = baseX + lx * c;
+                final int wz = baseZ + lz * c;
+                final ColumnView cur = layer.store().column(wx, wz);
+                if (cur != null && cur.present()) {
+                    continue;
+                }
+                if (layer.store().setColumn(wx, wz, s.heightAt(lx, lz),
+                        s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN)) {
+                    wrote = true;
+                }
+            }
+        }
+        if (wrote) {
+            gate.forget(TileKey.of(s.tx(), s.tz()));
         }
     }
 

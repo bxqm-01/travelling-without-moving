@@ -16,6 +16,8 @@ import net.minecraft.client.gui.GuiGraphics;
 final class HudPanel {
 
     private static final int MARGIN = 6;
+    /** 底部让位：快捷栏 + 手持物品 + tooltip 都会占底部，面板贴底会看不见。 */
+    private static final int BOTTOM_MARGIN = 46;
     private static final int LINE_H = 11;
     private static final int PAD = 3;
 
@@ -43,7 +45,7 @@ final class HudPanel {
 
     static void draw(GuiGraphics g, Minecraft mc, String[] lines) {
         final int maxWidth = Math.max(40, g.guiWidth() - MARGIN * 2);
-        int y = g.guiHeight() - MARGIN;
+        int y = g.guiHeight() - MARGIN - BOTTOM_MARGIN;
         for (int i = lines.length - 1; i >= 0; i--) {
             final String line = fit(mc, lines[i], maxWidth);
             final int w = mc.font.width(line);

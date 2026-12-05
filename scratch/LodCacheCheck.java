@@ -20,11 +20,11 @@ public final class LodCacheCheck {
         final long world = 0x1234ABCDL;
         final TileSnapshot snap = sample();
 
-        final byte[] data = LodCache.encode(world, snap);
+        final byte[] data = LodCache.encode(world, 1, snap);
         check("encode non-null", data != null);
         check("size matches sizeOf", data.length == LodCache.sizeOf(snap));
 
-        final TileSnapshot back = LodCache.decode(data, world);
+        final TileSnapshot back = LodCache.decode(data, world, 1);
         check("decode ok", back != null);
         check("tx/tz", back.tx() == snap.tx() && back.tz() == snap.tz());
         check("valid", back.valid() == snap.valid());
@@ -37,25 +37,25 @@ public final class LodCacheCheck {
         check("negative height survives", back.heightAt(1, 1) == -12);
 
         // 世界不匹配 → 当作没有缓存
-        check("wrong world rejected", LodCache.decode(data, world + 1) == null);
+        check("wrong world rejected", LodCache.decode(data, world + 1, 1) == null);
         // 截断 → null
-        check("truncated rejected", LodCache.decode(Arrays.copyOf(data, data.length - 3), world) == null);
+        check("truncated rejected", LodCache.decode(Arrays.copyOf(data, data.length - 3), world, 1) == null);
         // 篡改魔数 → null
         final byte[] bad = data.clone();
         bad[0] = 'X';
-        check("bad magic rejected", LodCache.decode(bad, world) == null);
+        check("bad magic rejected", LodCache.decode(bad, world, 1) == null);
         // bitmap 与 count 不一致 → null（count 在文件偏移 28..31）
         final byte[] badCount = data.clone();
-        badCount[28] = (byte) (badCount[28] + 1);
-        check("bitmap/count mismatch rejected", LodCache.decode(badCount, world) == null);
+        badCount[32] = (byte) (badCount[32] + 1);
+        check("bitmap/count mismatch rejected", LodCache.decode(badCount, world, 1) == null);
         // 取色逻辑版本变了 → 老缓存必须整体失效（LOGIC 在偏移 8..11）
         final byte[] oldLogic = data.clone();
         oldLogic[8] = (byte) (LodCache.LOGIC + 1);
-        check("old logic version rejected", LodCache.decode(oldLogic, world) == null);
+        check("old logic version rejected", LodCache.decode(oldLogic, world, 1) == null);
         // 空快照不产生文件
         final TileSnapshot empty = new TileSnapshot(0, 0, 0, 0, new short[N], new int[N],
                 new byte[N], new byte[N]);
-        check("empty encodes null", LodCache.encode(world, empty) == null);
+        check("empty encodes null", LodCache.encode(world, 1, empty) == null);
 
         System.out.println(checks + " checks");
         System.out.println("LOD CACHE CHECK: PASS");

@@ -45,6 +45,17 @@ final class LayerStack {
         }
     }
 
+    /** 读回的缓存 tile 按 cell 归层：找不到对应层就丢弃（不跨层写，tile 尺寸不同）。 */
+    void applyCache(int cell, com.lodview.core.TileSnapshot snap) {
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            if (l.cell() == cell) {
+                l.applyCache(snap);
+                return;
+            }
+        }
+    }
+
     void onChunkLoaded(int cx, int cz) {
         for (int i = 0; i < layers.size(); i++) {
             layers.get(i).onChunkLoaded(cx, cz);

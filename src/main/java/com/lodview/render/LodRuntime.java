@@ -606,7 +606,7 @@ public final class LodRuntime {
                         }
                         carveSeen.remove(k);
                         // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
-                        LodCacheStore.requestLoad(tx, tz);
+                        LodCacheStore.requestLoad(store.cell(), tx, tz);
                         continue;
                     }
                     carveSeen.remove(k);
@@ -761,7 +761,7 @@ public final class LodRuntime {
                 if (savesThisTick < 4) {
                     final TileSnapshot done = store.snapshot(r.tx(), r.tz());
                     if (done != null) {
-                        LodCacheStore.submitSave(done);
+                        LodCacheStore.submitSave(store.cell(), done);
                         savesThisTick++;
                     }
                 }
@@ -1125,7 +1125,13 @@ public final class LodRuntime {
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads() {
-        for (final TileSnapshot s : LodCacheStore.drainLoaded(4)) {
+        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(4)) {
+            final TileSnapshot s = e.snap();
+            if (e.cell() != store.cell()) {
+                // 别的层的缓存：交回它自己的层，绝不写进 L2 的 store（tile 尺寸不同）
+                stack.applyCache(e.cell(), s);
+                continue;
+            }
             final int cell = store.cell();
             final int tb = store.tileBlocks();
             final int baseX = s.tx() * tb;
@@ -1179,7 +1185,7 @@ public final class LodRuntime {
         final int[] p = new int[2];
         int budget = 12;
         while (budget > 0 && preheat.next(p)) {
-            LodCacheStore.requestLoad(ctx + p[0], ctz + p[1]);
+            LodCacheStore.requestLoad(store.cell(), ctx + p[0], ctz + p[1]);
             budget--;
         }
     }

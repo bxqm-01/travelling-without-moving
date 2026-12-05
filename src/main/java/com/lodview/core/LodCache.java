@@ -8,13 +8,18 @@ import java.util.Arrays;
  * <p>文件格式（小端）：
  * <pre>
  *   magic   int   'T' 'W' 'M' '1'
- *   version int   = 1
+ *   format  int   = 2
+ *   logic   int   取色/高度/光照规则版本
+ *   cell    int   采样粒度（1=L2，2=L3…）
  *   world   long  世界身份（维度 + 存档名 的 hash）
- *   tx,tz   int   瓦片坐标
+ *   tx,tz   int   瓦片坐标（按各自的 cell 解释）
  *   count   int   有效列数
  *   bitmap  byte[128]  1024 位，1 = 该列存在
  *   cols    count × 7B  short height + rgb(3B) + byte light + byte state
  * </pre>
+ *
+ * <p>为什么必须存 cell：同一 tx/tz 在 cell=1 与 cell=2 下覆盖的世界范围差一倍，
+ * 不分层会在 L2/L3 之间串味（L3 的 64 格 tile 被当成 32 格读回）。
  *
  * <p>为什么存 state：缓存只是“候选数据”，读回时按 GEN 等级提交给 store，
  * 遇到 LIVE/REGION 会被写入口的等级守卫挡住——所以缓存永远盖不过真值。
@@ -22,16 +27,17 @@ import java.util.Arrays;
 public final class LodCache {
 
     public static final int MAGIC = 0x54574D31; // 'TWM1'
-    public static final int FORMAT = 1;
+    /** 格式版本：2 起头部含 cell（1 是 cell-blind 的旧版，读到即当没有）。 */
+    public static final int FORMAT = 2;
     /**
      * 取色/高度/光照规则版本：规则一改就 +1，老缓存整体失效（否则旧规则的颜色会一直留在
      * 没有 region 覆盖的地方）。1.2.36 地表、1.2.45 光补偿、1.2.47 缓存首版。
      */
     public static final int LOGIC = 3;
-    private static final int HEADER = 4 + 4 + 4 + 8 + 4 + 4 + 4; // 32
+    private static final int HEADER = 4 + 4 + 4 + 4 + 8 + 4 + 4 + 4; // 36
     private static final int BITMAP = LodStore.TILE_SIZE * LodStore.TILE_SIZE / 8; // 128
     private static final int COLUMN_BYTES = 7;
-    /** State.values().length 的缓存（values() 每调用一次都会 clone 数组）。 */
+    /** State.byOrdinal 的合法上界；每次 values() 都会 clone，缓存一份。 */
     private static final int STATE_COUNT = State.values().length;
 
     private LodCache() {
@@ -43,7 +49,7 @@ public final class LodCache {
     }
 
     /** 编码；valid == 0 时返回 null（没有可缓存内容）。 */
-    public static byte[] encode(long world, TileSnapshot snap) {
+    public static byte[] encode(long world, int cell, TileSnapshot snap) {
         if (snap == null || snap.valid() <= 0) {
             return null;
         }
@@ -52,6 +58,7 @@ public final class LodCache {
         b.putInt(MAGIC);
         b.putInt(FORMAT);
         b.putInt(LOGIC);
+        b.putInt(cell);
         b.putLong(world);
         b.putInt(snap.tx());
         b.putInt(snap.tz());
@@ -81,14 +88,19 @@ public final class LodCache {
     }
 
     /**
-     * 解码；格式不符 / 世界不符 / 越界 / 列数与 bitmap 不符时返回 null（当作没有缓存）。
+     * 解码；格式/逻辑版本/世界/cell 不符、越界、列数与 bitmap 不符时返回 null
+     * （一律当作“没有缓存”，绝不把坏数据喂给渲染）。
      */
-    public static TileSnapshot decode(byte[] data, long world) {
+    public static TileSnapshot decode(byte[] data, long world, int cell) {
         if (data == null || data.length < HEADER + BITMAP) {
             return null;
         }
         final java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        if (b.getInt() != MAGIC || b.getInt() != FORMAT || b.getInt() != LOGIC || b.getLong() != world) {
+        if (b.getInt() != MAGIC
+                || b.getInt() != FORMAT
+                || b.getInt() != LOGIC
+                || b.getInt() != cell
+                || b.getLong() != world) {
             return null;
         }
         final int tx = b.getInt();
