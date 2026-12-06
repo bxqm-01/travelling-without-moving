@@ -63,6 +63,7 @@ final class OuterLayer {
     private final int maxRadiusTiles;
     private int radiusTiles;
     private int nextGrowTick;
+    private int coverPct;
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
@@ -125,8 +126,8 @@ final class OuterLayer {
 
     /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
      *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
-    /** 当前半径环带里“完整列”的比例 ≥95% 才允许扩半径。按 tile 计数，不用 version（会漏半空 tile）。 */
-    private boolean coverageReady(int ctx, int ctz) {
+    /** 当前半径环带里“完整列”的百分比（0–100）。按 tile 计数，不用 version（会漏半空 tile）。 */
+    private int computeCoverage(int ctx, int ctz) {
         int total = 0;
         int full = 0;
         for (int ring = skipTiles; ring <= radiusTiles; ring++) {
@@ -144,7 +145,15 @@ final class OuterLayer {
                 }
             }
         }
-        return total > 0 && full * 100 >= total * 95;
+        return total == 0 ? 100 : full * 100 / total;
+    }
+
+    int radiusNow() {
+        return radiusTiles;
+    }
+
+    int coverPct() {
+        return coverPct;
     }
 
     /**
@@ -324,9 +333,12 @@ final class OuterLayer {
         if ((ticks % REPAIR_PERIOD) == 0) {
             repairDirty();
         }
+        if ((ticks % 200) == 0) {
+            coverPct = computeCoverage(ctx, ctz);
+        }
         // P2 先窄后宽：当前半径内 95% 的 tile 都有完整 1024 列，才向外扩一格；
         // 每扩一格至少再等 600 tick（30s），避免“数据刚到就立刻扩、最外圈永远半成品”。
-        if (radiusTiles < maxRadiusTiles && ticks >= nextGrowTick && coverageReady(ctx, ctz)) {
+        if (radiusTiles < maxRadiusTiles && ticks >= nextGrowTick && coverPct >= 95) {
             radiusTiles++;
             nextGrowTick = ticks + 600;
             LOG.info("[TWM] l3 radius {} -> {} (coverage ready)", radiusTiles - 1, radiusTiles);

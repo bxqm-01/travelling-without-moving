@@ -103,6 +103,7 @@ final class LayerStack {
             out[i] = "[L" + l.index() + "] cell" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
                     + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled()
                     + " drop=" + l.dirtyDropped()
+                    + " r=" + l.radiusNow() + " cov=" + l.coverPct() + "%"
                     + " rec=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
         }
         return out;
