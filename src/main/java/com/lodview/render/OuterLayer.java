@@ -70,6 +70,8 @@ final class OuterLayer {
     /** 同时最多保留多少条待重读事件；满了就丢并计数（M1-B 会加 repair）。 */
     private static final int DIRTY_CAP = 512;
     private int dirtyDropped;
+    /** 低频对账周期（tick）：30 秒。 */
+    private static final int REPAIR_PERIOD = 600;
     private final java.util.Set<Long> dirtySet = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
     private volatile int playerTileX;
@@ -128,6 +130,30 @@ final class OuterLayer {
         return dirtyDropped;
     }
 
+    /** 每 30 秒一次的低频对账：只在有事件被丢弃时补扫本层环带。
+     *  不读数据、不构建，只做 version 比较 + 入队，成本约 460 个 tile。 */
+    private void repairDirty() {
+        if (dirtyDropped == 0) {
+            return;
+        }
+        for (int ring = skipTiles; ring <= radiusTiles; ring++) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    final int tx = playerTileX + dx;
+                    final int tz = playerTileZ + dz;
+                    final int v = layer.store().version(tx, tz);
+                    if (v >= 0 && gate.stale(TileKey.of(tx, tz), v)) {
+                        enqueueDirty(tx, tz);
+                    }
+                }
+            }
+        }
+        dirtyDropped = 0;
+    }
+
     /** 传送/跨维度：旧位置的待重读 tile 全部作废（否则新位置先花几十 tick 处理旧脏块）。 */
     void flush() {
         dirty.clear();
@@ -174,6 +200,9 @@ final class OuterLayer {
         playerTileZ = ctz;
         drainDirty();
         drainResults();
+        if ((ticks % REPAIR_PERIOD) == 0) {
+            repairDirty();
+        }
 
         final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks);
