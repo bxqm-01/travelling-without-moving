@@ -438,9 +438,10 @@ public final class LodGenQueue {
     private static void prune(ChunkPos center) {
         final long t0 = System.nanoTime();
         final int gen0 = GEN.size(), gen20 = GEN2.size(), gen10 = GEN1.size(), seen0 = SEEN.size(), pend0 = PENDING.size();
+        final int step0 = STEP.size();
         double pr = pruneRadius();
         double r2 = pr * pr;
-        final int stage = pruneStage++ % 6;
+        final int stage = pruneStage++ % 7;
         if (stage == 0) {
             PENDING.removeIf(p -> {
                 double d2 = (double) (p.x - center.x) * (p.x - center.x) + (double) (p.z - center.z) * (p.z - center.z);
@@ -474,7 +475,7 @@ public final class LodGenQueue {
                         + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
                 return d2 > r2;
             });
-        } else {
+        } else if (stage == 5) {
             GEN1.keySet().removeIf(key -> {
                 int x = (int) (key >> 32);
                 int z = (int) (long) key;
@@ -482,9 +483,18 @@ public final class LodGenQueue {
                         + ((double) (z >> 4) - center.z) * ((double) (z >> 4) - center.z);
                 return d2 > r2;
             });
+        } else {
+            // STEP 只有“抽过”的区块才有；此前从不清理，长线跑到几十万条（每条约 40B）。
+            // STEP 只有“抽过”的区块才有；此前从不清理，长线跑到几十万条（每条约 40B）。
+            STEP.keySet().removeIf(key -> {
+                int x = (int) (key >> 32);
+                int z = (int) (long) key;
+                double d2 = (double) (x - center.x) * (x - center.x) + (double) (z - center.z) * (z - center.z);
+                return d2 > r2;
+            });
         }
         final int removed = (gen0 - GEN.size()) + (gen20 - GEN2.size()) + (gen10 - GEN1.size())
-                + (seen0 - SEEN.size()) + (pend0 - PENDING.size());
+                + (seen0 - SEEN.size()) + (pend0 - PENDING.size()) + (step0 - STEP.size());
         com.lodview.core.Diag.prune(System.nanoTime() - t0, removed);
     }
 

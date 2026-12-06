@@ -60,6 +60,11 @@ public final class RebuildGate {
         records.forget(key);
     }
 
+    /** 删掉整条记录（淘汰时用）：只清版本会让记录永远留在表里（百万元素级泄漏）。 */
+    public void removeRecord(long key) {
+        records.remove(key);
+    }
+
     /** 全部清空（换世界、换位置）。会连 fillState 一起清：数据已丢，重扫是必要的。 */
     public void clear() {
         records.clear();

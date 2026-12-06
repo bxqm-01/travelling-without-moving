@@ -119,6 +119,27 @@ final class OuterLayer {
 
     /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
      *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
+    /**
+     * 区块卸载：本层里覆盖该区块的 tile 的 LIVE 列不可信（可能被挖/建），必须降级 NONE 并重读。
+     *
+     * <p>此前只降级 L2，L3 里的 LIVE 列会永久压住 region/GEN —— 表现为“走远再回来，地形还是错的”。
+     */
+    void onChunkUnloaded(int cx, int cz) {
+        final int tb = layer.store().tileBlocks();
+        final int x0 = Math.floorDiv(cx * 16, tb);
+        final int x1 = Math.floorDiv(cx * 16 + 15, tb);
+        final int z0 = Math.floorDiv(cz * 16, tb);
+        final int z1 = Math.floorDiv(cz * 16 + 15, tb);
+        for (int tz = z0; tz <= z1; tz++) {
+            for (int tx = x0; tx <= x1; tx++) {
+                layer.store().demoteLive(tx, tz);
+                final long k = com.lodview.core.TileKey.of(tx, tz);
+                gate.forget(k);
+                layer.filler().forget(tx, tz);
+            }
+        }
+    }
+
     void onChunkLoaded(int cx, int cz) {
         final int tx = Math.floorDiv(cx * 16, tileBlocks);
         final int tz = Math.floorDiv(cz * 16, tileBlocks);

@@ -62,6 +62,13 @@ final class LayerStack {
         }
     }
 
+    /** 区块卸载：每层各自降级 LIVE 并重读（否则外层 LIVE 会永久压住 region/GEN）。 */
+    void onChunkUnloaded(int cx, int cz) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).onChunkUnloaded(cx, cz);
+        }
+    }
+
     /** 方块编辑：每层按自己的 tile 尺寸换算后重读（此前 L3 收不到，只更新了 L2）。 */
     void blockChanged(int wx, int wz) {
         for (int i = 0; i < layers.size(); i++) {

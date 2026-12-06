@@ -229,6 +229,8 @@ public final class LodRuntime {
         @Override
         public void forgetRecord(long key) {
             gate.forget(key);
+            // 淘汰必须删整条记录，否则走过的 tile 永久留在 records 里（长线百万元素级泄漏）。
+            gate.removeRecord(key);
         }
 
         @Override
@@ -990,6 +992,8 @@ public final class LodRuntime {
                     rt.store.demoteLive(tx, tz);
                 }
             }
+            // 外层（L3+）同样要降级：只降 L2 会让 L3 里的 LIVE 列永远压住 region/GEN（鬼影）。
+            rt.stack.onChunkUnloaded(cx, cz);
         }
         chunkLoaded(cx, cz);
     }
@@ -1348,6 +1352,10 @@ public final class LodRuntime {
     private void preheatCache() {
         final int epoch = LodCacheStore.epoch();
         if (epoch == 0) {
+            return;
+        }
+        // 背压：读回是 4/tick，预取是 12/tick，不设上限时 LOADED 净增 8/tick（单世界~22MB）。
+        if (LodCacheStore.loadedSize() >= 256) {
             return;
         }
         if (epoch != preheatEpoch || preheat == null) {
