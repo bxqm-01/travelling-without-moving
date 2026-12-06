@@ -660,6 +660,8 @@ public final class LodRuntime {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
         centerTile = MapLodStore.key(ctx, ctz);
+        // 扇区优先：原地转头也是需求变化（此前只有坐标变才重排，转身后新视锥区要等）。
+        com.lodview.client.LodGenQueue.setViewYaw(mc.player.getYRot());
 
         // 传送/跨维度跳变：一次移动超过 64 个 tile 时，把上一位置的待重读队列清掉，
         // 免得新位置先花几十 tick 处理旧位置的脏 tile；数据由下面的 evictBeyond 按新中心淘汰。
@@ -726,8 +728,11 @@ public final class LodRuntime {
         final int[] scanPos = new int[2];
         int scanned = 0;
         final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
+        // 给外层（L3+）留 1 个 build 名额：L2 先到先得会把它吃干，L3 就永远只拿残渣。
+        final int buildReserve = (stack != null && !stack.isEmpty()) ? 1 : 0;
         final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
-        while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles() && budget.buildRemaining() > 0) {
+        while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
+                && budget.buildRemaining() > buildReserve) {
             if (!scanWalk.next(scanPos)) {
                 scanWalk = new com.lodview.core.RingWalker(radiusTiles);
                 scanWalk.next(scanPos);

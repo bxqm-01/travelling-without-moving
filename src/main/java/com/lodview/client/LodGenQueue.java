@@ -437,13 +437,37 @@ public final class LodGenQueue {
         long dz = p.z - cz;
         long d2 = dx * dx + dz * dz;
         final long cheb = Math.max(Math.abs(dx), Math.abs(dz));
+        long w;
         if (cheb >= OUTER_BAND_BONUS_FROM) {
             // 用"距离平方"口径做等同折扣：把 24 区块的差距减掉。
             final long d = Math.round(Math.sqrt((double) d2)) - OUTER_BAND_BONUS;
             final long dd = Math.max(0L, d);
-            return dd * dd;
+            w = dd * dd;
+        } else {
+            w = d2;
         }
-        return d2;
+        // 扇区优先：正前 ±45° 先补（×0.6），背后后补（×1.25）。原地转头也是需求变化，
+        // 由 LodRuntime 每 tick 把 yaw 传进来；16 扇区量化留给调用方做滞回。
+        final float yaw = viewYaw;
+        if (!Float.isNaN(yaw) && d2 > 0) {
+            final double fx = -Math.sin(Math.toRadians(yaw));
+            final double fz = Math.cos(Math.toRadians(yaw));
+            final double inv = 1.0 / Math.sqrt((double) d2);
+            final double cos = (dx * fx + dz * fz) * inv;
+            if (cos > 0.7071) {
+                w = w * 3 / 5;
+            } else if (cos < -0.7071) {
+                w = w * 5 / 4;
+            }
+        }
+        return w;
+    }
+
+    /** 玩家朝向（度，MC 口径：0=+Z，90=-X）。NaN 表示未知，不做扇区加权。 */
+    private static volatile float viewYaw = Float.NaN;
+
+    public static void setViewYaw(float yaw) {
+        viewYaw = yaw;
     }
 
     /** 卸载：丢掉超出 1.4 倍半径的缓存/排队项，控制内存与“永久停留”。
