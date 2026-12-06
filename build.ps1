@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$Check)
+
+$ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
 $javac = 'C:\Program Files\Zulu\zulu-21\bin\javac.exe'
@@ -21,7 +23,7 @@ $srcs = Get-ChildItem (Join-Path $root 'src\main\java') -Recurse -Filter '*.java
 & $javac -encoding UTF-8 -d $classes -cp $classpath $srcs
 if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 
-# 澶勭悊 mods.toml 妯℃澘
+# 处理 mods.toml 模板
 $props = @{
     '${mod_id}' = 'lodview'
     '${mod_name}' = 'Travelling Without Moving'
@@ -38,7 +40,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'META-INF') | Out-Nu
 
 Copy-Item (Join-Path $classes '*') $stage -Recurse -Force
 
-# 鎵?src/main/resources锛坰hader銆乴ang 绛夛級
+# 拷 src/main/resources（shader、lang 等）
 $resources = Join-Path $root 'src\main\resources'
 if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
@@ -50,8 +52,27 @@ Remove-Item $outJar -Force -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
 Write-Host "OK: $outJar"
 
-
-
-
-
-
+if ($Check) {
+    # 纯 Java 检查：不依赖游戏，只依赖 build\classes（+ joml 给 CullingCheck）。
+    $joml = $libJars | Where-Object { $_ -match 'joml' } | Select-Object -First 1
+    $scratchDir = Join-Path $root 'scratch'
+    $checks = @(
+        'ColumnCheck', 'RecipeCheck', 'StoreTierCheck', 'FillerCheck', 'RebuildGateCheck',
+        'RingWalkCheck', 'LodCacheCheck', 'LayerStackCheck', 'LayerGapCheck', 'PolicyCheck',
+        'FogTableCheck', 'CullingCheck'
+    )
+    $runCp = Join-Path $root 'build\classes'
+    $runCp = "$runCp;$scratchDir"
+    if ($joml) { $runCp = "$runCp;$joml" }
+    $fail = 0
+    foreach ($c in $checks) {
+        $src = Join-Path $scratchDir "$c.java"
+        if (-not (Test-Path $src)) { Write-Host "SKIP $c (missing $src)"; continue }
+        & $javac -encoding UTF-8 -cp $runCp -d $scratchDir $src
+        if ($LASTEXITCODE -ne 0) { Write-Host "FAIL compile $c"; $fail++; continue }
+        & 'C:\Program Files\Zulu\zulu-21\bin\java.exe' -cp $runCp $c
+        if ($LASTEXITCODE -ne 0) { Write-Host "FAIL run $c"; $fail++ }
+    }
+    if ($fail -ne 0) { throw "checks failed: $fail" }
+    Write-Host "ALL CHECKS PASS"
+}
