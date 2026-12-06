@@ -31,6 +31,21 @@ final class OuterLayer {
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend;
     private final RebuildGate gate;
+    /** C2b：L3 的网格构建挪到独立单线程；上传/写盘/标脏仍回主线程。 */
+    private final java.util.concurrent.ExecutorService buildPool =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                final Thread t = new Thread(r, "TWM-mesh-l3");
+                t.setDaemon(true);
+                return t;
+            });
+    private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Queue<BuildResult> results = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** 整层重置时自增；旧结果回来直接丢弃（传送后不把旧地形传上去）。 */
+    private int epoch;
+
+    private record BuildResult(long key, int tx, int tz, int version, int epoch, Mesh mesh,
+                               TileSnapshot snap) {
+    }
     /** 每 200 tick 汇总一次的扫描计数，用来判断 L3 卡在哪一步。 */
     private int scanNoVer;
     private int scanBuilt;
@@ -158,6 +173,7 @@ final class OuterLayer {
         playerTileX = ctx;
         playerTileZ = ctz;
         drainDirty();
+        drainResults();
 
         final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks);
@@ -260,31 +276,56 @@ final class OuterLayer {
             return false;
         }
         scanCand++;
+        if (!building.add(key)) {
+            return false; // 同一 tile 已有一个构建在跑
+        }
         final TileSnapshot snap = layer.store().snapshot(tx, tz);
         if (snap == null) {
+            building.remove(key);
             scanNoSnap++;
             return false;
         }
-        final long bt0 = System.nanoTime();
-        final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
-        com.lodview.core.Diag.build(System.nanoTime() - bt0);
-        if (mesh == null || mesh.vertexCount() == 0) {
-            // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
-            scanEmpty++;
-            gate.markFailed(key, version);
-            return false;
-        }
-        try {
-            backend.upload(tx, tz, mesh);
-        } catch (RuntimeException e) {
-            scanUpFail++;
-            gate.markFailed(key, version);
-            return false;
-        }
-        gate.markBuilt(key, version);
-        // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
-        com.lodview.client.LodCacheStore.submitSave(cell(), snap);
+        // 边界环必须在主线程采（store 非线程安全），worker 只读数组。
+        final BorderHeights border = borders(tx, tz);
+        final int ep = epoch;
+        buildPool.execute(() -> {
+            final long bt0 = System.nanoTime();
+            final Mesh mesh = pipeline.build(snap, options(), border);
+            com.lodview.core.Diag.build(System.nanoTime() - bt0);
+            results.add(new BuildResult(key, tx, tz, version, ep, mesh, snap));
+        });
         return true;
+    }
+
+    /** 上传已完成构建的结果；过期版本/传送前的结果直接丢弃。 */
+    private void drainResults() {
+        BuildResult r;
+        while ((r = results.poll()) != null) {
+            building.remove(r.key());
+            if (r.epoch() != epoch) {
+                continue;
+            }
+            if (layer.store().version(r.tx(), r.tz()) != r.version()) {
+                continue;
+            }
+            final Mesh mesh = r.mesh();
+            if (mesh == null || mesh.vertexCount() == 0) {
+                // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
+                scanEmpty++;
+                gate.markFailed(r.key(), r.version());
+                continue;
+            }
+            try {
+                backend.upload(r.tx(), r.tz(), mesh);
+            } catch (RuntimeException e) {
+                scanUpFail++;
+                gate.markFailed(r.key(), r.version());
+                continue;
+            }
+            gate.markBuilt(r.key(), r.version());
+            // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
+            com.lodview.client.LodCacheStore.submitSave(cell(), r.snap());
+        }
     }
 
     /** 把读回的缓存快照按 GEN 等级写进本层 store；已有 REGION/LIVE 的列不动。 */
@@ -350,6 +391,9 @@ final class OuterLayer {
 
     /** 传送/跨维度：整层丢弃（与 L2 的硬重置同口径），一次 disposeAll 代替逐 tile GL 删除。 */
     void resetAll() {
+        epoch++;
+        building.clear();
+        results.clear();
         flush();
         backend.disposeAll();
         layer.store().clear();
@@ -363,6 +407,8 @@ final class OuterLayer {
     }
 
     void disposeAll() {
+        epoch++;
+        buildPool.shutdownNow();
         backend.disposeAll();
         gate.clear();
     }
