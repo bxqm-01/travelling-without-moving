@@ -60,7 +60,9 @@ final class OuterLayer {
     /** 本层 tile 边长（方块）。 */
     private final int tileBlocks;
     /** 外圈半径（tile 数）。 */
-    private final int radiusTiles;
+    private final int maxRadiusTiles;
+    private int radiusTiles;
+    private int nextGrowTick;
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
@@ -85,7 +87,11 @@ final class OuterLayer {
         this.layout = layout;
         this.layer = new LodLayer(layout, supplier, 3, LayerPlan.radiusTiles(layout));
         this.tileBlocks = layout.tileBlocks();
-        this.radiusTiles = LayerPlan.radiusTiles(layout);
+        this.maxRadiusTiles = LayerPlan.radiusTiles(layout);
+        // P2“先窄后宽”：先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
+        // 一步到 1024 会让最外圈长时间半空，观感是“整片缺一块”；先连上再推远更接近“墨迹扩散”。
+        this.radiusTiles = Math.min(maxRadiusTiles, 14);
+        this.nextGrowTick = 600;
         this.skipTiles = Math.max(1, skipTiles);
         this.backend = new GlRenderBackend(tileBlocks);
         this.gate = new RebuildGate(layer.records());
@@ -119,6 +125,28 @@ final class OuterLayer {
 
     /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
      *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
+    /** 当前半径环带里“完整列”的比例 ≥95% 才允许扩半径。按 tile 计数，不用 version（会漏半空 tile）。 */
+    private boolean coverageReady(int ctx, int ctz) {
+        int total = 0;
+        int full = 0;
+        for (int ring = skipTiles; ring <= radiusTiles; ring++) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    total++;
+                    final int tx = ctx + dx;
+                    final int tz = ctz + dz;
+                    if (layer.store().columnsWithData(tx, tz) >= 1024) {
+                        full++;
+                    }
+                }
+            }
+        }
+        return total > 0 && full * 100 >= total * 95;
+    }
+
     /**
      * 区块卸载：本层里覆盖该区块的 tile 的 LIVE 列不可信（可能被挖/建），必须降级 NONE 并重读。
      *
@@ -295,6 +323,13 @@ final class OuterLayer {
         }
         if ((ticks % REPAIR_PERIOD) == 0) {
             repairDirty();
+        }
+        // P2 先窄后宽：当前半径内 95% 的 tile 都有完整 1024 列，才向外扩一格；
+        // 每扩一格至少再等 600 tick（30s），避免“数据刚到就立刻扩、最外圈永远半成品”。
+        if (radiusTiles < maxRadiusTiles && ticks >= nextGrowTick && coverageReady(ctx, ctz)) {
+            radiusTiles++;
+            nextGrowTick = ticks + 600;
+            LOG.info("[TWM] l3 radius {} -> {} (coverage ready)", radiusTiles - 1, radiusTiles);
         }
 
         final long ft0 = System.nanoTime();
