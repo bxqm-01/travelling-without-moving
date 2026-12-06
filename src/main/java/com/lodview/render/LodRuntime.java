@@ -15,6 +15,7 @@ import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.LayerLayout;
 import com.lodview.core.LodStats;
+import com.lodview.core.WorkBudget;
 import com.lodview.core.LodStore;
 import com.lodview.core.Mesh;
 import com.lodview.core.MeshOptions;
@@ -72,6 +73,11 @@ public final class LodRuntime {
     private static final int INTERP_PASSES = 3;
     /** 每客户端 tick 最多新填 2 个 tile：单帧建 mesh 预算 ≤3ms 的一半留给重建。 */
     private static final int FILL_BUDGET_TILES = 6;
+    /** 上传预算：约 4–6 个 tile/tick（单 tile ≈278KB，槽留 25%）。队首允许超发一次。 */
+    private static final long UPLOAD_BUDGET_BYTES = 2L * 1024 * 1024;
+    /** 背压：在途构建/待上传过多时不再提交新任务。 */
+    private static final int MAX_INFLIGHT_BUILDS = 16;
+    private static final int MAX_PENDING_UPLOADS = 32;
     /** 每 tick 重读几个脏 tile（与填充共用层预算）。 */
     private static final int DRAIN_BUDGET_TILES = 6;
     private static final int SCAN_BUDGET_TILES = 512;
@@ -131,6 +137,8 @@ public final class LodRuntime {
             });
     /** 已提交、尚未上传的 tile：防止同一 tile 被重复排队。 */
     private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 每 tick 重建的 fill/build/upload 配额（M1-B/C2）。 */
+    private WorkBudget budget = new WorkBudget(0, 0, 0L);
     /** worker 构建完成、等客户端线程上传的结果。 */
     private final java.util.Queue<MeshResult> meshResults = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
@@ -516,6 +524,7 @@ public final class LodRuntime {
     // ------------------------------------------------------------------ 每 tick
 
     private void tick(Minecraft mc) {
+        budget = new WorkBudget(FILL_BUDGET_TILES + 2, spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -554,7 +563,9 @@ public final class LodRuntime {
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
         final long fillT0 = System.nanoTime();
-        filler.fillSome(ctx, ctz, radiusTiles, spec.budget(FILL_BUDGET_TILES), innerTiles, nowTick);
+        // 给外层留 2 个 fill 名额，否则 L2 先跑会把本 tick 的桶吃干（L3 只有 2/tick，更怕饿）。
+        final int l2Fill = budget.takeFill(Math.max(1, spec.budget(FILL_BUDGET_TILES) - 2));
+        filler.fillSome(ctx, ctz, radiusTiles, l2Fill, innerTiles, nowTick);
         com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
@@ -574,7 +585,8 @@ public final class LodRuntime {
         final int[] scanPos = new int[2];
         int scanned = 0;
         final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
-        while (submitted < submitBudget && scanned < SCAN_BUDGET_TILES) {
+        final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
+        while (!backpressure && submitted < submitBudget && scanned < SCAN_BUDGET_TILES && budget.buildRemaining() > 0) {
             if (!scanWalk.next(scanPos)) {
                 scanWalk = new com.lodview.core.RingWalker(radiusTiles);
                 scanWalk.next(scanPos);
@@ -629,9 +641,11 @@ public final class LodRuntime {
                 if (!building.add(k)) {
                     continue; // 已在构建：等它上传/丢弃后，下一轮再判断
                 }
+                budget.takeBuild(1);
                 final TileSnapshot snap = store.snapshot(tx, tz);
                 if (snap == null) {
                     building.remove(k);
+                    budget.refundBuild(1);
                     continue;
                 }
                 // v2 默认 LIGHTMAP：生成器把每列 packed light 写进顶点 alpha，GL 侧原样上传。
@@ -676,7 +690,7 @@ public final class LodRuntime {
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
         evictBeyond(ctx, ctz);
         if (stack != null && !stack.isEmpty()) {
-            stack.tick(mc);
+            stack.tick(mc, budget);
         }
 
         // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
@@ -734,8 +748,19 @@ public final class LodRuntime {
      * 上传必须在这里（客户端线程 = 渲染线程），不能在 worker 里碰 GL。
      */
     private void drainMeshResults() {
+        boolean first = true;
         MeshResult r;
-        while ((r = meshResults.poll()) != null) {
+        while ((r = meshResults.peek()) != null) {
+            // 上传限流：队首允许超发一次（单 tile 槽约 347KB，预算不足时永远凑不齐会饿死）。
+            if (r.mesh() != null) {
+                final long bytes = r.mesh().data().remaining();
+                if (!first && budget.uploadRemaining() < bytes) {
+                    break;
+                }
+                budget.takeUpload(bytes);
+                first = false;
+            }
+            meshResults.poll();
             building.remove(r.key());
             final Mesh mesh = r.mesh();
             if (mesh == null) {

@@ -145,7 +145,7 @@ final class OuterLayer {
     }
 
     /** 每 tick：先补 1 个 tile 的数据，再把至多 2 个 tile 建出来（同步，L3 一个 tile ≈1024 列）。 */
-    void tick(Minecraft mc) {
+    void tick(Minecraft mc, com.lodview.core.WorkBudget budget) {
         if (mc == null || mc.player == null || mc.level == null) {
             return;
         }
@@ -160,7 +160,7 @@ final class OuterLayer {
         drainDirty();
 
         final long ft0 = System.nanoTime();
-        layer.filler().fillSome(ctx, ctz, radiusTiles, 2, skipTiles, ticks);
+        layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks);
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if (LodRuntime.debugHud && (ticks % 200) == 0) {
             final int qx = px + 900;
@@ -203,7 +203,11 @@ final class OuterLayer {
                     }
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
+                    if (budget.buildRemaining() <= 0) {
+                        break;
+                    }
                     if (buildOne(tx, tz)) {
+                        budget.takeBuild(1);
                         built++;
                     }
                 }

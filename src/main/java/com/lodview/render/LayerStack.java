@@ -33,9 +33,9 @@ final class LayerStack {
         return Collections.unmodifiableList(layers);
     }
 
-    void tick(Minecraft mc) {
+    void tick(net.minecraft.client.Minecraft mc, com.lodview.core.WorkBudget budget) {
         for (int i = 0; i < layers.size(); i++) {
-            layers.get(i).tick(mc);
+            layers.get(i).tick(mc, budget);
         }
     }
 
