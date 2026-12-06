@@ -27,7 +27,7 @@ if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 $props = @{
     '${mod_id}' = 'lodview'
     '${mod_name}' = 'Travelling Without Moving'
-    '${mod_version}' = '1.5.13-beta'
+    '${mod_version}' = '1.5.15-beta'
     '${mod_license}' = 'All Rights Reserved'
     '${loader_version_range}' = '[1,)'
     '${neo_version}' = '21.1.232'
@@ -46,7 +46,7 @@ if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
 }
 
-$outJar = Join-Path $libs 'travelling_without_moving-1.5.13-beta.jar'
+$outJar = Join-Path $libs 'travelling_without_moving-1.5.15-beta.jar'
 Remove-Item $outJar -Force -ErrorAction SilentlyContinue
 & $jarTool --create --file $outJar -C $stage .
 if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
@@ -59,7 +59,7 @@ if ($Check) {
     $checks = @(
         'ColumnCheck', 'RecipeCheck', 'StoreTierCheck', 'FillerCheck', 'RebuildGateCheck',
         'RingWalkCheck', 'LodCacheCheck', 'LayerStackCheck', 'LayerGapCheck', 'PolicyCheck',
-        'FogTableCheck', 'BudgetPolicyCheck', 'ReconcilerCheck', 'CullingCheck'
+        'FogTableCheck', 'BudgetPolicyCheck', 'ReconcilerCheck', 'CullingCheck', 'GrowthCheck'
     )
     $runCp = Join-Path $root 'build\classes'
     $runCp = "$runCp;$scratchDir"
@@ -76,3 +76,4 @@ if ($Check) {
     if ($fail -ne 0) { throw "checks failed: $fail" }
     Write-Host "ALL CHECKS PASS"
 }
+exit 0

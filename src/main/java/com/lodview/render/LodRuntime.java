@@ -191,6 +191,9 @@ public final class LodRuntime {
     private int buildRate;
     /** 有列却拿不到 version 的 tile 数（5Hz 采样窗口内累计）；HUD 的 miss=。 */
     private volatile int missScan;
+    /** 需求观测（PLAN-2.0 §11）：半径内还没有数据、也没有正在排队的 tile 数。 */
+    private volatile int demandNeed = -1;
+    private int demandStatTick;
     private int missAcc;
     private long centerTile;
     private int radiusTiles;
@@ -389,6 +392,7 @@ public final class LodRuntime {
                 + "  merge=" + greedyPct());
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                 + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + "  need=" + (rt.demandNeed < 0 ? "?" : Integer.toString(rt.demandNeed))
                 + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
                 + "/" + mb(rt.backend.capacityBytes()) + "MB");
         if (rt.stack != null && !rt.stack.isEmpty()) {
@@ -553,6 +557,32 @@ public final class LodRuntime {
     private volatile int recEvict;
 
     /**
+     * 需求观测（PLAN-2.0 §11，零行为）：统计半径内「有没有数据」的分布。
+     *
+     * <p>它回答的是：当前半径里，有多少 tile 是真缺数据（need）、有多少已经有数据（have）。
+     * 如果 need 远小于我们每秒发出的请求量，说明现调度在做大量不必要的工作。
+     */
+    private void demandStats(int ctx, int ctz, int radiusTiles) {
+        int need = 0;
+        int have = 0;
+        for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
+            for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
+                if ((long) dx * dx + (long) dz * dz > (long) radiusTiles * radiusTiles) {
+                    continue;
+                }
+                if (store.version(ctx + dx, ctz + dz) >= 0) {
+                    have++;
+                } else {
+                    need++;
+                }
+            }
+        }
+        demandNeed = need;
+        LOG.info("[TWM] demand L2: radius={} tiles={} have={} need={}",
+                radiusTiles, have + need, have, need);
+    }
+
+    /**
      * 对账只统计（C3 第 2 步）：用纯函数 {@link com.lodview.core.Reconciler} 扫期望域，
      * 把差异记到 HUD。任何调度/渲染行为都不改；扫描仍照常跑，用它当 oracle。
      */
@@ -652,6 +682,12 @@ public final class LodRuntime {
         //    扫描仍照常跑，用它当 oracle；diff 恒 0 才允许下一步接动作。
         if ((nowTick % 20) == 0) {
             reconcileStats(ctx, ctz, radiusTiles, innerTiles);
+        }
+        // 0b) 需求观测（PLAN-2.0 §11）：每 30s 数一次「半径内没数据」的 tile，
+        //     只打日志 + HUD，不改任何调度行为；用于判断「发出去的请求到底有多少是必要的」。
+        if ((nowTick - demandStatTick) >= 600) {
+            demandStatTick = nowTick;
+            demandStats(ctx, ctz, radiusTiles);
         }
 
         // 0) 先把 worker 上一轮构建好的 mesh 上传（GL 只能在客户端线程做）。
