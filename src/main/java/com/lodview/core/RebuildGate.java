@@ -30,6 +30,16 @@ public final class RebuildGate {
         return records.stale(key, version);
     }
 
+    /** 已建网格版本；-1 = 没建过（对账用）。 */
+    public int builtVersion(long key) {
+        return records.builtVersion(key);
+    }
+
+    /** 失败版本；-1 = 没失败过（对账用）。 */
+    public int failedVersion(long key) {
+        return records.failedVersion(key);
+    }
+
     /** 记录“已上传成功”。 */
     public void markBuilt(long key, int version) {
         records.markBuilt(key, version);

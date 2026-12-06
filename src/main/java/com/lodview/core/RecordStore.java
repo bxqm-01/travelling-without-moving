@@ -67,6 +67,18 @@ public final class RecordStore {
         return r != null && r.builtVersion >= 0;
     }
 
+    /** 已建网格版本；-1 = 没建过（对账用）。 */
+    public int builtVersion(long key) {
+        final LodRecord r = records.get(key);
+        return r == null ? -1 : r.builtVersion;
+    }
+
+    /** 失败版本；-1 = 没失败过（对账用）。 */
+    public int failedVersion(long key) {
+        final LodRecord r = records.get(key);
+        return r == null ? -1 : r.failedVersion;
+    }
+
     public void forget(long key) {
         final LodRecord r = records.get(key);
         if (r != null) {

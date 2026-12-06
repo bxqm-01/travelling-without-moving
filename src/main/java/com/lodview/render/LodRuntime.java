@@ -385,6 +385,7 @@ public final class LodRuntime {
                 + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE));
         out.add("[work] build=+" + rt.buildRate + "/s  up=+" + rt.meshRateKb + "KB/s  job="
                 + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
+                + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict
                 + "  " + com.lodview.core.Diag.line());
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
@@ -530,6 +531,64 @@ public final class LodRuntime {
 
     // ------------------------------------------------------------------ 每 tick
 
+    /** C3 对账差异（只统计，不动作）：fill/build/evict 三类动作数。 */
+    private volatile int recFill;
+    private volatile int recBuild;
+    private volatile int recEvict;
+
+    /**
+     * 对账只统计（C3 第 2 步）：用纯函数 {@link com.lodview.core.Reconciler} 扫期望域，
+     * 把差异记到 HUD。任何调度/渲染行为都不改；扫描仍照常跑，用它当 oracle。
+     */
+    private void reconcileStats(int ctx, int ctz, int radiusTiles, int innerTiles) {
+        final com.lodview.core.Reconciler.View view = new com.lodview.core.Reconciler.View() {
+            @Override
+            public int dataVersion(int tx, int tz) {
+                return store.version(tx, tz);
+            }
+
+            @Override
+            public int builtVersion(int tx, int tz) {
+                return gate.builtVersion(TileKey.of(tx, tz));
+            }
+
+            @Override
+            public int failedVersion(int tx, int tz) {
+                return gate.failedVersion(TileKey.of(tx, tz));
+            }
+
+            @Override
+            public int fillState(int tx, int tz) {
+                return filler.fillStateAt(tx, tz);
+            }
+
+            @Override
+            public int retryAt(int tx, int tz) {
+                return filler.retryAt(tx, tz);
+            }
+        };
+        int f = 0;
+        int b = 0;
+        int e = 0;
+        for (com.lodview.core.Reconciler.Hit h :
+                com.lodview.core.Reconciler.scan(ctx, ctz, radiusTiles, innerTiles, nowTick, view)) {
+            switch (h.act()) {
+                case FILL -> f++;
+                case BUILD -> b++;
+                case EVICT -> e++;
+                default -> {
+                }
+            }
+        }
+        recFill = f;
+        recBuild = b;
+        recEvict = e;
+        if ((f + b + e) > 0 && (nowTick % 200) == 0) {
+            LOG.info("[TWM] reconcile L2 diff fill={} build={} evict={} (r={}, skip={})", f, b, e,
+                    radiusTiles, innerTiles);
+        }
+    }
+
     private void tick(Minecraft mc) {
         budget = new WorkBudget(FILL_BUDGET_TILES + 2, spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
@@ -557,6 +616,12 @@ public final class LodRuntime {
         // 原版方形视距内不建 LOD：靠深度让位只对“高度完全一致”成立，GEN 高度有误差时
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);
+
+        // 0) 对账只统计（C3 第 2 步）：不改任何调度行为，只把差异打到 HUD。
+        //    扫描仍照常跑，用它当 oracle；diff 恒 0 才允许下一步接动作。
+        if ((nowTick % 20) == 0) {
+            reconcileStats(ctx, ctz, radiusTiles, innerTiles);
+        }
 
         // 0) 先把 worker 上一轮构建好的 mesh 上传（GL 只能在客户端线程做）。
         savesThisTick = 0;

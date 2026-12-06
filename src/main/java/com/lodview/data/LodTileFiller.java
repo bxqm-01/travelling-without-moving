@@ -330,6 +330,16 @@ public final class LodTileFiller {
         return (records.fillState(key(tx, tz)) & FILLED) != 0;
     }
 
+    /** 对账用：填充位（0 = 没填过）。 */
+    public int fillStateAt(int tx, int tz) {
+        return records.fillState(key(tx, tz));
+    }
+
+    /** 对账用：该 tile 的退避到期 tick（0 = 立即可试）。 */
+    public int retryAt(int tx, int tz) {
+        return records.retryAt(key(tx, tz));
+    }
+
     /** 与淘汰配对：tile 被丢弃后必须忘掉“已填”标记，否则飞回来再也不会重填（V6）。 */
     public void forget(int tx, int tz) {
         records.clearFill(key(tx, tz));
