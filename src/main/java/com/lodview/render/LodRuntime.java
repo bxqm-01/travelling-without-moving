@@ -82,6 +82,17 @@ public final class LodRuntime {
     private static final int DRAIN_BUDGET_TILES = 6;
     private static final int SCAN_BUDGET_TILES = 512;
     /**
+     * C3 第 3 步开关（默认关）：开启后 1 Hz 对账把 FILL 差异真正入队，
+     * 同时把逐 tick 扫描预算从 512 降到 64 当双保险。开关只读系统属性，
+     * 关着时行为与 1.5.10 完全一致，方便 A/B。
+     */
+    private static final boolean RECONCILE_ACT = Boolean.getBoolean("lodview.reconcile");
+
+    private static int scanBudgetTiles() {
+        return RECONCILE_ACT ? 64 : SCAN_BUDGET_TILES;
+    }
+
+    /**
      * 被原版覆盖后先等多少 tick 再让位：区块“在内存里”不等于它“已经画出来”，
      * Sodium 的重建是异步排队的；立刻挖空会在四个交界方向留下瞬时小三角。
      */
@@ -573,7 +584,12 @@ public final class LodRuntime {
         for (com.lodview.core.Reconciler.Hit h :
                 com.lodview.core.Reconciler.scan(ctx, ctz, radiusTiles, innerTiles, nowTick, view)) {
             switch (h.act()) {
-                case FILL -> f++;
+                case FILL -> {
+                    f++;
+                    if (RECONCILE_ACT) {
+                        enqueueTile(MapLodStore.key(h.tx(), h.tz()));
+                    }
+                }
                 case BUILD -> b++;
                 case EVICT -> e++;
                 default -> {
@@ -658,7 +674,7 @@ public final class LodRuntime {
         int scanned = 0;
         final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
         final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
-        while (!backpressure && submitted < submitBudget && scanned < SCAN_BUDGET_TILES && budget.buildRemaining() > 0) {
+        while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles() && budget.buildRemaining() > 0) {
             if (!scanWalk.next(scanPos)) {
                 scanWalk = new com.lodview.core.RingWalker(radiusTiles);
                 scanWalk.next(scanPos);
