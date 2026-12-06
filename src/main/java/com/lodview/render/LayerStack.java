@@ -95,7 +95,8 @@ final class LayerStack {
             final OuterLayer l = layers.get(i);
             out[i] = "[L" + l.index() + "] cell" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
                     + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled()
-                    + " drop=" + l.dirtyDropped();
+                    + " drop=" + l.dirtyDropped()
+                    + " rec=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
         }
         return out;
     }

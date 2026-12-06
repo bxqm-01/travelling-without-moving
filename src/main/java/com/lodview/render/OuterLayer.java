@@ -76,6 +76,10 @@ final class OuterLayer {
     /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
     private volatile int playerTileX;
     private volatile int playerTileZ;
+    /** C3 对账差异（只统计，不动作）：fill/build/evict。 */
+    private volatile int recFill;
+    private volatile int recBuild;
+    private volatile int recEvict;
 
     OuterLayer(LayerLayout.Layer layout, int skipTiles, ColumnSupplier supplier) {
         this.layout = layout;
@@ -181,6 +185,66 @@ final class OuterLayer {
         return backend.drawnTiles();
     }
 
+    int recFill() {
+        return recFill;
+    }
+
+    int recBuild() {
+        return recBuild;
+    }
+
+    int recEvict() {
+        return recEvict;
+    }
+
+    /**
+     * C3 对账：只统计本层期望域（跳过由 L2 负责的内圈）的 fill/build/evict，
+     * 用于验证“不靠 512 扫描也能补齐”。与 L2 的对账一样，不执行任何动作。
+     */
+    private void reconcileStats() {
+        final com.lodview.core.Reconciler.Book book = new com.lodview.core.Reconciler.Book() {
+            @Override
+            public int version(int tx, int tz) {
+                return layer.store().version(tx, tz);
+            }
+
+            @Override
+            public int builtVersion(int tx, int tz) {
+                return gate.builtVersion(TileKey.of(tx, tz));
+            }
+
+            @Override
+            public int fillState(int tx, int tz) {
+                return layer.filler().fillStateAt(tx, tz);
+            }
+
+            @Override
+            public int retryAt(int tx, int tz) {
+                return layer.filler().retryAt(tx, tz);
+            }
+        };
+        int f = 0;
+        int b = 0;
+        int e = 0;
+        for (com.lodview.core.Reconciler.Hit h : com.lodview.core.Reconciler.scanBook(
+                playerTileX, playerTileZ, radiusTiles, skipTiles, ticks, book)) {
+            switch (h.act()) {
+                case FILL -> f++;
+                case BUILD -> b++;
+                case EVICT -> e++;
+                default -> {
+                }
+            }
+        }
+        recFill = f;
+        recBuild = b;
+        recEvict = e;
+        if (LodRuntime.debugHud && (f + b + e) > 0 && (ticks % 200) == 0) {
+            LOG.info("[TWM] l3 reconcile diff fill={} build={} evict={} (r={}, skip={})",
+                    f, b, e, radiusTiles, skipTiles);
+        }
+    }
+
     int usedMb() {
         return backend.usedBytes() / (1024 * 1024);
     }
@@ -200,6 +264,9 @@ final class OuterLayer {
         playerTileZ = ctz;
         drainDirty();
         drainResults();
+        if ((ticks % 20) == 0) {
+            reconcileStats();
+        }
         if ((ticks % REPAIR_PERIOD) == 0) {
             repairDirty();
         }

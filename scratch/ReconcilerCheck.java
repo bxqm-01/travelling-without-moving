@@ -62,6 +62,7 @@ public final class ReconcilerCheck {
         outsideRadiusIgnored();
         squareCornerIgnored();
         convergeAfterApply();
+        bookScan();
         System.out.println("RECONCILER CHECK: " + (fails == 0 ? "PASS" : "FAIL")
                 + " checks=" + checks + " fails=" + fails);
         if (fails != 0) {
@@ -179,6 +180,60 @@ public final class ReconcilerCheck {
             }
         }
         check("square corner (3,3) excluded", noCorner);
+    }
+
+    /** Book 版本（L3 用）必须与 View 版本判定一致：无数据/无记忆=FILL、数据新=BUILD、数据没了但还有网格=EVICT。 */
+    private static void bookScan() {
+        final Map<Long, Integer> ver = new java.util.HashMap<>();
+        final Map<Long, Integer> built = new java.util.HashMap<>();
+        final Map<Long, Integer> fill = new java.util.HashMap<>();
+        final Reconciler.Book b = new Reconciler.Book() {
+            @Override
+            public int version(int tx, int tz) {
+                return ver.getOrDefault(k(tx, tz), -1);
+            }
+
+            @Override
+            public int builtVersion(int tx, int tz) {
+                return built.getOrDefault(k(tx, tz), -1);
+            }
+
+            @Override
+            public int fillState(int tx, int tz) {
+                return fill.getOrDefault(k(tx, tz), 0);
+            }
+
+            @Override
+            public int retryAt(int tx, int tz) {
+                return 0;
+            }
+        };
+        final List<Reconciler.Hit> empty = Reconciler.scanBook(0, 0, 2, 1, 0, b);
+        check("book: empty domain asks FILL only", !empty.isEmpty()
+                && empty.stream().allMatch(h -> h.act() == Reconciler.Act.FILL));
+        // (2,0) 有数据没网格 -> BUILD
+        ver.put(k(2, 0), 7);
+        final List<Reconciler.Hit> oneBuild = Reconciler.scanBook(0, 0, 2, 1, 0, b);
+        check("book: data without mesh asks BUILD", oneBuild.stream()
+                .anyMatch(h -> h.act() == Reconciler.Act.BUILD && h.tx() == 2 && h.tz() == 0)
+                && oneBuild.stream().noneMatch(h -> h.act() == Reconciler.Act.FILL && h.tx() == 2 && h.tz() == 0));
+        // 数据没了但网格还在 -> EVICT
+        ver.remove(k(2, 0));
+        built.put(k(2, 0), 7);
+        final List<Reconciler.Hit> oneEvict = Reconciler.scanBook(0, 0, 2, 1, 0, b);
+        check("book: stale mesh without data asks EVICT",
+                oneEvict.stream().anyMatch(h -> h.act() == Reconciler.Act.EVICT && h.tx() == 2 && h.tz() == 0));
+        // 数据与网格一致 -> 无动作
+        ver.put(k(2, 0), 7);
+        final List<Reconciler.Hit> clean = Reconciler.scanBook(0, 0, 2, 1, 0, b);
+        check("book: in-sync tile does nothing", clean.stream()
+                .noneMatch(h -> h.tx() == 2 && h.tz() == 0));
+        // 内圈跳过：skip=3 时半径 2 为空
+        check("book: inner ring skipped", Reconciler.scanBook(0, 0, 2, 3, 0, b).isEmpty());
+    }
+
+    private static long k(int tx, int tz) {
+        return ((long) tx << 32) ^ (tz & 0xFFFFFFFFL);
     }
 
     private static void convergeAfterApply() {

@@ -52,6 +52,63 @@ public final class Reconciler {
     }
 
     /**
+     * 只按「版本 + 填充位」对账的最小视图：L3 等外层用它。
+     * 外层没有“失败版本”表（失败只由 retryAt 退避表达），所以比 {@link View} 少一项。
+     */
+    public interface Book {
+        /** 数据版本；-1 = 没有数据。 */
+        int version(int tx, int tz);
+
+        /** 已建网格版本；-1 = 没建过。 */
+        int builtVersion(int tx, int tz);
+
+        /** 填充位：bit0=FILLED、bit1=COVERED。 */
+        int fillState(int tx, int tz);
+
+        /** 下次允许重试的 tick；0 = 立即可试。 */
+        int retryAt(int tx, int tz);
+    }
+
+    /** 按 {@link Book} 扫期望域；语义与 {@link #scan} 相同（先 EVICT、再 FILL、最后 BUILD）。 */
+    public static List<Hit> scanBook(int ctx, int ctz, int radiusTiles, int skipTiles,
+                                     int nowTick, Book book) {
+        final List<Hit> evict = new ArrayList<>();
+        final List<Hit> fill = new ArrayList<>();
+        final List<Hit> build = new ArrayList<>();
+        final int r = Math.max(0, radiusTiles);
+        final int skip = Math.max(0, skipTiles);
+        final long skip2 = (long) skip * skip;
+        final long r2 = (long) r * r;
+        for (int dz = -r; dz <= r; dz++) {
+            for (int dx = -r; dx <= r; dx++) {
+                final long d2 = (long) dx * dx + (long) dz * dz;
+                if (d2 > r2 || d2 < skip2) {
+                    continue;
+                }
+                final int tx = ctx + dx;
+                final int tz = ctz + dz;
+                final int data = book.version(tx, tz);
+                final int built = book.builtVersion(tx, tz);
+                final int fillState = book.fillState(tx, tz);
+                if (data < 0) {
+                    if (built >= 0 || fillState != 0) {
+                        evict.add(new Hit(tx, tz, Act.EVICT));
+                    } else if (book.retryAt(tx, tz) <= nowTick) {
+                        fill.add(new Hit(tx, tz, Act.FILL));
+                    }
+                } else if (built != data) {
+                    build.add(new Hit(tx, tz, Act.BUILD));
+                }
+            }
+        }
+        final List<Hit> out = new ArrayList<>(evict.size() + fill.size() + build.size());
+        out.addAll(evict);
+        out.addAll(fill);
+        out.addAll(build);
+        return out;
+    }
+
+    /**
      * 扫一遍期望域，返回需要处理的动作（顺序：先 EVICT，再 FILL，最后 BUILD）。
      *
      * @param ctx        玩家所在 tile x
