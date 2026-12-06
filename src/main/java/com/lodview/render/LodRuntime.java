@@ -837,6 +837,11 @@ public final class LodRuntime {
     public static void blockChanged(int wx, int wz) {
         final int tb = L2_TILE_BLOCKS;
         enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
+        final LodRuntime rt = instance;
+        if (rt != null) {
+            // 事件化（M1-B/C1）：L3 的 tile 是 64 方块，L2 的 32；各层自己换算。
+            rt.stack.blockChanged(wx, wz);
+        }
     }
 
     /** 入队去重：同一 tile 在队列里只留一份，避免邻居互相重排导致无限乒乓。 */
@@ -1158,6 +1163,8 @@ public final class LodRuntime {
             // 一列都没写进去（全被真值占了）就别作废已建几何：否则每读回一次就白重建一次。
             if (wrote) {
                 gate.forget(MapLodStore.key(s.tx(), s.tz()));
+                // 事件化（M1-B/C1）：缓存到达也要通知调度，不能只靠每 tick 重扫。
+                enqueueTile(MapLodStore.key(s.tx(), s.tz()));
             }
         }
     }

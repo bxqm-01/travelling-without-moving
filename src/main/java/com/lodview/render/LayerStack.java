@@ -62,6 +62,13 @@ final class LayerStack {
         }
     }
 
+    /** 方块编辑：每层按自己的 tile 尺寸换算后重读（此前 L3 收不到，只更新了 L2）。 */
+    void blockChanged(int wx, int wz) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).onBlockChanged(wx, wz);
+        }
+    }
+
     void resetAll() {
         for (int i = 0; i < layers.size(); i++) {
             layers.get(i).resetAll();

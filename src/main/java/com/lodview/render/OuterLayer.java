@@ -105,15 +105,7 @@ final class OuterLayer {
         if (cheb < skipTiles) {
             return;
         }
-        final long key = com.lodview.core.TileKey.of(tx, tz);
-        if (dirtySet.size() >= DIRTY_CAP) {
-            // 丢弃不是“没事”：漏掉的事件要等下一次扫描/重读才补。计数进 HUD，供 M1-B 的 repair 用。
-            dirtyDropped++;
-            return;
-        }
-        if (dirtySet.add(key)) {
-            dirty.add(key);
-        }
+        enqueueDirty(tx, tz);
     }
 
     /** 脏事件因队列满被丢弃的累计次数（诊断用，不参与逻辑）。 */
@@ -292,7 +284,8 @@ final class OuterLayer {
     }
 
     /** 把读回的缓存快照按 GEN 等级写进本层 store；已有 REGION/LIVE 的列不动。 */
-    void applyCache(TileSnapshot s) {        if (s == null) {
+    void applyCache(TileSnapshot s) {
+        if (s == null) {
             return;
         }
         final int tb = tileBlocks;
@@ -319,6 +312,31 @@ final class OuterLayer {
         }
         if (wrote) {
             gate.forget(TileKey.of(s.tx(), s.tz()));
+            // 事件化：让调度器知道“这块有数据了”，不再依赖每 tick 的全表扫描（M1-B/C1）。
+            enqueueDirty(s.tx(), s.tz());
+        }
+    }
+
+    /** 方块编辑落在本层某个 tile（M1-B/C1：此前 L3 永远收不到方块事件）。 */
+    void onBlockChanged(int wx, int wz) {
+        final int tx = Math.floorDiv(wx, tileBlocks);
+        final int tz = Math.floorDiv(wz, tileBlocks);
+        final int cheb = Math.max(Math.abs(tx - playerTileX), Math.abs(tz - playerTileZ));
+        if (cheb < skipTiles) {
+            return;
+        }
+        enqueueDirty(tx, tz);
+    }
+
+    /** 入队一个待重读 tile；满则计数丢弃（M1-B 会把丢弃改成 overflow 修复）。 */
+    private void enqueueDirty(int tx, int tz) {
+        final long key = com.lodview.core.TileKey.of(tx, tz);
+        if (dirtySet.size() >= DIRTY_CAP) {
+            dirtyDropped++;
+            return;
+        }
+        if (dirtySet.add(key)) {
+            dirty.add(key);
         }
     }
 
