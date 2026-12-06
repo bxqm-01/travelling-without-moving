@@ -1217,6 +1217,9 @@ public final class LodRuntime {
 
     /** Log the matrices actually handed to the shader; verifies we are not reconstructing them. */
     private static void matrixLog(Matrix4f mv, Matrix4f proj) {
+        if (!debugHud) {
+            return;
+        }
         if ((++matrixLogTick % 100) != 0) {
             return;
         }
