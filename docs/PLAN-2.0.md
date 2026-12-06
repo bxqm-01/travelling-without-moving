@@ -379,3 +379,19 @@ color  = mix(lodColor, skyFogColor, fog)
 - 1.4.x 的 `TilePolicy` 扩展成 `withinRadius`（M2）；
 - 1.3.x 的 `HorizonCull` 源码不存在，M5 重写（复用 `Mesh.minY/maxY`）；
 - 3 份审计（调度/分层/遮挡）的结论分别落在 M1/M3/M5，已并入 9.1–9.10。
+## M1-B 审计修正（6eb28f38，2026-12-06）
+
+审计逐行核对后，M1-B 的做法改为三段可独立回滚的提交：
+
+- **C1（事件补齐，尽量零行为）**：lockChanged 按层换算 tile（现在恒 32，L3 收不到编辑）；pplyCacheLoads 消费后入队而不是只 gate.forget；chunkUnloaded 喂 L3；OuterLayer.onChunkLoaded 满 512 时改 overflow 标志而不是静默丢；illSome 返回产出的 key。
+- **C2（限流，可一键退回）**：三令牌桶接线 + L3 异步 build + 上传背压；**保留每 tick 重扫做对账**，桶只负责限流。回滚 = 桶容量调到 Integer.MAX_VALUE。
+- **C3（纯调度）**：重扫换 64/tick 版本游标 + 1 Hz records 对账；carve 拆独立低频 pass；innerTiles 变化也重置游标。留 -Dlodview.scan=1 老路径一版。
+
+审计确认的四条硬约束：
+
+1. uildOne 里只有 pipeline.build 能搬 worker；equestLoad/ackend.upload/submitSave 必须留主线程，且要给 L3 补 uilding 集合、结果队列、epoch，否则会重复提交、未上传就写盘（OuterLayer.java:259/282/290）。
+2. 共用单线程 worker 会让 L3 排在 L2 后面饿死（L2 8/tick、L3 1/tick）；要么 L3 独立队列，要么按层加权。
+3. 1 tile = 1024 列，L2/L3 等价，但 L3 一个 token 买 4 倍面积；fill 桶要按“未满足面积/来源成本”分，不能按 tile 平均。
+4. upload 字节桶管不住 ensureCapacity/compact 的整 VBO 拷贝（GlRenderBackend.java:180-227、:151）——扩容/压缩要单独记账或当帧停止 drain，否则“限流了照样卡一帧”。
+
+另：ersion == -1 的 tile 要 gate.forget + building.remove，否则 carve 会反复 evict 一个没有 VBO 的 builtVersion。
