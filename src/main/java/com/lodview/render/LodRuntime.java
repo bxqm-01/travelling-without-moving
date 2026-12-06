@@ -88,6 +88,11 @@ public final class LodRuntime {
      */
     private static final boolean RECONCILE_ACT = Boolean.getBoolean("lodview.reconcile");
 
+    /** 对账动作开关（供外层读取）：默认 false，-Dlodview.reconcile=true 打开。 */
+    static boolean reconcileAct() {
+        return RECONCILE_ACT;
+    }
+
     private static int scanBudgetTiles() {
         return RECONCILE_ACT ? 64 : SCAN_BUDGET_TILES;
     }
@@ -590,8 +595,18 @@ public final class LodRuntime {
                         enqueueTile(MapLodStore.key(h.tx(), h.tz()));
                     }
                 }
-                case BUILD -> b++;
-                case EVICT -> e++;
+                case BUILD -> {
+                    b++;
+                    if (RECONCILE_ACT) {
+                        gate.forget(TileKey.of(h.tx(), h.tz()));
+                    }
+                }
+                case EVICT -> {
+                    e++;
+                    if (RECONCILE_ACT) {
+                        evictOne(h.tx(), h.tz());
+                    }
+                }
                 default -> {
                 }
             }
@@ -1070,6 +1085,15 @@ public final class LodRuntime {
      * 释放 Chebyshev 距离超过 {@code radius+2} 的 tile：数据、VBO、“已填”标记三者一起清。
      * 每 tick 都跑（哪怕本帧没有新 tile），保证“卸载一定被执行到”。
      */
+    /** C3 第 3 步：对账判定的 EVICT，走与正常运行完全相同的四清路径。 */
+    private void evictOne(int tx, int tz) {
+        final long k = MapLodStore.key(tx, tz);
+        evictSink.forgetRecord(k);
+        evictSink.disposeMesh(tx, tz);
+        evictSink.dropData(tx, tz);
+        evictSink.forgetFill(tx, tz);
+    }
+
     private void evictBeyond(int ctx, int ctz) {
         // C1：隔 tick 跑。一次视距收缩 2000+ 个 tile 时，2 tick 一次、每次 256 个，20 tick/s
         // 下仍有 2560 个/s 的额度；同时把“每 tick 全表扫描 + 三个集合复制”的固定成本减半。

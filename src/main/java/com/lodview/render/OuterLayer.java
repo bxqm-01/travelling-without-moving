@@ -229,7 +229,12 @@ final class OuterLayer {
         for (com.lodview.core.Reconciler.Hit h : com.lodview.core.Reconciler.scanBook(
                 playerTileX, playerTileZ, radiusTiles, skipTiles, ticks, book)) {
             switch (h.act()) {
-                case FILL -> f++;
+                case FILL -> {
+                    f++;
+                    if (LodRuntime.reconcileAct()) {
+                        enqueueDirty(h.tx(), h.tz());
+                    }
+                }
                 case BUILD -> b++;
                 case EVICT -> e++;
                 default -> {
