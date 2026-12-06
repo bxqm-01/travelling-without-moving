@@ -278,6 +278,7 @@ final class OuterLayer {
             if (far || covered) {
                 gate.forget(k);
                 layer.filler().forget(tx, tz);
+                com.lodview.client.LodCacheStore.release(cell(), tx, tz);
                 layer.store().removeTile(tx, tz);
                 layer.records().remove(k);
                 backend.dispose(tx, tz);
@@ -419,6 +420,11 @@ final class OuterLayer {
     }
 
     /** 传送/跨维度：整层丢弃（与 L2 的硬重置同口径），一次 disposeAll 代替逐 tile GL 删除。 */
+    /** 切亮度：只作废网格版本，保留填充位（否则整层会被当未填过重扫）。 */
+    void clearBuilt() {
+        gate.clearBuilt();
+    }
+
     void resetAll() {
         epoch++;
         building.clear();

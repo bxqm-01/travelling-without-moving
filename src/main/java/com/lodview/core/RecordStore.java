@@ -134,6 +134,15 @@ public final class RecordStore {
         records.clear();
     }
 
+    /** 只清网格版本记忆（数据没变、只需重建）：保留 fillState/retryAt。
+     *  切亮度这类“重建但不重填”的全局选项必须用它，否则整张图会被当未填过重扫。 */
+    public void clearBuilt() {
+        for (LodRecord r : records.values()) {
+            r.builtVersion = -1;
+            r.failedVersion = -1;
+        }
+    }
+
     public Set<Long> builtKeys() {
         final Set<Long> out = new HashSet<>();
         for (Map.Entry<Long, LodRecord> e : records.entrySet()) {

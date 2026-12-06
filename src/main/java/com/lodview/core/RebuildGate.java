@@ -50,9 +50,14 @@ public final class RebuildGate {
         records.forget(key);
     }
 
-    /** 全部清空（换世界、改全局选项）。 */
+    /** 全部清空（换世界、换位置）。会连 fillState 一起清：数据已丢，重扫是必要的。 */
     public void clear() {
         records.clear();
+    }
+
+    /** 只清网格版本（数据没变、只需重建，如切亮度）：保留 fillState，避免整图重扫。 */
+    public void clearBuilt() {
+        records.clearBuilt();
     }
 
     /** 已建 tile 的快照（淘汰时与 filler 的跟踪表求并集用）。 */

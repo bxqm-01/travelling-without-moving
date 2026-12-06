@@ -219,6 +219,9 @@ public final class LodRuntime {
 
         @Override
         public void dropData(int tx, int tz) {
+            // 淘汰后允许再读盘：走回来时若区块一直加载、没有 ChunkEvent.Load，
+            // TRIED 会让这块永远读不回缓存（审计 A#10 的永久空洞）。
+            com.lodview.client.LodCacheStore.release(store.cell(), tx, tz);
             store.removeTile(tx, tz);
         }
 
@@ -405,7 +408,11 @@ public final class LodRuntime {
         lightBoost = next;
         final LodRuntime rt = instance;
         if (rt != null) {
-            rt.gate.clear();
+            // 只作废“网格版本”，保留填充位：切亮度不需要把整张图重新采一遍。
+            rt.gate.clearBuilt();
+            if (rt.stack != null) {
+                rt.stack.clearBuilt();
+            }
         }
         LOG.info("[TWM] light boost = {}", next);
     }

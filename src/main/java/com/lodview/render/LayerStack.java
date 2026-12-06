@@ -81,6 +81,13 @@ final class LayerStack {
         }
     }
 
+    /** 切亮度/改网格选项：只作废网格版本，保留填充位。 */
+    void clearBuilt() {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).clearBuilt();
+        }
+    }
+
     /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充。 */
     String[] hudLines() {
         final String[] out = new String[layers.size()];

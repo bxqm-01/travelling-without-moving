@@ -228,6 +228,11 @@ public final class LodCacheStore {
         world = 0;
     }
 
+    /** tile 被淘汰：允许以后重新读盘。否则走回来时 TRIED 会永久挡住，形成空洞。 */
+    public static void release(int cell, int tx, int tz) {
+        TRIED.remove(key(cell, tx, tz));
+    }
+
     /** 内存键：8 位 cell + 28 位 tx + 28 位 tz（±1.34 亿方块，远超任何视距）。 */
     private static long key(int cell, int tx, int tz) {
         return ((long) (cell & 0xFF) << 56)
