@@ -211,45 +211,9 @@ final class OuterLayer {
                     }
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
-                    final long key = com.lodview.core.TileKey.of(tx, tz);
-                    final int version = layer.store().version(tx, tz);
-                    if (version < 0) {
-                        scanNoVer++;
-                        // 没有数据：先问磁盘缓存（每 tile 每世界只问一次，TRIED 里记着）。
-                        // 有缓存就先出一版 L3，之后 region/GEN 到了照旧覆盖。
-                        com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
-                        continue;
+                    if (buildOne(tx, tz)) {
+                        built++;
                     }
-                    if (!gate.stale(key, version)) {
-                        scanBuilt++;
-                        continue;
-                    }
-                    scanCand++;
-                    final TileSnapshot snap = layer.store().snapshot(tx, tz);
-                    if (snap == null) {
-                        scanNoSnap++;
-                        continue;
-                    }
-                    final long bt0 = System.nanoTime();
-                    final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
-                    com.lodview.core.Diag.build(System.nanoTime() - bt0);
-                    if (mesh == null || mesh.vertexCount() == 0) {
-                        // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
-                        scanEmpty++;
-                        gate.markFailed(key, version);
-                        continue;
-                    }
-                    try {
-                        backend.upload(tx, tz, mesh);
-                    } catch (RuntimeException e) {
-                        scanUpFail++;
-                        gate.markFailed(key, version);
-                        continue;
-                    }
-                    gate.markBuilt(key, version);
-                    // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
-                    com.lodview.client.LodCacheStore.submitSave(cell(), snap);
-                    built++;
                 }
             }
         }
@@ -280,9 +244,55 @@ final class OuterLayer {
         }
     }
 
+    /**
+     * 尝试构建并上传一个 tile，返回是否真的建成了。
+     *
+     * <p>纯搬家自 {@code tick} 的内层循环（M1-A）；行为与统计口径保持原样：低版本只查缓存、
+     * 空网格/上传失败 markFailed、成功才写盘。M1-B 会把“构建”挪到 worker，这里就是那唯一的入口。
+     */
+    private boolean buildOne(int tx, int tz) {
+        final long key = com.lodview.core.TileKey.of(tx, tz);
+        final int version = layer.store().version(tx, tz);
+        if (version < 0) {
+            scanNoVer++;
+            // 没有数据：先问磁盘缓存（每 tile 每世界只问一次，TRIED 里记着）。
+            com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
+            return false;
+        }
+        if (!gate.stale(key, version)) {
+            scanBuilt++;
+            return false;
+        }
+        scanCand++;
+        final TileSnapshot snap = layer.store().snapshot(tx, tz);
+        if (snap == null) {
+            scanNoSnap++;
+            return false;
+        }
+        final long bt0 = System.nanoTime();
+        final Mesh mesh = pipeline.build(snap, options(), borders(tx, tz));
+        com.lodview.core.Diag.build(System.nanoTime() - bt0);
+        if (mesh == null || mesh.vertexCount() == 0) {
+            // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
+            scanEmpty++;
+            gate.markFailed(key, version);
+            return false;
+        }
+        try {
+            backend.upload(tx, tz, mesh);
+        } catch (RuntimeException e) {
+            scanUpFail++;
+            gate.markFailed(key, version);
+            return false;
+        }
+        gate.markBuilt(key, version);
+        // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
+        com.lodview.client.LodCacheStore.submitSave(cell(), snap);
+        return true;
+    }
+
     /** 把读回的缓存快照按 GEN 等级写进本层 store；已有 REGION/LIVE 的列不动。 */
-    void applyCache(TileSnapshot s) {
-        if (s == null) {
+    void applyCache(TileSnapshot s) {        if (s == null) {
             return;
         }
         final int tb = tileBlocks;
