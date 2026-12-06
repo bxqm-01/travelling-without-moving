@@ -52,6 +52,9 @@ final class OuterLayer {
     /** GEN/region 数据到达时要重读的 L3 tile（按 64 格对齐，去重）。
      *  回调发生在 region IO 线程，必须用并发容器；L2 一直如此（LodRuntime 的 DIRTY_TILES/QUEUED）。 */
     private final java.util.Queue<Long> dirty = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** 同时最多保留多少条待重读事件；满了就丢并计数（M1-B 会加 repair）。 */
+    private static final int DIRTY_CAP = 512;
+    private int dirtyDropped;
     private final java.util.Set<Long> dirtySet = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
     private volatile int playerTileX;
@@ -103,7 +106,9 @@ final class OuterLayer {
             return;
         }
         final long key = com.lodview.core.TileKey.of(tx, tz);
-        if (dirtySet.size() >= 512) {
+        if (dirtySet.size() >= DIRTY_CAP) {
+            // 丢弃不是“没事”：漏掉的事件要等下一次扫描/重读才补。计数进 HUD，供 M1-B 的 repair 用。
+            dirtyDropped++;
             return;
         }
         if (dirtySet.add(key)) {
@@ -111,10 +116,16 @@ final class OuterLayer {
         }
     }
 
+    /** 脏事件因队列满被丢弃的累计次数（诊断用，不参与逻辑）。 */
+    int dirtyDropped() {
+        return dirtyDropped;
+    }
+
     /** 传送/跨维度：旧位置的待重读 tile 全部作废（否则新位置先花几十 tick 处理旧脏块）。 */
     void flush() {
         dirty.clear();
         dirtySet.clear();
+        dirtyDropped = 0;
     }
 
     /** 每 tick 最多重读 4 个脏 tile：GEN 是逐块到达的，不能一次性全刷。 */

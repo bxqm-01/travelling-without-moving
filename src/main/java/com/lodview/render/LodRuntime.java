@@ -830,12 +830,12 @@ public final class LodRuntime {
         chunkLoaded(cx, cz);
     }
 
-    /** 方块事件在大类之外，拿不到 store 实例；由层在装配时写入（L2 默认 32）。 */
-    private static volatile int tileBlocksHint = LodStore.TILE_SIZE;
+    /** 方块事件不带层信息，只喂 L2（tile=32 方块）；L3 有自己的脏通道。 */
+    private static final int L2_TILE_BLOCKS = LodStore.TILE_SIZE;
 
     /** 方块被破坏/放置/邻居更新 → 所在 tile 重读，让 LIVE 数据盖掉旧的 REGION/INTERP。 */
     public static void blockChanged(int wx, int wz) {
-        final int tb = tileBlocksHint;
+        final int tb = L2_TILE_BLOCKS;
         enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
     }
 
