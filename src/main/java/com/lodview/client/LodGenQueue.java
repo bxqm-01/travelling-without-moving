@@ -346,11 +346,27 @@ public final class LodGenQueue {
         }
     }
 
+    private static final int REFILL_CAP_INNER = 4096;
+    private static final int REFILL_CAP_OUTER = 2048;
+
     private static void refill(ChunkPos center) {
         lastCenterX = center.x;
         lastCenterZ = center.z;
+        // 两条带各自枚举、各自限额：此前共用一个 8192 的额度且从 ring 0 起扫，
+        // rd=12 时环 12..47 就有 8k+ 个待办，外带（L3）一个都进不来 —— L2/L3 永远不同步的根因。
+        refillBand(center, 0, OUTER_BAND_BONUS_FROM - 1, PENDING, REFILL_CAP_INNER);
+        final int outer0 = Math.max(OUTER_BAND_BONUS_FROM, skipChunks());
+        final int outer1 = Math.max(outer0 - 1, RADIUS_CHUNKS);
+        refillBand(center, outer0, outer1, OUTER, REFILL_CAP_OUTER);
+    }
+
+    private static void refillBand(ChunkPos center, int ring0, int ring1,
+                                   java.util.List<ChunkPos> dest, int cap) {
+        if (ring1 < ring0 || dest.size() >= cap) {
+            return;
+        }
         int added = 0;
-        for (int ring = 0; ring <= RADIUS_CHUNKS && added < REFILL_CAP; ring++) {
+        for (int ring = ring0; ring <= ring1 && added < cap; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
                 for (int dx = -ring; dx <= ring; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
@@ -370,16 +386,16 @@ public final class LodGenQueue {
                         if (old != null && old > desired) {
                             dropChunkData(cx, cz);
                             STEP.remove(key);
-                            enqueue(ring, cx, cz);
-                            if (++added >= REFILL_CAP) {
+                            dest.add(new ChunkPos(cx, cz));
+                            if (++added >= cap) {
                                 return;
                             }
                         }
                         continue;
                     }
                     STEP.put(key, desired);
-                    enqueue(ring, cx, cz);
-                    if (++added >= REFILL_CAP) {
+                    dest.add(new ChunkPos(cx, cz));
+                    if (++added >= cap) {
                         return;
                     }
                 }
