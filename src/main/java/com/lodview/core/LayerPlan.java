@@ -74,4 +74,19 @@ public final class LayerPlan {
         final int tileBlocks = layer.tileBlocks();
         return Math.max(1, (layer.endBlocks() + tileBlocks - 1) / tileBlocks);
     }
+
+    /**
+     * 父层覆盖谓词（纯函数）：父层已覆盖到 {@code parentEnd}，子层 tile 覆盖
+     * {@code [tileStart, tileEnd]}（格）。只有父层覆盖到该区间一半以上才允许交接，
+     * 否则子层先画出来、父层还没数据，会出现“近处空、远处有”的裂缝。
+     *
+     * <p>注意：判的是<b>覆盖下界</b>，不是“父 tile 存在”（后者正是 1.4.x 父层谓词失效的原因）。
+     */
+    public static boolean parentCovers(double tileStart, double tileEnd, double parentEnd) {
+        if (!(tileEnd > tileStart)) {
+            return false;
+        }
+        final double half = tileStart + (tileEnd - tileStart) * 0.5;
+        return parentEnd >= half;
+    }
 }

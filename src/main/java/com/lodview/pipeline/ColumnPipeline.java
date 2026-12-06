@@ -243,7 +243,30 @@ public final class ColumnPipeline implements MeshBuilder {
         }
 
         out.flip(); // position=0, limit=已写字节数，可直接给 GL / 测试读
-        return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version());
+        final float[] b = bounds(heights, states, yOffset, skirt);
+        return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version(), b[0], b[1]);
+    }
+
+    /** 垂直包围（含裙边）。扫描 1024 列比补顶点记账便宜，也不会破坏字节流。 */
+    private static float[] bounds(short[] heights, byte[] states, float yOffset, int skirt) {
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int i = 0; i < states.length; i++) {
+            if (states[i] == NONE) {
+                continue;
+            }
+            final int h = heights[i];
+            if (h < min) {
+                min = h;
+            }
+            if (h > max) {
+                max = h;
+            }
+        }
+        if (min == Integer.MAX_VALUE) {
+            return new float[] {0f, 0f};
+        }
+        return new float[] {min + yOffset - skirt, max + yOffset};
     }
 
     /**
@@ -396,7 +419,8 @@ public final class ColumnPipeline implements MeshBuilder {
         }
 
         out.flip();
-        return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version());
+        final float[] b = bounds(heights, states, yOffset, skirt);
+        return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version(), b[0], b[1]);
     }
 
     /** 从 (lx,lz) 起按“同高/同色/同光”贪心扩张，返回 {lx, lz, 宽, 深}，并在 used 里标记占用。 */
