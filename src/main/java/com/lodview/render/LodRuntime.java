@@ -141,6 +141,10 @@ public final class LodRuntime {
     /** 每 tick 最多提交多少个 tile 去构建（异步后限额按“提交”算，不再卡上传）。 */
     private static final int REBUILD_SUBMIT_BUDGET = 8;
 
+    {
+        backend.setOccluder(this::occHidden);
+    }
+
     /**
      * snapshot→顶点 的单线程构建器：把主线程上最贵的一段挪走。
      * 纯计算（只读快照 + 环高数组 + 静态常量），不碰 GL、不碰 store。
@@ -199,6 +203,12 @@ public final class LodRuntime {
     private volatile int occScanned;
     private volatile int occBlocked;
     private volatile float occMaxTan = Float.NEGATIVE_INFINITY;
+    /** P3-b：绘制期遮挡谓词用的扇区地平线（tick 线程写、渲染线程读）。 */
+    private volatile float[] occTans;
+    private double occStatX;
+    private double occStatZ;
+    /** 绘制期遮挡总开关：默认开，`-Dlodview.occ.off=true` 关。 */
+    private static final boolean OCC_DRAW = !Boolean.getBoolean("lodview.occ.off");
     private int missAcc;
     private long centerTile;
     private int radiusTiles;
@@ -415,7 +425,8 @@ public final class LodRuntime {
                 + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict
                 + "  " + com.lodview.core.Diag.line());
         out.add("[cull] occ=" + rt.occBlocked + "/" + rt.occScanned
-                + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan));
+                + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan)
+                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (OCC_DRAW ? "on" : "off"));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
@@ -614,6 +625,9 @@ public final class LodRuntime {
         }
         final float[] tans = com.lodview.core.OcclusionPlan.sectorTans(
                 hs, n, step, x0, z0, px, pz, eye);
+        occTans = tans;
+        occStatX = px;
+        occStatZ = pz;
         float max = Float.NEGATIVE_INFINITY;
         for (float t : tans) {
             if (t > max) {
@@ -648,6 +662,24 @@ public final class LodRuntime {
         if (scanned > 0) {
             LOG.info("[TWM] occ: scanned={} blocked={} maxTan={}", scanned, blocked, max);
         }
+    }
+
+    /**
+     * P3-b：绘制期逐 tile 遮挡谓词。三条保守规则——
+     * ① 用 tile 离相机最近的角算距离（近角更近 ⇒ 更难判遮挡）；② 距离 < 160 格一律不判；
+     * ③ 该方向无样本（-inf）时 blocked() 直接返回 false。只影响绘制，不影响数据/淘汰。
+     */
+    private boolean occHidden(int tx, int tz, int topY) {
+        if (!OCC_DRAW) {
+            return false;
+        }
+        final float[] tans = occTans;
+        final Minecraft mc = Minecraft.getInstance();
+        if (tans == null || mc.player == null) {
+            return false;
+        }
+        return com.lodview.core.OcclusionPlan.blockedRect(tans, tx * 32, tz * 32, 32,
+                mc.player.getX(), mc.player.getZ(), topY, mc.player.getEyeY(), 0.06, 160);
     }
 
     /**
@@ -760,7 +792,10 @@ public final class LodRuntime {
             demandStats(ctx, ctz, radiusTiles);
         }
         // 0c) 遮挡统计（P3-a，零行为）：只算“如果按地平线剔除会挡掉多少”，不改绘制/加载。
-        if ((nowTick - occStatTick) >= 60) {
+        final double occMovedX = mc.player.getX() - occStatX;
+        final double occMovedZ = mc.player.getZ() - occStatZ;
+        if ((nowTick - occStatTick) >= 60
+                || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0) {
             occStatTick = nowTick;
             occlusionStats(mc, ctx, ctz, radiusTiles);
         }

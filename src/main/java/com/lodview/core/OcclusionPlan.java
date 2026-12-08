@@ -108,4 +108,26 @@ public final class OcclusionPlan {
         final double target = (topY - eyeY) / dist;
         return target + margin < tan;
     }
+
+    /**
+     * tile 版判据（P3-b）：用 tile 矩形**离相机最近的角/边**算距离，而不是中心。
+     * 近角比中心更近 ⇒ 同一 topY 的仰角更大 ⇒ 更不容易被判遮挡（保守，宁可不剔）。
+     * 相机落在矩形内、或最近点距离小于 minDist 时一律不判。
+     */
+    public static boolean blockedRect(float[] tans, int tileMinX, int tileMinZ, int tileBlocks,
+                                      double camX, double camZ, double topY, double eyeY,
+                                      double margin, double minDist) {
+        if (tans == null || tans.length != SECTORS || tileBlocks <= 0) {
+            return false;
+        }
+        final double nx = Math.max(tileMinX, Math.min(camX, tileMinX + tileBlocks));
+        final double nz = Math.max(tileMinZ, Math.min(camZ, tileMinZ + tileBlocks));
+        final double dx = nx - camX;
+        final double dz = nz - camZ;
+        final double dist2 = dx * dx + dz * dz;
+        if (dist2 < minDist * minDist) {
+            return false;
+        }
+        return blocked(tans, dx, dz, topY, eyeY, margin);
+    }
 }

@@ -83,6 +83,9 @@ public final class GlRenderBackend implements RenderBackend {
     private final Map<Long, Integer> versions = new HashMap<>();
 
     private int drawnTiles;
+    private int occludedTiles;
+    private final Map<Long, Integer> tops = new HashMap<>();
+    private Occluder occluder;
     private int skippedTiles;
     private boolean warnedThread;
 
@@ -133,6 +136,7 @@ public final class GlRenderBackend implements RenderBackend {
             write(old[0], buf);
             ranges.put(k, new int[] {old[0], vertices, old[2]});
             versions.put(k, version);
+            tops.put(k, Math.round(mesh.maxY()));
             return;
         }
         final int slotBytes = Math.max(bytes, (bytes + bytes / 4 + 255) & ~255);
@@ -146,6 +150,7 @@ public final class GlRenderBackend implements RenderBackend {
         used += slotBytes;
         liveBytes += slotBytes;
         versions.put(k, version);
+        tops.put(k, Math.round(mesh.maxY()));
         // 源头治理：used 只增会让“飞过的路”永久占着显存（跨图旅行时表现为缓慢泄漏）。
         // 一旦空洞超过活数据的一半，就在下一次上传时做一次重排，把 used 拉回 liveBytes。
         if (used > (long) liveBytes * 3 / 2 + (16 << 20)) {
@@ -259,6 +264,7 @@ public final class GlRenderBackend implements RenderBackend {
     public void draw(FrustumInfo frustum, float partialTick) {
         drawnTiles = 0;
         skippedTiles = 0;
+        occludedTiles = 0;
         if (frustum == null || !requireRenderThread("draw") || ranges.isEmpty()) {
             return;
         }
@@ -309,6 +315,11 @@ public final class GlRenderBackend implements RenderBackend {
                         skippedTiles++;
                         continue;
                     }
+                    final Integer top = tops.get(key);
+                    if (occluder != null && top != null && occluder.hidden(tx, tz, top)) {
+                        occludedTiles++;
+                        continue;
+                    }
                     final int[] range = entry.getValue();
                     GL11.glDrawArrays(GL11.GL_TRIANGLES, range[0] / VERTEX_BYTES, range[1]);
                     drawnTiles++;
@@ -322,6 +333,19 @@ public final class GlRenderBackend implements RenderBackend {
             RenderSystem.enableCull();
             RenderSystem.enableBlend();
         }
+    }
+
+    /** P3-b：逐 tile 遮挡判定。topY 是该 tile 的世界最高点；必须无副作用、可每帧调用。 */
+    public interface Occluder {
+        boolean hidden(int tx, int tz, int topY);
+    }
+
+    public void setOccluder(Occluder occluder) {
+        this.occluder = occluder;
+    }
+
+    public int occludedTiles() {
+        return occludedTiles;
     }
 
     public int drawnTiles() {
@@ -389,10 +413,12 @@ public final class GlRenderBackend implements RenderBackend {
         liveBytes = 0;
         ranges.clear();
         versions.clear();
+        tops.clear();
     }
 
     private void release(long key) {
         final int[] old = ranges.remove(key);
+        tops.remove(key);
         if (old != null) {
             liveBytes -= (long) old[2] * VERTEX_BYTES;
         }

@@ -91,6 +91,24 @@ public final class OcclusionCheck {
                 "高于地平线不应被判遮挡");
         checks += 2;
 
+        // 7) tile 版判据（P3-b）：用最近角、带最小距离
+        check("rect behind wall blocked",
+                OcclusionPlan.blockedRect(wallTans, 200, -1, 32, 0, 0, 63, eye, 0.01, 160),
+                "墙后方整块低处应被判遮挡");
+        check("rect above wall not blocked",
+                !OcclusionPlan.blockedRect(wallTans, 200, -1, 32, 0, 0, 300, eye, 0.01, 160),
+                "高于地平线的 tile 不应被挡");
+        check("rect camera inside not blocked",
+                !OcclusionPlan.blockedRect(wallTans, -16, -1, 32, 0, 0, 63, eye, 0.01, 160),
+                "相机在 tile 内时不能判遮挡");
+        check("rect near guard not blocked",
+                !OcclusionPlan.blockedRect(wallTans, 100, -1, 32, 0, 0, 63, eye, 0.01, 160),
+                "160 格内的 tile 一律不判");
+        check("rect uses nearest corner (conservative)",
+                !OcclusionPlan.blockedRect(edge, 200, -1, 32, 0, 0, 64 + 0.51 * 200, eye, 0.01, 160),
+                "最近角仰角高于地平线时不应判遮挡（按中心算会误判）");
+        checks += 5;
+
         System.out.println("OcclusionCheck: checks=" + checks + " PASS");
     }
 
