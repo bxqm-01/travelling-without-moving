@@ -188,3 +188,11 @@
 - 本版**只统计、不改绘制/加载**，用来在实机里量"地形遮挡到底能省多少"，再决定 P3-b 是否接剔除。
 - 门禁：`OcclusionCheck` 12 项 PASS；`build.ps1 -Check` 19 份 ALL PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 均不变。
 - 部署：`travelling_without_moving-1.5.21-beta.jar`（139044 B，SHA256 7A06627A…9C04）。
+## 1.5.22 — P3-b 绘制期地平线遮挡（L2）
+
+- OcclusionPlan.blockedRect：用 tile 矩形**最近角**算距离（近角更近 ⇒ 更难判遮挡），相机在块内或 <160 格不判。
+- GlRenderBackend：上传时记 	ops（Mesh.maxY），draw 循环在径向剔除之后多一道 Occluder.hidden(tx,tz,topY)，命中则跳过提交（计入 occludedTiles），不改变数据与淘汰。
+- LodRuntime：扇区地平线表从统计用途转成绘制用途，玩家移动 >16 格或每 60 tick 重建；默认开，`-Dlodview.occ.off=true` 关。F3 `[cull]` 增加 `drawCut=` 与 `occ=on/off`。
+- 保守余量 0.06（≈3.4°）、最近角、160 格下限：宁可少剔，不制造可见空洞。
+- 门禁：`OcclusionCheck` 17 项 PASS；`build.ps1 -Check` 19 份 ALL PASS；VertDump/VertDumpL3 不变。
+- 部署：`travelling_without_moving-1.5.22-beta.jar`（140417 B，SHA256 43E56083…BCDC）。
