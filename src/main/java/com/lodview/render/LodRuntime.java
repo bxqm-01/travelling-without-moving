@@ -194,6 +194,11 @@ public final class LodRuntime {
     /** 需求观测（PLAN-2.0 §11）：半径内还没有数据、也没有正在排队的 tile 数。 */
     private volatile int demandNeed = -1;
     private int demandStatTick;
+    /** P3-a 遮挡统计（只读）：每 60 tick 用高度场算 16 扇区地平线，统计“按此剔除会挡掉多少 tile”。 */
+    private int occStatTick;
+    private volatile int occScanned;
+    private volatile int occBlocked;
+    private volatile float occMaxTan = Float.NEGATIVE_INFINITY;
     private int missAcc;
     private long centerTile;
     private int radiusTiles;
@@ -409,6 +414,8 @@ public final class LodRuntime {
                 + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
                 + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict
                 + "  " + com.lodview.core.Diag.line());
+        out.add("[cull] occ=" + rt.occBlocked + "/" + rt.occScanned
+                + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
@@ -585,6 +592,65 @@ public final class LodRuntime {
     }
 
     /**
+     * P3-a：遮挡统计（零行为）。取玩家周围 ±80 格（5×5 区块）的高度场，折成 16 个扇区的
+     * 地平线正切，再用本层 tile 中心的高度判断“是否低于地平线”。只写计数，不改绘制/加载。
+     */
+    private void occlusionStats(Minecraft mc, int ctx, int ctz, int radiusTiles) {
+        final double eye = mc.player.getEyeY();
+        final double px = mc.player.getX();
+        final double pz = mc.player.getZ();
+        final int step = 4;
+        final int n = 41;
+        final int[] hs = new int[n * n];
+        final int x0 = (int) Math.floor(px) - (n / 2) * step;
+        final int z0 = (int) Math.floor(pz) - (n / 2) * step;
+        for (int iz = 0; iz < n; iz++) {
+            for (int ix = 0; ix < n; ix++) {
+                final int wx = x0 + ix * step + step / 2;
+                final int wz = z0 + iz * step + step / 2;
+                hs[iz * n + ix] = store.version(wx >> 5, wz >> 5) < 0
+                        ? -2000 : store.column(wx, wz).height();
+            }
+        }
+        final float[] tans = com.lodview.core.OcclusionPlan.sectorTans(
+                hs, n, step, x0, z0, px, pz, eye);
+        float max = Float.NEGATIVE_INFINITY;
+        for (float t : tans) {
+            if (t > max) {
+                max = t;
+            }
+        }
+        occMaxTan = max;
+
+        int scanned = 0;
+        int blocked = 0;
+        for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
+            for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
+                if ((long) dx * dx + (long) dz * dz > (long) radiusTiles * radiusTiles) {
+                    continue;
+                }
+                final int tx = ctx + dx;
+                final int tz = ctz + dz;
+                if (store.version(tx, tz) < 0) {
+                    continue;
+                }
+                final int wx = tx * 32 + 16;
+                final int wz = tz * 32 + 16;
+                scanned++;
+                if (com.lodview.core.OcclusionPlan.blocked(tans, wx - px, wz - pz,
+                        store.column(wx, wz).height(), eye, 0.02)) {
+                    blocked++;
+                }
+            }
+        }
+        occScanned = scanned;
+        occBlocked = blocked;
+        if (scanned > 0) {
+            LOG.info("[TWM] occ: scanned={} blocked={} maxTan={}", scanned, blocked, max);
+        }
+    }
+
+    /**
      * 对账只统计（C3 第 2 步）：用纯函数 {@link com.lodview.core.Reconciler} 扫期望域，
      * 把差异记到 HUD。任何调度/渲染行为都不改；扫描仍照常跑，用它当 oracle。
      */
@@ -692,6 +758,11 @@ public final class LodRuntime {
         if ((nowTick - demandStatTick) >= 600) {
             demandStatTick = nowTick;
             demandStats(ctx, ctz, radiusTiles);
+        }
+        // 0c) 遮挡统计（P3-a，零行为）：只算“如果按地平线剔除会挡掉多少”，不改绘制/加载。
+        if ((nowTick - occStatTick) >= 60) {
+            occStatTick = nowTick;
+            occlusionStats(mc, ctx, ctz, radiusTiles);
         }
 
         // 0) 先把 worker 上一轮构建好的 mesh 上传（GL 只能在客户端线程做）。
