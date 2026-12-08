@@ -475,9 +475,13 @@ public final class LodGenQueue {
      *  在 10 秒周期上表现成可感知的卡顿；轮转后单次约 2–4ms，一张表最多 60 秒轮一次。 */
     private static int pruneStage;
 
-    /** 单次清理的时间预算。此前一次 removeIf 整表要 19ms/1.7 万键，在 10 秒周期上就是一次可见顿挫；
-     *  改成“限时续扫”：到点就停、下一轮从同一张表继续，单次封顶 ~2ms。 */
+    /** 单次清理的时间预算：旧实现一次 removeIf 整表 19ms/1.7 万键，在 10 秒周期上就是可见顿挫。 */
     private static final long PRUNE_BUDGET_NANOS = 2_000_000L;
+
+    /** 大表的跨调用续扫游标。CHM 的迭代器是弱一致的，可以安全持有到扫完；
+     *  若每次都新建迭代器从表头重扫，GEN1（数十万键）永远扫不完 ⇒ pruneStage 钉死、STEP/SEEN 永不清理。 */
+    private static java.util.Iterator<Long> mapIter;
+    private static int mapIterStage = -1;
 
     private static double dist2(int x, int z, ChunkPos c) {
         double dx = (double) (x - c.x);
@@ -485,7 +489,7 @@ public final class LodGenQueue {
         return dx * dx + dz * dz;
     }
 
-    /** 限时遍历：删掉 stale 为真的元素，超过预算就返回 false（表示这张表还没扫完）。 */
+    /** 限时遍历：删掉 stale 为真的元素，超过预算返回 false（下次从游标继续，不回头重扫）。 */
     private static <T> boolean pruneIter(java.util.Iterator<T> it, java.util.function.Predicate<T> stale, long t0) {
         int n = 0;
         while (it.hasNext()) {
@@ -493,8 +497,8 @@ public final class LodGenQueue {
             if (stale.test(v)) {
                 it.remove();
             }
-            if ((++n & 2047) == 0 && System.nanoTime() - t0 > PRUNE_BUDGET_NANOS) {
-                return false;
+            if ((++n & 511) == 0 && System.nanoTime() - t0 > PRUNE_BUDGET_NANOS) {
+                return !it.hasNext();   // 恰好在最后一条超预算时，表其实已经扫完
             }
         }
         return true;
@@ -504,44 +508,67 @@ public final class LodGenQueue {
         final long t0 = System.nanoTime();
         final int gen0 = GEN.size(), gen20 = GEN2.size(), gen10 = GEN1.size(), seen0 = SEEN.size(), pend0 = PENDING.size();
         final int step0 = STEP.size();
-        double pr = pruneRadius();
-        final double r2 = pr * pr;
+        final double r2 = pruneRadius() * pruneRadius();
         final int stage = pruneStage % 7;
-        final boolean done;
+        boolean done = true;
         if (stage == 0) {
-            done = pruneIter(PENDING.iterator(), p -> dist2(p.x, p.z, center) > r2, t0);
+            // 小表（≤4096）：整表一次清完，实测 ≤1ms，不需要分片。
+            PENDING.removeIf(p -> dist2(p.x, p.z, center) > r2);
         } else if (stage == 1) {
-            done = pruneIter(OUTER.iterator(), p -> dist2(p.x, p.z, center) > r2, t0);
+            OUTER.removeIf(p -> dist2(p.x, p.z, center) > r2);
         } else if (stage == 2) {
-            done = pruneIter(SEEN.iterator(), key -> dist2((int) (key >> 32), (int) (long) key, center) > r2, t0);
-        } else if (stage == 3) {
-            done = pruneIter(GEN.keySet().iterator(), key -> {
-                int x = (int) (key >> 32) << 3;
-                int z = (int) (long) key << 3;
-                return dist2(x >> 4, z >> 4, center) > r2;
-            }, t0);
-        } else if (stage == 4) {
-            done = pruneIter(GEN2.keySet().iterator(), key -> {
-                int x = (int) (key >> 32) << 1;
-                int z = (int) (long) key << 1;
-                return dist2(x >> 4, z >> 4, center) > r2;
-            }, t0);
-        } else if (stage == 5) {
-            done = pruneIter(GEN1.keySet().iterator(), key -> {
-                int x = (int) (key >> 32);
-                int z = (int) (long) key;
-                return dist2(x >> 4, z >> 4, center) > r2;
-            }, t0);
+            SEEN.removeIf(key -> dist2((int) (key >> 32), (int) (long) key, center) > r2);
         } else {
-            // STEP 只有“抽过”的区块才有；此前从不清理，长线跑到几十万条（每条约 40B）。
-            done = pruneIter(STEP.keySet().iterator(), key -> dist2((int) (key >> 32), (int) (long) key, center) > r2, t0);
+            if (mapIterStage != stage) {
+                mapIter = null;
+                mapIterStage = stage;
+            }
+            final java.util.function.Predicate<Long> stale;
+            if (stage == 3) {
+                stale = key -> {
+                    int x = (int) (key >> 32) << 3;
+                    int z = (int) (long) key << 3;
+                    return dist2(x >> 4, z >> 4, center) > r2;
+                };
+                if (mapIter == null) {
+                    mapIter = GEN.keySet().iterator();
+                }
+            } else if (stage == 4) {
+                stale = key -> {
+                    int x = (int) (key >> 32) << 1;
+                    int z = (int) (long) key << 1;
+                    return dist2(x >> 4, z >> 4, center) > r2;
+                };
+                if (mapIter == null) {
+                    mapIter = GEN2.keySet().iterator();
+                }
+            } else if (stage == 5) {
+                stale = key -> {
+                    int x = (int) (key >> 32);
+                    int z = (int) (long) key;
+                    return dist2(x >> 4, z >> 4, center) > r2;
+                };
+                if (mapIter == null) {
+                    mapIter = GEN1.keySet().iterator();
+                }
+            } else {
+                stale = key -> dist2((int) (key >> 32), (int) (long) key, center) > r2;
+                if (mapIter == null) {
+                    mapIter = STEP.keySet().iterator();
+                }
+            }
+            done = pruneIter(mapIter, stale, t0);
+            if (done) {
+                mapIter = null;
+                mapIterStage = -1;
+            }
         }
         if (done) {
             pruneStage++;
         }
         final int removed = (gen0 - GEN.size()) + (gen20 - GEN2.size()) + (gen10 - GEN1.size())
                 + (seen0 - SEEN.size()) + (pend0 - PENDING.size()) + (step0 - STEP.size());
-        com.lodview.core.Diag.prune(System.nanoTime() - t0, removed);
+        com.lodview.core.Diag.prune(System.nanoTime() - t0, removed, stage, done);
     }
 
     private static long cellKey(int x, int z, int shift) {
@@ -580,6 +607,8 @@ public final class LodGenQueue {
         GEN2.clear();
         GEN1.clear();
         READY.clear();
+        mapIter = null;
+        mapIterStage = -1;
         dropped = 0;
         fast = 0;
         extractCalls = 0;

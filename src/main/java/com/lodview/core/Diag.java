@@ -25,6 +25,10 @@ public final class Diag {
     public static volatile long pruneNanos;
     public static volatile long pruneRemoved;
     public static volatile long pruneRuns;
+    /** 本轮清理的是第几张表（0..6）。 */
+    public static volatile int pruneStage;
+    /** 这张表是否已扫完（false = 下轮从游标继续）。 */
+    public static volatile boolean pruneDone = true;
 
     private Diag() {
     }
@@ -47,9 +51,12 @@ public final class Diag {
         brdCalls += calls;
     }
 
-    public static void prune(final long nanos, final int removed) {
+    /** @param stage 本轮清理的是第几张表（0..6）；@param done 这张表是否已扫完（false = 下轮从游标继续） */
+    public static void prune(final long nanos, final int removed, final int stage, final boolean done) {
         pruneNanos = nanos;
         pruneRemoved = removed;
+        pruneStage = stage;
+        pruneDone = done;
         pruneRuns++;
     }
 
@@ -62,6 +69,7 @@ public final class Diag {
         return "bld=" + avgUs(buildNanos, buildCount) + "/" + (buildMaxNanos / 1000) + "us"
                 + " fill=" + avgUs(fillNanos, fillCount) + "us"
                 + " brd=" + brdCalls
-                + " prune=" + (pruneNanos / 1_000_000) + "ms/" + pruneRemoved;
+                + " prune=" + (pruneNanos / 1_000_000) + "ms/" + pruneRemoved
+                + " s" + pruneStage + (pruneDone ? "" : "~");
     }
 }

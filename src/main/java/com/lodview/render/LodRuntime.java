@@ -88,6 +88,15 @@ public final class LodRuntime {
      */
     private static final boolean RECONCILE_ACT = Boolean.getBoolean("lodview.reconcile");
 
+    /** 把所有“隐藏开关”在一处打印出来：它们只可能来自 JVM 参数，出问题时至少要能在日志里看到。 */
+    private static void logSwitches() {
+        LOG.info("[TWM] switches: l3off={} layers={} l4gen={} reconcile={} occ=on(F7)",
+                Boolean.getBoolean("lodview.l3off"),
+                System.getProperty("lodview.layers", ""),
+                Boolean.getBoolean("lodview.l4gen"),
+                RECONCILE_ACT);
+    }
+
     /** 对账动作开关（供外层读取）：默认 false，-Dlodview.reconcile=true 打开。 */
     static boolean reconcileAct() {
         return RECONCILE_ACT;
@@ -204,7 +213,10 @@ public final class LodRuntime {
     private volatile int occBlocked;
     private volatile float occMaxTan = Float.NEGATIVE_INFINITY;
     /** P3-b：绘制期遮挡谓词用的扇区地平线（tick 线程写、渲染线程读）。 */
+    /** 地平线正切表；同线程写读（渲染期只读引用），volatile 仅为将来留余地。 */
     private volatile float[] occTans;
+    /** 处于地下/洞穴（天光 < 4 且眼高 < 20）：此时不做地平线剔除。 */
+    private volatile boolean occDark;
     private double occStatX;
     private double occStatZ;
     /** 绘制期遮挡总开关：默认开，F7 运行时切换（不再读 JVM 属性，避免隐藏状态）。 */
@@ -216,7 +228,6 @@ public final class LodRuntime {
         LOG.info("[TWM] occlusion draw {}", occDraw ? "on" : "off");
         return occDraw;
     }
-    private static final boolean OCC_DRAW = !Boolean.getBoolean("lodview.occ.off");
     private int missAcc;
     private long centerTile;
     private int radiusTiles;
@@ -279,6 +290,7 @@ public final class LodRuntime {
     private static final java.util.Set<Long> QUEUED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private LodRuntime(Minecraft mc) {
+        logSwitches();
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
         // 状态机（REGION/GEN/GEN2/INTERP）由 McColumnSupplier 决定，store 只负责落库。
         this.supplier = new McColumnSupplier(mc,
@@ -432,9 +444,10 @@ public final class LodRuntime {
                 + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
                 + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict
                 + "  " + com.lodview.core.Diag.line());
-        out.add("[cull] occ=" + rt.occBlocked + "/" + rt.occScanned
+        out.add("[cull] L2 occ=" + rt.occBlocked + "/" + rt.occScanned
                 + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan)
-                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (occDraw ? "on" : "off"));
+                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (occDraw ? "on" : "off")
+                + (rt.occDark ? " dark" : ""));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
@@ -616,6 +629,15 @@ public final class LodRuntime {
      */
     private void occlusionStats(Minecraft mc, int ctx, int ctz, int radiusTiles) {
         final double eye = mc.player.getEyeY();
+        // 地下/洞穴闸：眼高很低且没有天光时，四周表面都在头顶，地平线会把 160 格以外的 L2
+        // 整片剔掉（从洞口看出去 192–768 出现硬缺口）。此处直接让表失效 = 不剔除（宁可不剔）。
+        occDark = eye < 20.0 && mc.level != null
+                && mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
+                        net.minecraft.core.BlockPos.containing(mc.player.getX(), eye, mc.player.getZ())) < 4;
+        if (occDark) {
+            occTans = null;
+            return;
+        }
         final double px = mc.player.getX();
         final double pz = mc.player.getZ();
         final int step = 4;
@@ -644,6 +666,9 @@ public final class LodRuntime {
         }
         occMaxTan = max;
 
+        if (!debugHud && !mc.getDebugOverlay().showDebugScreen()) {
+            return; // 扫描与日志纯诊断：F3/F12 关闭时不做，扇区表上面已重建
+        }
         int scanned = 0;
         int blocked = 0;
         for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
