@@ -181,3 +181,10 @@
 - carve: tile 被原版完全覆盖后先观察 40 tick（CARVE_GRACE_TICKS）再让位，避免 Sodium 异步重建期间出现瞬时小三角。
 - chunksReady: 额外要求 tile 四周各一圈邻区块存在。
 - VertDump: verts=17346 sha=ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7（不变）。
+## 1.5.21 — P3-a 遮挡统计（只读，零行为）
+
+- core/OcclusionPlan（纯函数）：16 扇区高度场 → 每扇区最大仰角正切；locked() 判 `(topY-eyeY)/dist + margin < tan`。无样本 / 高度 < -1000（无数据）一律不判，宁可不剔。
+- LodRuntime.occlusionStats()：每 60 tick 取玩家 ±80 格、step=4 的高度场，遍历半径内 tile 统计"有多少会被挡"，日志 `[TWM] occ: scanned= blocked= maxTan=`，F3 加 `[cull] occ=挡/总 maxTan=`。
+- 本版**只统计、不改绘制/加载**，用来在实机里量"地形遮挡到底能省多少"，再决定 P3-b 是否接剔除。
+- 门禁：`OcclusionCheck` 12 项 PASS；`build.ps1 -Check` 19 份 ALL PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 均不变。
+- 部署：`travelling_without_moving-1.5.21-beta.jar`（139044 B，SHA256 7A06627A…9C04）。
