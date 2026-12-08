@@ -205,7 +205,18 @@
 ## 1.5.24 — prune 限时续扫（阶段基线）
 
 - 实机读数：prune=19ms/17013（10 秒周期一次），是当前唯一的可见顿挫。根因是一次 emoveIf 扫整表。
-- 改为 pruneIter：每 2048 条检查一次时间预算（2ms），到点返回 false 并**不推进 stage**，下一轮同一张表继续；扫完才 pruneStage++。
+- 改为 pruneIter：每 2048 条检查一次时间预算（2ms），到点返回 false 并**不推进 stage**，下一轮同一张表继续；扫完才 pruneStage++。⚠️ 实测该描述不成立（见 1.5.25）：每轮都新建迭代器从头重扫，不是续扫。
 - 语义不变（仍是超出 pruneRadius() 才算 stale），只是把单次 19ms 摊成多次 ≤2ms。
 - 门禁：19 份检查 ALL PASS；VertDump/VertDumpL3 不变。
 - 部署：	ravelling_without_moving-1.5.24-beta.jar（141237 B，SHA256 258B390A…7BC22F），备份 aseline/travelling_without_moving-1.5.24-stage4.jar，tag stage-4。
+
+## 1.5.25 — prune 真续扫 + 地下闸（阶段基线修正）
+
+- **修正 1.5.24 的错误描述**：1.5.24 声称“下一轮同一张表继续”，实际每轮 `X.iterator()` 都从表头重扫，且只有 `done` 才推进 stage ⇒ 只要表比一次 2ms 能扫的条数多，stage 永远不前进。按代码采样密度估算 GEN1≈4.6e5 键、GEN2≈1e5 键，而 2ms 只能走 1.6–4.5 万条 ⇒ 实际效果是 stage 被钉死在 GEN1/GEN2，STEP/SEEN 永不清理（比原来的 19ms 更糟）。
+- 修法：GEN / GEN2 / GEN1 / STEP 改成**跨调用持有的 keySet 迭代器**（`mapIter` + `mapIterStage`，换 stage 或 `reset()` 时丢弃），单次 ≤2ms，扫完才 `pruneStage++`；PENDING / OUTER / SEEN 是 ≤4096 / 2048 / 8k 的小表，改回**整表 `removeIf`**（实测 ≤1ms，避免 ArrayList 逐条 remove 的平方代价）；预算检查粒度 512，返回前判 `!it.hasNext()`（修“最后一条超预算”误报。
+- `Diag.prune(nanos, removed, stage, done)`：HUD 追加 `s<stage>`，未扫完带 `~`（例 `prune=2ms/0 s5~`），否则 `2ms/0` 会被误读成“什么都没删”。
+- **地下闸**（遮挡审计 P1）：眼高 < 20 且天光 < 4 时 `occTans = null` ⇒ 完全不剔除，修“从洞口/悬崖下看出去 192–768 硬缺口”；HUD 显示 `occ=on dark`。
+- HUD `[cull]` 标注 `L2`（L3 尚未接遮挡，`drawCut` 只统计 L2）。
+- 门禁：`build.ps1 -Check` 19 份 ALL PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
+- 部署：`travelling_without_moving-1.5.25-beta.jar`（141926 B，SHA256 9FEE80B7…D4BB）；tag `stage-4` 移到本提交，备份 `baseline/travelling_without_moving-1.5.25-stage4.jar`。
+- **已知未修（下一阶段）**：①16 扇区取 max-tan 的横向误差（窄高物抬高一整个 22.5° 楔形，会把轮廓外的远处 tile 也剔）；②地平线表只在移动 >16 格或 60 tick 重建，挖/搭后最多 3 s 用旧表；③`occ=` 统计口径与绘制不同（中心 vs 近角、0.02 vs 0.06、无 160 闸），两数不可互相验证；④`-Dlodview.occ.off` 自 1.5.23 起已不存在（旧文档漂移已在此更正）。

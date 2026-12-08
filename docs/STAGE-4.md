@@ -7,7 +7,7 @@
 | 编号 | 内容 | 提交 |
 |---|---|---|
 | S4.1 | 遮挡剔除改为 F7 运行时开关（默认开，不再读 `-Dlodview.occ.off`），F3 `occ=on/off`，actionbar 提示 | `41e1ffa`（1.5.23） |
-| S4.2 | GEN 清理从“整表 removeIf（实测 19ms/17013 键）”改为**限时续扫**：单次 ≤2ms，扫完才轮到下一张表 | `1.5.24`（本提交） |
+| S4.2 | GEN 清理从“整表 removeIf（实测 19ms/17013 键）”改为**限时续扫**：单次 ≤2ms，扫完才轮到下一张表 | `1.5.25`（1.5.24 的版本是假续扫，见 FIX-STATUS） |
 | S4.3 | 接口冻结 + 本文档 + 基线快照（tag + jar 备份） | 本提交 |
 
 ## 验证状态
@@ -20,7 +20,7 @@
 
 1. `core/OcclusionPlan`：纯函数 `sectorTans / blocked / blockedRect`，参数化 `margin`、`minDist`。换实现只改它。
 2. `GlRenderBackend.setOccluder(Occluder)` / `occludedTiles()`：L2 已接；L3/L4 各自的 backend 用同一接口即可。
-3. `LodRuntime.rebuildHorizonTable(center, eyeY)`：扇区表唯一构建点，扩半径/提高方位数只改这里。
+3. `LodRuntime.occlusionStats(...)`：扇区表唯一构建点（**没有** `rebuildHorizonTable`，那只是计划里的名字），扩半径/提高方位数只改这里。
 4. `Mesh.maxY/minY`：tile 垂直包围，`tops` 记录 topY；将来“低处/洞内遮挡”直接用。
 5. HUD `occ=`：现只有 `on/off`，将来扩成 `draw/off/load` 三个取值，字段不变。
 6. `core/WorkBudget`：三令牌桶，prune 的分片预算与它同类，未来 GEN/上传限流沿用。
@@ -38,3 +38,9 @@
 1. jar：删 mods 里的 1.5.24，放回 `baseline/travelling_without_moving-1.5.24-stage4.jar`（同版本）；
 2. 上一个大版本：`baseline/travelling_without_moving-1.2.45-baseline.jar` 或占位 1.5.22；
 3. 源码：`git checkout stage-4` 或 `git checkout baseline-1.3.15`。
+## 已知缺口（下一阶段 backlog，本阶段刻意不做）
+
+1. **横向扇区误差**：16 扇区各取 max-tan，一棵 28 格高的树会把整个 22.5° 楔形的地平线抬高 ⇒ 轮廓外的远处 tile 也被剔。修法：`SECTORS` 16→64，或记每扇区 argmax 方位、目标与 argmax 差 > 半扇区就不剔。
+2. **地平线时效**：表只在移动 >16 格或每 60 tick 重建；挖穿山脊/搭塔最多 3 s 用旧表。修法：`blockChanged`/邻区块变化时把表标脏，下一 tick 重建。
+3. **统计口径**：`occ=` 用 tile 中心 / margin 0.02 / 无 160 格闸，绘制用近角 / 0.06 / 160；两数不可互相验证。修法：统计也走 `blockedRect`，并把 `occluded` 计入 `draw=a/b` 的分母。
+4. **L3 未接遮挡**：`OuterLayer` 的 backend 没有 `setOccluder`，768–1024 三层全不做地平线剔除；`[cull]` 已标 L2 以免误读。
