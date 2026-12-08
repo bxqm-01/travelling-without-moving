@@ -1,5 +1,8 @@
 {
   "key.categories.twm": "Travelling Without Moving",
   "key.twm.debug": "切换 LOD 调试信息",
-  "key.twm.light": "切换远景亮度补偿（0/2/4/6）"
+  "key.twm.light": "切换远景亮度补偿（0/2/4/6）",
+  "key.twm.occ": "切换地形遮挡剔除",
+  "twm.occ.on": "遮挡剔除：开",
+  "twm.occ.off": "遮挡剔除：关"
 }

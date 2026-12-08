@@ -207,7 +207,15 @@ public final class LodRuntime {
     private volatile float[] occTans;
     private double occStatX;
     private double occStatZ;
-    /** 绘制期遮挡总开关：默认开，`-Dlodview.occ.off=true` 关。 */
+    /** 绘制期遮挡总开关：默认开，F7 运行时切换（不再读 JVM 属性，避免隐藏状态）。 */
+    private static volatile boolean occDraw = true;
+
+    /** F7：切换绘制期遮挡剔除，返回切换后的状态。 */
+    public static boolean toggleOcclusionDraw() {
+        occDraw = !occDraw;
+        LOG.info("[TWM] occlusion draw {}", occDraw ? "on" : "off");
+        return occDraw;
+    }
     private static final boolean OCC_DRAW = !Boolean.getBoolean("lodview.occ.off");
     private int missAcc;
     private long centerTile;
@@ -426,7 +434,7 @@ public final class LodRuntime {
                 + "  " + com.lodview.core.Diag.line());
         out.add("[cull] occ=" + rt.occBlocked + "/" + rt.occScanned
                 + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan)
-                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (OCC_DRAW ? "on" : "off"));
+                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (occDraw ? "on" : "off"));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
@@ -670,7 +678,7 @@ public final class LodRuntime {
      * ③ 该方向无样本（-inf）时 blocked() 直接返回 false。只影响绘制，不影响数据/淘汰。
      */
     private boolean occHidden(int tx, int tz, int topY) {
-        if (!OCC_DRAW) {
+        if (!occDraw) {
             return false;
         }
         final float[] tans = occTans;

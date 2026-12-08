@@ -196,3 +196,9 @@
 - 保守余量 0.06（≈3.4°）、最近角、160 格下限：宁可少剔，不制造可见空洞。
 - 门禁：`OcclusionCheck` 17 项 PASS；`build.ps1 -Check` 19 份 ALL PASS；VertDump/VertDumpL3 不变。
 - 部署：`travelling_without_moving-1.5.22-beta.jar`（140417 B，SHA256 43E56083…BCDC）。
+## 1.5.23 — 遮挡剔除改为 F7 运行时开关
+
+- 1.5.22 用 -Dlodview.occ.off=true 做 A/B，但实机 F3 显示出 occ=off：JVM 属性是隐藏状态、容易残留（本次就是这样被关掉的）。改为 **默认开 + F7 运行时切换**，actionbar 提示「遮挡剔除：开/关」，F3 occ=on/off 同步。
+- 不再读任何 JVM 属性；键位 F7（原贪心开关已删，空出）。
+- 门禁：OcclusionCheck 17 项 PASS、uild.ps1 -Check 19 份 ALL PASS、VertDump/VertDumpL3 不变。
+- 部署：	ravelling_without_moving-1.5.23-beta.jar（140998 B，SHA256 13A23994…00A5）。

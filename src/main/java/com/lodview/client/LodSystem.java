@@ -28,6 +28,7 @@ public final class LodSystem {
     private static ShaderInstance compositeShader;
     private static KeyMapping debugKey;
     private static KeyMapping lightKey;
+    private static KeyMapping occKey;
 
     private LodSystem() {
     }
@@ -72,6 +73,10 @@ public final class LodSystem {
         lightKey = new KeyMapping("key.twm.light", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_F6, "key.categories.twm");
         event.register(lightKey);
+        // F7：绘制期地形遮挡剔除（默认开，运行时对比帧率/画面）。
+        occKey = new KeyMapping("key.twm.occ", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F7, "key.categories.twm");
+        event.register(occKey);
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {
@@ -83,6 +88,16 @@ public final class LodSystem {
         if (lightKey != null) {
             while (lightKey.consumeClick()) {
                 LodRuntime.cycleLightBoost();
+            }
+        }
+        if (occKey != null) {
+            while (occKey.consumeClick()) {
+                boolean on = LodRuntime.toggleOcclusionDraw();
+                var player = net.minecraft.client.Minecraft.getInstance().player;
+                if (player != null) {
+                    player.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                            on ? "twm.occ.on" : "twm.occ.off"), true);
+                }
             }
         }
     }
