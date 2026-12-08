@@ -220,3 +220,9 @@
 - 门禁：`build.ps1 -Check` 19 份 ALL PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
 - 部署：`travelling_without_moving-1.5.25-beta.jar`（141926 B，SHA256 9FEE80B7…D4BB）；tag `stage-4` 移到本提交，备份 `baseline/travelling_without_moving-1.5.25-stage4.jar`。
 - **已知未修（下一阶段）**：①16 扇区取 max-tan 的横向误差（窄高物抬高一整个 22.5° 楔形，会把轮廓外的远处 tile 也剔）；②地平线表只在移动 >16 格或 60 tick 重建，挖/搭后最多 3 s 用旧表；③`occ=` 统计口径与绘制不同（中心 vs 近角、0.02 vs 0.06、无 160 闸），两数不可互相验证；④`-Dlodview.occ.off` 自 1.5.23 起已不存在（旧文档漂移已在此更正）。
+
+### 1.5.25 实机读数（2026-12-08，rd=32）
+
+- 遮挡开：`[cull] L2 occ=956/1793 maxTan=0.420 drawCut=526 occ=on`，`[L2] draw=186/1047`，**≈575 fps**；
+- F7 关闭：`drawCut=0 occ=off`，`[L2] draw=741/1018`，**≈515 fps**；
+- 净收益：少提交 526 个 tile ⇒ **+60 fps（约 +11.6%）**；`prune=2ms/0 s4~` 属正常（GEN2 约 1e5 键，2ms 一片需要数轮扫完，`~` 会逐轮前进）。
