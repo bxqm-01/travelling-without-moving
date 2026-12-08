@@ -202,3 +202,10 @@
 - 不再读任何 JVM 属性；键位 F7（原贪心开关已删，空出）。
 - 门禁：OcclusionCheck 17 项 PASS、uild.ps1 -Check 19 份 ALL PASS、VertDump/VertDumpL3 不变。
 - 部署：	ravelling_without_moving-1.5.23-beta.jar（140998 B，SHA256 13A23994…00A5）。
+## 1.5.24 — prune 限时续扫（阶段基线）
+
+- 实机读数：prune=19ms/17013（10 秒周期一次），是当前唯一的可见顿挫。根因是一次 emoveIf 扫整表。
+- 改为 pruneIter：每 2048 条检查一次时间预算（2ms），到点返回 false 并**不推进 stage**，下一轮同一张表继续；扫完才 pruneStage++。
+- 语义不变（仍是超出 pruneRadius() 才算 stale），只是把单次 19ms 摊成多次 ≤2ms。
+- 门禁：19 份检查 ALL PASS；VertDump/VertDumpL3 不变。
+- 部署：	ravelling_without_moving-1.5.24-beta.jar（141237 B，SHA256 258B390A…7BC22F），备份 aseline/travelling_without_moving-1.5.24-stage4.jar，tag stage-4。
