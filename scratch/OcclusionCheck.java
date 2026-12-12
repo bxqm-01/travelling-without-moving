@@ -64,12 +64,33 @@ public final class OcclusionCheck {
                 "反方向没有墙，不应被挡");
         checks += 2;
 
-        // 4) 扇区边界：+X=0、+Z=4、-X=8、-Z=12
+        // 4) 扇区边界：+X=0、+Z=SECTORS/4、-X=SECTORS/2、-Z=3·SECTORS/4
         check("+X sector 0", OcclusionPlan.sectorOf(1, 0) == 0, "+X 应是 0 号扇区");
-        check("+Z sector 4", OcclusionPlan.sectorOf(0, 1) == 4, "+Z 应是 4 号扇区");
-        check("-X sector 8", OcclusionPlan.sectorOf(-1, 0) == 8, "-X 应是 8 号扇区");
-        check("-Z sector 12", OcclusionPlan.sectorOf(0, -1) == 12, "-Z 应是 12 号扇区");
+        check("+Z sector S/4", OcclusionPlan.sectorOf(0, 1) == OcclusionPlan.SECTORS / 4,
+                "+Z 应是四分之一处");
+        check("-X sector S/2", OcclusionPlan.sectorOf(-1, 0) == OcclusionPlan.SECTORS / 2,
+                "-X 应是二分之一处");
+        check("-Z sector 3S/4", OcclusionPlan.sectorOf(0, -1) == OcclusionPlan.SECTORS * 3 / 4,
+                "-Z 应是四分之三处");
         checks += 4;
+
+        // 4b) 横向分辨率：64 扇区张角 5.6°，20° 外的点必须落到另一个扇区。
+        //     16 扇区时它和 +X 同扇区 ⇒ 会被墙的仰角误剔（山脊旁边的谷口整片消失）。
+        check("20deg off-axis is a different sector",
+                OcclusionPlan.sectorOf(Math.cos(Math.toRadians(20)), Math.sin(Math.toRadians(20)))
+                        != OcclusionPlan.sectorOf(1, 0),
+                "20° 偏角应与 +X 分属不同扇区");
+        checks++;
+        // 4c) 扇区宽度：64 扇区 = 5.6°，才谈得上“山脊旁边不误剔”
+        check("sector width < 6deg", 360.0 / OcclusionPlan.SECTORS < 6.0,
+                "扇区太粗会把 ±11° 内的地形都当成同一道墙");
+        checks++;
+        // 4d) 墙只在 +X 方向（z∈[-10,10] ≈ ±18°），25° 方向应看得见
+        check("off-wall direction not blocked",
+                !OcclusionPlan.blocked(wallTans, 200 * Math.cos(Math.toRadians(25)),
+                        200 * Math.sin(Math.toRadians(25)), 63, eye, 0.01),
+                "墙不覆盖这个方向，不应被挡");
+        checks++;
 
         // 5) 无样本扇区不判遮挡
         float[] partial = new float[OcclusionPlan.SECTORS];

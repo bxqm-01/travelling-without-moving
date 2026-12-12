@@ -9,21 +9,27 @@ package com.lodview.core;
  *
  * <p>这里只做两件事：
  * <ol>
- *   <li>把一圈高度采样折成 16 个扇区的最大仰角正切；</li>
+ *   <li>把一圈高度采样折成 {@link #SECTORS} 个扇区的最大仰角正切；</li>
  *   <li>给一个点（dx,dz,topY），判断它是否落在扇区地平线之下。</li>
  * </ol>
  * 是否据此剔除、以及剔除绘制还是加载，由调用方决定。
  */
 public final class OcclusionPlan {
 
-    /** 水平方向切成多少个扇区。 */
-    public static final int SECTORS = 16;
+    /**
+     * 水平方向切成多少个扇区。
+     *
+     * <p>16 个扇区时每个扇区张角 22.5°，一格近处山体会罩住 ±11°，横向误剔明显
+     * （山脊旁边的谷口被当成山体）。64 个扇区张角 5.6°，横向误差降到可接受；
+     * 扇区数只影响表的分辨率，不影响单次判定的成本。
+     */
+    public static final int SECTORS = 64;
 
     private OcclusionPlan() {
     }
 
     /**
-     * 由方形高度采样网格计算 16 个扇区的最大仰角正切。
+     * 由方形高度采样网格计算 {@link #SECTORS} 个扇区的最大仰角正切。
      *
      * @param heights  n×n 的高度数组；{@code < -1000} 表示该点无数据（跳过）
      * @param n        网格边长
@@ -68,7 +74,7 @@ public final class OcclusionPlan {
         return out;
     }
 
-    /** 把方向折成 0..SECTORS-1；0 号扇区朝 +X，绕 Y 轴逆时针递增（+Z=4、-X=8、-Z=12）。 */
+    /** 把方向折成 0..SECTORS-1；0 号扇区朝 +X，绕 Y 轴逆时针递增（+Z=SECTORS/4、-X=SECTORS/2、-Z=3·SECTORS/4）。 */
     public static int sectorOf(double dx, double dz) {
         double a = Math.atan2(dz, dx); // -pi..pi
         if (a < 0) {

@@ -226,3 +226,12 @@
 - 遮挡开：`[cull] L2 occ=956/1793 maxTan=0.420 drawCut=526 occ=on`，`[L2] draw=186/1047`，**≈575 fps**；
 - F7 关闭：`drawCut=0 occ=off`，`[L2] draw=741/1018`，**≈515 fps**；
 - 净收益：少提交 526 个 tile ⇒ **+60 fps（约 +11.6%）**；`prune=2ms/0 s4~` 属正常（GEN2 约 1e5 键，2ms 一片需要数轮扫完，`~` 会逐轮前进）。
+
+## 1.5.26 — B1 遮挡收口（stage-4 之后第一步）
+
+- `OcclusionPlan.SECTORS` 16 → 64（扇区张角 22.5° → 5.6°）：修“山脊旁边的谷口被同一扇区的地形误剔”。
+- 地平线表随地形变化标脏：`blockChanged` / `chunkLoaded` 置 `occTableDirty`，10 tick 后重建（原先只在移动 >16 格或 60 tick 重建，挖开一堵墙最多等 3 秒才透光）。
+- 统计口径统一：`occ=` 改为与绘制期同一判据（`backend.topOf` + `blockedRect`、margin 0.06、minDist 160），HUD `draw=` 分母改为 `skipped + occluded`。
+- 离线：`OcclusionCheck` 20 项 PASS（新增扇区边界/扇区宽度/偏离墙方向不判）；`build.ps1 -Check` ALL PASS；`VertDump` 17346/ec205625、`VertDumpL3` 17382/adac36a6 不变。
+- 部署：`travelling_without_moving-1.5.26-beta.jar` 142050 B，SHA256 `5CB6267117B27F72F0B8488EC3B92CAC69E9CE05C9FDE80F47D29D564C7E2078`。
+- 待实机：挖墙/垒墙后 1 秒内远景是否跟着变；山脊旁边的谷口是否不再整片消失；HUD `occ=` 与 `drawCut=` 是否同量级。

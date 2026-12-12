@@ -348,6 +348,15 @@ public final class GlRenderBackend implements RenderBackend {
         return occludedTiles;
     }
 
+    /**
+     * 该 tile 已上传网格的最高点（世界 Y 取整）；未上传返回 {@link Integer#MIN_VALUE}。
+     * <p>只给统计/诊断用：让 HUD 的 occ= 与绘制期 drawCut 走同一个判据（topY + blockedRect）。
+     */
+    public int topOf(int tx, int tz) {
+        final Integer t = tops.get(TileKey.of(tx, tz));
+        return t == null ? Integer.MIN_VALUE : t;
+    }
+
     public int drawnTiles() {
         return drawnTiles;
     }

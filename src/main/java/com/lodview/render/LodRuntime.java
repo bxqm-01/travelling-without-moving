@@ -215,6 +215,8 @@ public final class LodRuntime {
     /** P3-b：绘制期遮挡谓词用的扇区地平线（tick 线程写、渲染线程读）。 */
     /** 地平线正切表；同线程写读（渲染期只读引用），volatile 仅为将来留余地。 */
     private volatile float[] occTans;
+    /** 地形被改过 / 区块到达：下一轮统计要把表重算（挖开一堵墙不该等满 60 tick）。 */
+    private volatile boolean occTableDirty = true;
     /** 处于地下/洞穴（天光 < 4 且眼高 < 20）：此时不做地平线剔除。 */
     private volatile boolean occDark;
     private double occStatX;
@@ -428,7 +430,8 @@ public final class LodRuntime {
                 + "  boost=" + lightBoost + "  greedy=" + (greedyTop ? "on" : "off")
                 + "  merge=" + greedyPct());
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
-                + "  draw=" + rt.backend.drawnTiles() + "/" + rt.backend.skippedTiles()
+                + "  draw=" + rt.backend.drawnTiles()
+                + "/" + (rt.backend.skippedTiles() + rt.backend.occludedTiles())
                 + "  need=" + (rt.demandNeed < 0 ? "?" : Integer.toString(rt.demandNeed))
                 + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
                 + "/" + mb(rt.backend.capacityBytes()) + "MB");
@@ -681,11 +684,15 @@ public final class LodRuntime {
                 if (store.version(tx, tz) < 0) {
                     continue;
                 }
-                final int wx = tx * 32 + 16;
-                final int wz = tz * 32 + 16;
+                // 与绘制期同一个判据：已上传网格的最高点 + tile 矩形最近角 + 同一组保守参数。
+                // 以前这里用“tile 中心列高度”，口径比 drawCut 宽松，两个读数永远对不上。
+                final int top = backend.topOf(tx, tz);
+                if (top == Integer.MIN_VALUE) {
+                    continue;
+                }
                 scanned++;
-                if (com.lodview.core.OcclusionPlan.blocked(tans, wx - px, wz - pz,
-                        store.column(wx, wz).height(), eye, 0.02)) {
+                if (com.lodview.core.OcclusionPlan.blockedRect(tans, tx * 32, tz * 32, 32,
+                        px, pz, top, eye, 0.06, 160)) {
                     blocked++;
                 }
             }
@@ -824,11 +831,14 @@ public final class LodRuntime {
             demandStatTick = nowTick;
             demandStats(ctx, ctz, radiusTiles);
         }
-        // 0c) 遮挡统计（P3-a，零行为）：只算“如果按地平线剔除会挡掉多少”，不改绘制/加载。
+        // 0c) 遮挡统计（P3-a）：每 60 tick / 移动 >16 格 / 地形被改过时重建扇区表。
+        //     地形改动只提前到 10 tick 之后重建（挖掘时事件很密，避免每 tick 重采 1681 列）。
         final double occMovedX = mc.player.getX() - occStatX;
         final double occMovedZ = mc.player.getZ() - occStatZ;
         if ((nowTick - occStatTick) >= 60
-                || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0) {
+                || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0
+                || (occTableDirty && (nowTick - occStatTick) >= 10)) {
+            occTableDirty = false;
             occStatTick = nowTick;
             occlusionStats(mc, ctx, ctz, radiusTiles);
         }
@@ -1114,6 +1124,10 @@ public final class LodRuntime {
         // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
         // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
         final LodRuntime rt = instance;
+        if (rt != null) {
+            // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
+            rt.occTableDirty = true;
+        }
         if (rt != null && rt.stack != null && !rt.stack.isEmpty()) {
             rt.stack.onChunkLoaded(cx, cz);
         }
@@ -1151,6 +1165,9 @@ public final class LodRuntime {
         enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
         final LodRuntime rt = instance;
         if (rt != null) {
+            // 地表被改（挖墙/垒墙/放建筑）：地平线表必须重算，否则新地形不参与遮挡，
+            // 表现为“挖开一堵墙后最多 3 秒才透光”。
+            rt.occTableDirty = true;
             // 事件化（M1-B/C1）：L3 的 tile 是 64 方块，L2 的 32；各层自己换算。
             rt.stack.blockChanged(wx, wz);
         }
