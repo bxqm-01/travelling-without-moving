@@ -95,7 +95,14 @@ final class LayerStack {
         }
     }
 
-    /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充。 */
+    /** 遮挡谓词：所有外层用同一张地平线表（由 LodRuntime 提供），每层自带 tileBlocks。 */
+    void setOccluder(GlRenderBackend.Occluder occ) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).setOccluder(occ);
+        }
+    }
+
+    /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充/剔除。 */
     String[] hudLines() {
         final String[] out = new String[layers.size()];
         for (int i = 0; i < layers.size(); i++) {
@@ -103,6 +110,7 @@ final class LayerStack {
             out[i] = "[L" + l.index() + "] cell" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
                     + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled()
                     + " drop=" + l.dirtyDropped()
+                    + " cut=" + l.occludedTiles()
                     + " r=" + l.radiusNow() + " cov=" + l.coverPct() + "%"
                     + " rec=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
         }

@@ -316,7 +316,7 @@ public final class GlRenderBackend implements RenderBackend {
                         continue;
                     }
                     final Integer top = tops.get(key);
-                    if (occluder != null && top != null && occluder.hidden(tx, tz, top)) {
+                    if (occluder != null && top != null && occluder.hidden(tx, tz, tileBlocks, top)) {
                         occludedTiles++;
                         continue;
                     }
@@ -335,9 +335,13 @@ public final class GlRenderBackend implements RenderBackend {
         }
     }
 
-    /** P3-b：逐 tile 遮挡判定。topY 是该 tile 的世界最高点；必须无副作用、可每帧调用。 */
+    /**
+     * P3-b：逐 tile 遮挡判定。tileBlocks 是该层的 tile 边长（32/64/128），
+     * 由 backend 自己传下来 —— 不要在谓词里写死某一层的尺寸。
+     * topY 是该 tile 的世界最高点；必须无副作用、可每帧调用。
+     */
     public interface Occluder {
-        boolean hidden(int tx, int tz, int topY);
+        boolean hidden(int tx, int tz, int tileBlocks, int topY);
     }
 
     public void setOccluder(Occluder occluder) {

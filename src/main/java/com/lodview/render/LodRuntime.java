@@ -111,8 +111,11 @@ public final class LodRuntime {
      * Sodium 的重建是异步排队的；立刻挖空会在四个交界方向留下瞬时小三角。
      */
     private static final int CARVE_GRACE_TICKS = 40;
-    /** 半径上限（tile）：10×32 = 320 格，与旧 L2 的 441 tile 同密度（可见环至少盖过默认视距）。 */
-    private static final int MAX_RADIUS_TILES = 24;
+    /**
+     * 半径上限（tile）：23×32 = 736 格，tile 23 覆盖 [736,768)，正好抵达 L3 起点。
+     * 取 24 会多出 768–800 与 L3 重叠 32 格（同一表面两层各画一次，深度打架 + 遮挡效果无法辨认）。
+     */
+    private static final int MAX_RADIUS_TILES = 23;
     /** 每 tick 最多淘汰多少个 tile：视距缩小时避免一帧上千次 GL 删除（传送另有硬重置）。 */
     private static final int MAX_EVICT_PER_TICK = 256;
 
@@ -311,6 +314,9 @@ public final class LodRuntime {
         }
         if (!this.stack.isEmpty()) {
             com.lodview.client.LodGenQueue.setGenRadius(64);
+            // P3-b/B2：同一张地平线表供所有层用（表是“玩家周围的高度场”，与层无关）。
+            // 每层把自己的 tileBlocks 传进来，谓词里不再写死 32。
+            this.stack.setOccluder(this::occHidden);
         }
         this.store = layer.store();
         this.filler = layer.filler();
@@ -691,8 +697,8 @@ public final class LodRuntime {
                     continue;
                 }
                 scanned++;
-                if (com.lodview.core.OcclusionPlan.blockedRect(tans, tx * 32, tz * 32, 32,
-                        px, pz, top, eye, 0.06, 160)) {
+                if (com.lodview.core.OcclusionPlan.blockedRect(tans, tx * L2_TILE_BLOCKS, tz * L2_TILE_BLOCKS,
+                        L2_TILE_BLOCKS, px, pz, top, eye, 0.06, 160)) {
                     blocked++;
                 }
             }
@@ -705,11 +711,11 @@ public final class LodRuntime {
     }
 
     /**
-     * P3-b：绘制期逐 tile 遮挡谓词。三条保守规则——
-     * ① 用 tile 离相机最近的角算距离（近角更近 ⇒ 更难判遮挡）；② 距离 < 160 格一律不判；
+     * P3-b：绘制期逐 tile 遮挡谓词（所有层共用，tileBlocks 由 backend 传入）。三条保守规则——
+     * ① 四角全部被挡才剔（宁可少剔）；② 距离 < 160 格一律不判；
      * ③ 该方向无样本（-inf）时 blocked() 直接返回 false。只影响绘制，不影响数据/淘汰。
      */
-    private boolean occHidden(int tx, int tz, int topY) {
+    private boolean occHidden(int tx, int tz, int tileBlocks, int topY) {
         if (!occDraw) {
             return false;
         }
@@ -718,7 +724,7 @@ public final class LodRuntime {
         if (tans == null || mc.player == null) {
             return false;
         }
-        return com.lodview.core.OcclusionPlan.blockedRect(tans, tx * 32, tz * 32, 32,
+        return com.lodview.core.OcclusionPlan.blockedRect(tans, tx * tileBlocks, tz * tileBlocks, tileBlocks,
                 mc.player.getX(), mc.player.getZ(), topY, mc.player.getEyeY(), 0.06, 160);
     }
 

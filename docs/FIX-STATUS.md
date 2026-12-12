@@ -235,3 +235,13 @@
 - 离线：`OcclusionCheck` 20 项 PASS（新增扇区边界/扇区宽度/偏离墙方向不判）；`build.ps1 -Check` ALL PASS；`VertDump` 17346/ec205625、`VertDumpL3` 17382/adac36a6 不变。
 - 部署：`travelling_without_moving-1.5.26-beta.jar` 142050 B，SHA256 `5CB6267117B27F72F0B8488EC3B92CAC69E9CE05C9FDE80F47D29D564C7E2078`。
 - 待实机：挖墙/垒墙后 1 秒内远景是否跟着变；山脊旁边的谷口是否不再整片消失；HUD `occ=` 与 `drawCut=` 是否同量级。
+## 1.5.27 — B2 多层对齐（遮挡接到外层 + 消 768–800 重叠）
+
+- **遮挡参数化**：`GlRenderBackend.Occluder.hidden(tx,tz,tileBlocks,topY)`——tileBlocks 由每层 backend 自己传入（L2=32 / L3=64 / L4=128），谓词里不再写死 32。原先若把 L2 的谓词直接借给 L3，L3 的 tile 索引会被当成 32 格 tile 的位置去查，成片误剔。
+- **四角保守判定**：`OcclusionPlan.blockedRect` 从“最近角”改为**四角全部被挡才剔**。L3 的 64 格 tile 角宽约 4.8°，而扇区只有 5.625°，单角在 L3 上不保守（近角被挡、远半截伸进无遮挡扇区时整块被剔，天际线出缺口）。只多 3 次常数时间查表。
+- **外层接线**：`LayerStack.setOccluder` → `OuterLayer.setOccluder` → backend；`LodRuntime` 构造时 `stack.setOccluder(this::occHidden)`，所有外层共用同一张地平线表（表是“玩家周围的高度场”，与层无关）。
+- **消 768–800 重叠**：`LodRuntime.MAX_RADIUS_TILES` 24 → 23（tile 23 覆盖 [736,768)，正好到 L3 起点）。原先 rd≥22 时 L2 建到第 24 环 = [768,800)，与 L3 同表面各画一次（深度打架，也让“遮挡是否生效”无法从闪烁里分辨）。
+- **HUD**：`[L3]` 行加 `cut=`（该层上次 draw 被遮挡剔除的 tile 数），与 L2 的 `drawCut=` 同口径。
+- 离线：`OcclusionCheck` 20 项 PASS；`build.ps1 -Check` ALL PASS；`VertDump` 17346/ec205625…、`VertDumpL3` 17382/adac36a6… 均不变。
+- 部署：`travelling_without_moving-1.5.27-beta.jar` 142339 B，SHA256 `963DB4C72CCB26E286704C4B4B75CE6E236B70892993EA3D0C4B94D88E00CB25`；回滚点 `baseline/travelling_without_moving-1.5.25-stage4.jar`。
+- 待实机：站山脊/谷口看 `[L3] cut=` 是否明显 >0；768 边界是否不再闪（两层重叠消失）；L3 天际线是否整块缺口（四角保守不应有）。

@@ -116,9 +116,12 @@ public final class OcclusionPlan {
     }
 
     /**
-     * tile 版判据（P3-b）：用 tile 矩形**离相机最近的角/边**算距离，而不是中心。
-     * 近角比中心更近 ⇒ 同一 topY 的仰角更大 ⇒ 更不容易被判遮挡（保守，宁可不剔）。
-     * 相机落在矩形内、或最近点距离小于 minDist 时一律不判。
+     * tile 版判据（P3-b）：相机落在矩形内 / 最近点距离小于 minDist 时一律不判；
+     * 否则要求**四个角全部**落在同一扇区的遮挡之下才剔（保守，宁可不剔）。
+     *
+     * <p>只用“最近角”在 L3 上不保守：L3 的 tile 是 64 格（角宽约 4.8°），而扇区只有 5.625°，
+     * 近角被挡、远半截伸进相邻无遮挡扇区时整块仍会被剔掉，天际线出现缺口。
+     * 四角全挡只多 3 次查表（blocked() 内部仍是常数时间）。
      */
     public static boolean blockedRect(float[] tans, int tileMinX, int tileMinZ, int tileBlocks,
                                       double camX, double camZ, double topY, double eyeY,
@@ -128,12 +131,18 @@ public final class OcclusionPlan {
         }
         final double nx = Math.max(tileMinX, Math.min(camX, tileMinX + tileBlocks));
         final double nz = Math.max(tileMinZ, Math.min(camZ, tileMinZ + tileBlocks));
-        final double dx = nx - camX;
-        final double dz = nz - camZ;
-        final double dist2 = dx * dx + dz * dz;
-        if (dist2 < minDist * minDist) {
+        final double ndx = nx - camX;
+        final double ndz = nz - camZ;
+        if (ndx * ndx + ndz * ndz < minDist * minDist) {
             return false;
         }
-        return blocked(tans, dx, dz, topY, eyeY, margin);
+        final double x0 = tileMinX - camX;
+        final double x1 = tileMinX + tileBlocks - camX;
+        final double z0 = tileMinZ - camZ;
+        final double z1 = tileMinZ + tileBlocks - camZ;
+        return blocked(tans, x0, z0, topY, eyeY, margin)
+                && blocked(tans, x1, z0, topY, eyeY, margin)
+                && blocked(tans, x0, z1, topY, eyeY, margin)
+                && blocked(tans, x1, z1, topY, eyeY, margin);
     }
 }
