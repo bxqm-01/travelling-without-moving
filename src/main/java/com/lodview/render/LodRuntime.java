@@ -346,6 +346,7 @@ public final class LodRuntime {
             // 否则一次异常会让 LOD 在本进程内永久消失（重进世界也不恢复）。
             enabled = true;
             shutdown();
+            BlockColor.clearCaches();
             lastLevel = new WeakReference<>(mc.level);
         }
         if (!enabled) {

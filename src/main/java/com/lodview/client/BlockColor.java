@@ -26,6 +26,44 @@ import net.minecraft.client.renderer.block.model.BakedQuad;
 public final class BlockColor {
 
     private static final Map<TextureAtlasSprite, Integer> SPRITE_AVG = new ConcurrentHashMap<>();
+    /** U2：BlockState 的顶面基础色/色调索引（与坐标无关），LIVE 再乘位置 tint。 */
+    private static final Map<BlockState, Base> BASE_CACHE = new ConcurrentHashMap<>();
+    /** U2：region 路径的最终色（无群系，只用默认 tint）。 */
+    private static final Map<BlockState, Integer> REGION_CACHE = new ConcurrentHashMap<>();
+
+    private static final class Base {
+        final int rgb;
+        final int tintIndex;
+        final boolean hasTop;
+
+        Base(int rgb, int tintIndex, boolean hasTop) {
+            this.rgb = rgb;
+            this.tintIndex = tintIndex;
+            this.hasTop = hasTop;
+        }
+    }
+
+    private static final Base NO_TOP = new Base(0, -1, false);
+
+    /** 资源重载/换世界时清空取色缓存（SPRITE_AVG 按贴图对象缓存，重载后旧 sprite 无效）。 */
+    public static void clearCaches() {
+        SPRITE_AVG.clear();
+        BASE_CACHE.clear();
+        REGION_CACHE.clear();
+    }
+
+    private static Base base(BlockState state) {
+        return BASE_CACHE.computeIfAbsent(state, s -> {
+            Minecraft mc = Minecraft.getInstance();
+            BakedModel model = mc.getBlockRenderer().getBlockModel(s);
+            List<BakedQuad> quads = model.getQuads(s, Direction.UP, RandomSource.create(42));
+            if (quads.isEmpty()) {
+                return NO_TOP;
+            }
+            BakedQuad quad = quads.get(0);
+            return new Base(averageSprite(quad.getSprite()), quad.getTintIndex(), true);
+        });
+    }
 
     private BlockColor() {
     }
@@ -35,18 +73,14 @@ public final class BlockColor {
         if (state.getFluidState().is(Fluids.WATER)) {
             return water(depthAt(level, pos));
         }
-        Minecraft mc = Minecraft.getInstance();
-        BakedModel model = mc.getBlockRenderer().getBlockModel(state);
-        List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
-        if (quads.isEmpty()) {
+        final Base b = base(state);
+        if (!b.hasTop) {
             return fallback(level, pos, state);
         }
-        BakedQuad quad = quads.get(0);
-        int rgb = averageSprite(quad.getSprite());
-        int tintIndex = quad.getTintIndex();
-        if (tintIndex >= 0) {
+        int rgb = b.rgb;
+        if (b.tintIndex >= 0) {
             try {
-                int tint = mc.getBlockColors().getColor(state, level, pos, tintIndex);
+                int tint = Minecraft.getInstance().getBlockColors().getColor(state, level, pos, b.tintIndex);
                 if (tint != -1) {
                     rgb = multiply(rgb, tint);
                 }
@@ -63,18 +97,25 @@ public final class BlockColor {
             // region 路径的水在 RegionSampler 里按深度单独算；这里只作兜底。
             return water(3);
         }
+        Integer cached = REGION_CACHE.get(state);
+        if (cached != null) {
+            return cached;
+        }
+        final int rgb = regionUncached(state);
+        REGION_CACHE.put(state, rgb);
+        return rgb;
+    }
+
+    private static int regionUncached(BlockState state) {
         Minecraft mc = Minecraft.getInstance();
-        BakedModel model = mc.getBlockRenderer().getBlockModel(state);
-        List<BakedQuad> quads = model.getQuads(state, Direction.UP, RandomSource.create(42));
-        if (quads.isEmpty()) {
+        final Base b = base(state);
+        if (!b.hasTop) {
             return fallback(null, null, state);
         }
-        BakedQuad quad = quads.get(0);
-        int rgb = averageSprite(quad.getSprite());
-        int tintIndex = quad.getTintIndex();
-        if (tintIndex >= 0) {
+        int rgb = b.rgb;
+        if (b.tintIndex >= 0) {
             try {
-                int tint = mc.getBlockColors().getColor(state, null, null, tintIndex);
+                int tint = mc.getBlockColors().getColor(state, null, null, b.tintIndex);
                 if (tint == -1) {
                     // 无坐标时草/树叶拿不到群系色，用主世界默认值，避免整片发灰
                     tint = defaultTint(state);

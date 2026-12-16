@@ -2,9 +2,11 @@ package com.lodview.client;
 
 import com.lodview.render.LodRuntime;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
@@ -52,6 +54,8 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) ->
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
         modEventBus.addListener(LodSystem::onRegisterShaders);
+        modEventBus.addListener((RegisterClientReloadListenersEvent e) ->
+                e.registerReloadListener((ResourceManagerReloadListener) rm -> BlockColor.clearCaches()));
     }
 
     private static void onRegisterShaders(RegisterShadersEvent event) {
