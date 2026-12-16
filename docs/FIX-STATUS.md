@@ -279,3 +279,13 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 同步清理 MeshOptions javadoc、scratch VertDumpL3/GreedyCheck/TileCost 构造参数与注释（删 LightBoostCheck.java）。
 - 门禁：VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7；VertDumpL3 17382/dac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0；uild.ps1 -Check ALL CHECKS PASS（22 项）。
 - 部署：`travelling_without_moving-1.5.31-beta.jar` 143817 B，SHA256 `EE301FDE14455F4C16AA3C0363FC01A7A733C69CEE23B0800220D46E1418411B`；回滚点 1.5.30 jar。
+
+## 1.5.32 — 批次 2 U1：淘汰枚举化与预算记账
+
+- 新增 `core/EvictRing`（单环/环带逐格枚举）；`RecordStore.hasRecord`/`RebuildGate.hasRecord`。
+- `LodRuntime` 淘汰改增量：首次/半径缩小/跳变 >8 tile 才全表并集扫描，其余只枚举新越界的环（`limit+1..limit+jump`），`evictPending` 复用 + 限流 256/tick（远→近），删除前复核 `TileEvictor.outside` 与 `hasTile`。删除旧 `evictTracked/evictOutside`。
+- `OuterLayer` 淘汰改增量（新越界远环 + 新被覆盖内环 `skip-jump..skip-1`），256/tick、隔 tick；`drainDirty` 改为 `WorkBudget.takeFill(1)`；`buildFailLogged` 在淘汰/reset 时清理。
+- 预算：tick 初始 fill 桶 +4（10/ tick），外层每层 `drainDirty` 1 + `fillSome` 2；`buildReserve=stack.size()` 给每外层留 1 个 build 名额（避免 L4 被 L3 饿死）。
+- 新增 `scratch/EvictRingCheck`（环枚举、环带公式、L2/L3 增量淘汰与全量对拍 PASS）。
+- 门禁：`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`；`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0`；`build.ps1 -Check` ALL CHECKS PASS（23 项）。
+- 部署：`travelling_without_moving-1.5.32-beta.jar`（146672 B），回滚点 1.5.31。

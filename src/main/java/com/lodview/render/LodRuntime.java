@@ -119,10 +119,16 @@ public final class LodRuntime {
     /** 每 tick 最多淘汰多少个 tile：视距缩小时避免一帧上千次 GL 删除（传送另有硬重置）。 */
     private static final int MAX_EVICT_PER_TICK = 256;
 
-    /** C1/C2：淘汰隔 tick 跑，容器复用（避免每 tick 新建集合）。 */
+    /**
+     * C1/C2/U1：淘汰隔 tick 跑、容器复用；稳态只枚举“新越界”的环（{@link com.lodview.core.EvictRing}），
+     * 不再每 tick 把五张表求并集再扫全表。首次/大跳/半径缩小才退回全表一次。
+     */
     private int evictPhase;
-    private final java.util.LinkedHashSet<Long> evictTracked = new java.util.LinkedHashSet<>();
-    private final java.util.ArrayList<Long> evictOutside = new java.util.ArrayList<>();
+    private int evictCtx = Integer.MIN_VALUE;
+    private int evictCtz = Integer.MIN_VALUE;
+    private int evictLimit = -1;
+    private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
+    private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
@@ -481,6 +487,11 @@ public final class LodRuntime {
         preheatCtz = Integer.MIN_VALUE;
         preheatRadius = -1;
         refreshRing = 0;
+        evictPending.clear();
+        evictSort.clear();
+        evictCtx = Integer.MIN_VALUE;
+        evictCtz = Integer.MIN_VALUE;
+        evictLimit = -1;
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -495,6 +506,8 @@ public final class LodRuntime {
             rt.meshPool.shutdownNow();
             rt.building.clear();
             rt.meshResults.clear();
+            rt.evictPending.clear();
+            rt.evictSort.clear();
             rt.store.clear();
             DIRTY_TILES.clear();
             QUEUED.clear();
@@ -764,7 +777,9 @@ public final class LodRuntime {
     }
 
     private void tick(Minecraft mc) {
-        budget = new WorkBudget(FILL_BUDGET_TILES + 2, spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
+        // U1：每层要保留自己的 fill 名额（L2 取 4，每个外层取 1 个 drainDirty + 2 个 fillSome），
+        // 所以基准名额比 FILL_BUDGET_TILES 多 4：单外层时 4+3=7、双外层时 4+3+3=10。
+        budget = new WorkBudget(FILL_BUDGET_TILES + 4, spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -828,7 +843,8 @@ public final class LodRuntime {
 
         // 1) 补数据：每 tick 6 个 tile，由近到远成环推进；纯 LIVE/REGION 的 tile 直接跳过
         final long fillT0 = System.nanoTime();
-        // 给外层留 2 个 fill 名额，否则 L2 先跑会把本 tick 的桶吃干（L3 只有 2/tick，更怕饿）。
+        // 给外层留足名额（U1：初始 +4，外层各需 1 个 drainDirty + 2 个 fillSome），
+        // 否则 L2 先跑会把本 tick 的桶吃干（L3/L4 只有 2/tick，更怕饿）。
         final int l2Fill = budget.takeFill(Math.max(1, spec.budget(FILL_BUDGET_TILES) - 2));
         filler.fillSome(ctx, ctz, radiusTiles, l2Fill, innerTiles, nowTick);
         com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
@@ -850,8 +866,8 @@ public final class LodRuntime {
         final int[] scanPos = new int[2];
         int scanned = 0;
         final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
-        // 给外层（L3+）留 1 个 build 名额：L2 先到先得会把它吃干，L3 就永远只拿残渣。
-        final int buildReserve = (stack != null && !stack.isEmpty()) ? 1 : 0;
+        // 给外层（L3+）每层留 1 个 build 名额：L2 先到先得会把它吃干；固定留 1 个时 L4 又会被 L3 饿死。
+        final int buildReserve = stack != null ? stack.size() : 0;
         final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
                 && budget.buildRemaining() > buildReserve) {
@@ -1295,42 +1311,74 @@ public final class LodRuntime {
             return;
         }
         final int limit = radiusTiles + 2;
-        // C2：复用容器。稳态下这里每 tick 会新建 LinkedHashSet + ArrayList，
-        // 20 tick/s 的垃圾量不小，改成清空复用。
-        final java.util.LinkedHashSet<Long> tracked = evictTracked;
-        tracked.clear();
-        tracked.addAll(filler.trackedTiles());
-        tracked.addAll(gate.builtKeys());
-        tracked.addAll(gate.failedKeys());
-        tracked.addAll(gate.orphanRetryKeys());
-        // 1.5.29：store 里可能存在“fillState 已被清、从没建过网格”的孤儿 tile
-        // （reloadTile 先 forget 再部分填充时不会重新标 FILLED），只按追踪集合淘汰永远删不掉。
-        store.addTileKeys(tracked);
-        // 先把“越界”的挑出来，再按距玩家从远到近删——一次视距收缩可能有上千个 tile，
-        // 若在同一 tick 全删，每个都要一次 GL 删除，会顶出一帧几十毫秒的尖峰。
-        final java.util.ArrayList<Long> outside = evictOutside;
-        outside.clear();
-        for (long k : tracked) {
+        final int jump = evictCtx == Integer.MIN_VALUE ? Integer.MAX_VALUE
+                : Math.max(Math.abs(ctx - evictCtx), Math.abs(ctz - evictCtz));
+        if (evictCtx == Integer.MIN_VALUE || limit < evictLimit || jump > 8) {
+            // 首次 / 大跳 / 视距缩小：必须全表一次才能删干净，而且这些情况本来就少见。
+            fullEvictSweep(ctx, ctz, limit);
+        } else if (jump > 0) {
+            // 稳态：中心移动 ≤8 tile 时，新越界的只有新中心外侧 [limit+1, limit+jump] 这几圈。
+            com.lodview.core.EvictRing.rings(ctx, ctz, limit + 1, limit + jump, (tx, tz) -> {
+                final long k = MapLodStore.key(tx, tz);
+                if (hasTile(k, tx, tz)) {
+                    evictPending.add(k);
+                }
+            });
+        }
+        evictCtx = ctx;
+        evictCtz = ctz;
+        evictLimit = limit;
+        // 限流删除：每次最多 256 个，排不完的留在 evictPending 下次先删。
+        int n = 0;
+        final java.util.Iterator<Long> it = evictPending.iterator();
+        while (it.hasNext() && n < MAX_EVICT_PER_TICK) {
+            final long k = it.next();
+            it.remove();
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
+            if (!com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
+                continue; // 又走回半径内了：不删
+            }
+            if (!hasTile(k, tx, tz)) {
+                continue;
+            }
+            com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
+            n++;
+        }
+    }
+
+    /** 该 tile 是否还真的存在（有数据或有调度/填充记录）。 */
+    private boolean hasTile(long k, int tx, int tz) {
+        return store.version(tx, tz) >= 0 || gate.hasRecord(k);
+    }
+
+    /** 全表并集淘汰（首次/大跳/半径缩小才走，稳态不调用）。远→近排序，限流由调用方做。 */
+    private void fullEvictSweep(int ctx, int ctz, int limit) {
+        evictPending.clear();
+        evictSort.clear();
+        evictSort.addAll(filler.trackedTiles());
+        evictSort.addAll(gate.builtKeys());
+        evictSort.addAll(gate.failedKeys());
+        evictSort.addAll(gate.orphanRetryKeys());
+        // 1.5.29：store 里可能存在“fillState 已被清、从没建过网格”的孤儿 tile。
+        store.addTileKeys(evictSort);
+        for (long k : evictSort) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
-                outside.add(k);
+                evictPending.add(k);
             }
         }
-        if (outside.isEmpty()) {
-            return;
-        }
-        if (outside.size() > MAX_EVICT_PER_TICK) {
+        if (evictPending.size() > MAX_EVICT_PER_TICK && evictSort.size() > 0) {
+            evictSort.clear();
+            evictSort.addAll(evictPending);
             final int fx = ctx;
             final int fz = ctz;
-            outside.sort((a, b) -> Integer.compare(
+            evictSort.sort((a, b) -> Integer.compare(
                     Math.max(Math.abs(TileKey.tx(b) - fx), Math.abs(TileKey.tz(b) - fz)),
                     Math.max(Math.abs(TileKey.tx(a) - fx), Math.abs(TileKey.tz(a) - fz))));
-        }
-        final int n = Math.min(outside.size(), MAX_EVICT_PER_TICK);
-        for (int i = 0; i < n; i++) {
-            final long k = outside.get(i);
-            com.lodview.core.TileEvictor.evict(evictSink, k, TileKey.tx(k), TileKey.tz(k));
+            evictPending.clear();
+            evictPending.addAll(evictSort);
         }
     }
 

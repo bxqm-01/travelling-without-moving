@@ -49,6 +49,11 @@ public final class RecordStore {
         return records.get(key);
     }
 
+    /** 该 tile 是否还有任何调度/填充记录（淘汰时快速判存）。 */
+    public boolean hasRecord(long key) {
+        return records.containsKey(key);
+    }
+
     public boolean stale(long key, int version) {
         final LodRecord r = records.get(key);
         return r == null || r.stale(version);

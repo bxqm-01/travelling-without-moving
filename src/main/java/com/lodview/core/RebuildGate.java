@@ -55,6 +55,11 @@ public final class RebuildGate {
         return records.hasBuilt(key);
     }
 
+    /** 该 tile 是否还有任何调度/填充记录。 */
+    public boolean hasRecord(long key) {
+        return records.hasRecord(key);
+    }
+
     /** 数据变了/被淘汰：版本记忆清空，下一轮重新判断。 */
     public void forget(long key) {
         records.forget(key);

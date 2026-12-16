@@ -85,6 +85,14 @@ final class OuterLayer {
     private volatile int recFill;
     private volatile int recBuild;
     private volatile int recEvict;
+    /** U1：淘汰隔 tick 跑、环形枚举候选、限流 256/tick，容器复用。 */
+    private static final int MAX_EVICT_PER_TICK = 256;
+    private int evictPhase;
+    private int evictCtx = Integer.MIN_VALUE;
+    private int evictCtz = Integer.MIN_VALUE;
+    private int evictRadius = -1;
+    private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
+    private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
 
     OuterLayer(LayerLayout.Layer layout, int skipTiles, ColumnSupplier supplier) {
         this.layout = layout;
@@ -227,9 +235,10 @@ final class OuterLayer {
         dirtyDropped = 0;
     }
 
-    /** 每 tick 最多重读 4 个脏 tile：GEN 是逐块到达的，不能一次性全刷。 */
-    private void drainDirty() {
-        for (int i = 0; i < 4; i++) {
+    /** 每 tick 最多重读 1 个脏 tile（U1 起纳入 WorkBudget 记账；此前固定 4 个/层不计账）。 */
+    private void drainDirty(com.lodview.core.WorkBudget budget) {
+        final int n = budget.takeFill(1);
+        for (int i = 0; i < n; i++) {
             final Long key = dirty.poll();
             if (key == null) {
                 return;
@@ -326,7 +335,7 @@ final class OuterLayer {
         return backend.usedBytes() / (1024 * 1024);
     }
 
-    /** 每 tick：先补 1 个 tile 的数据，再把至多 2 个 tile 建出来（同步，L3 一个 tile ≈1024 列）。 */
+    /** 每 tick：重读 1 个脏 tile、补至多 2 个 tile 数据、建至多 1 个 tile、隔 tick 淘汰。 */
     void tick(Minecraft mc, com.lodview.core.WorkBudget budget) {
         if (mc == null || mc.player == null || mc.level == null) {
             return;
@@ -339,7 +348,7 @@ final class OuterLayer {
         // 先更新玩家 tile：onChunkLoaded 在 IO 线程用它判断“这个 tile 归不归 L3”。
         playerTileX = ctx;
         playerTileZ = ctz;
-        drainDirty();
+        drainDirty(budget);
         drainResults();
         if ((ticks % 20) == 0 && (LodRuntime.debugHud() || LodRuntime.reconcileAct())) {
             reconcileStats();
@@ -413,34 +422,104 @@ final class OuterLayer {
             }
         }
 
-        // 只在“已经离开本层覆盖范围”时删：内圈（<768）交给 L2/原版，不删数据。
-        // 键来源必须取并集：只遍历 trackedTiles 会漏掉“已建 VBO 但 fill 标记已被清”的 tile，
-        // 它们会永远留在 gate/backend/records 里（L2 的 evictBeyond 一直是这样做的）。
-        final java.util.Set<Long> tracked = layer.filler().trackedTiles();
-        final java.util.Set<Long> keys = new java.util.LinkedHashSet<>();
-        if (tracked != null) {
-            keys.addAll(tracked);
+        evictBeyond(ctx, ctz);
+    }
+
+    /**
+     * U1：淘汰只在“已经离开本层覆盖范围”时删（远边界外的环 + 落到内圈 skipTiles 内的环）。
+     * 稳态只枚举新越界的那几圈；首次 / 大跳 / 半径缩小才全表一次。每 2 tick、每次最多 256 个。
+     */
+    private void evictBeyond(int ctx, int ctz) {
+        if ((evictPhase++ & 1) != 0) {
+            return;
         }
-        keys.addAll(gate.builtKeys());
-        keys.addAll(gate.failedKeys());
-        keys.addAll(gate.orphanRetryKeys());
-        // 1.5.29：同 L2，把 store 里的孤儿 tile 也纳入淘汰（fillState 被清且没建过网格的不会进前三个集合）。
-        layer.store().addTileKeys(keys);
-        for (Long k : keys) {
+        final int limit = radiusTiles + 2;
+        final int jump = evictCtx == Integer.MIN_VALUE ? Integer.MAX_VALUE
+                : Math.max(Math.abs(ctx - evictCtx), Math.abs(ctz - evictCtz));
+        if (evictCtx == Integer.MIN_VALUE || radiusTiles < evictRadius || jump > 8) {
+            fullEvictSweep(ctx, ctz, limit);
+        } else if (jump > 0) {
+            com.lodview.core.EvictRing.rings(ctx, ctz, limit + 1, limit + jump, (tx, tz) -> {
+                final long k = TileKey.of(tx, tz);
+                if (hasTile(k, tx, tz)) {
+                    evictPending.add(k);
+                }
+            });
+            // 中心移动后新落进内圈（Chebyshev < skipTiles）的圈：距离在 [skip-jump, skip-1]。
+            com.lodview.core.EvictRing.rings(ctx, ctz, Math.max(0, skipTiles - jump), skipTiles - 1,
+                    (tx, tz) -> {
+                        final long k = TileKey.of(tx, tz);
+                        if (hasTile(k, tx, tz)) {
+                            evictPending.add(k);
+                        }
+                    });
+        }
+        evictCtx = ctx;
+        evictCtz = ctz;
+        evictRadius = radiusTiles;
+        int n = 0;
+        final java.util.Iterator<Long> it = evictPending.iterator();
+        while (it.hasNext() && n < MAX_EVICT_PER_TICK) {
+            final long k = it.next();
+            it.remove();
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
-            // 被 L2 覆盖（<768 且留 1 tile 缓冲）的 L3 tile 也要删：否则两层同高重叠会 z-fight。
             final boolean covered = TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles);
-            if (far || covered) {
-                gate.forget(k);
-                layer.filler().forget(tx, tz);
-                com.lodview.client.LodCacheStore.release(cell(), tx, tz);
-                layer.store().removeTile(tx, tz);
-                layer.records().remove(k);
-                backend.dispose(tx, tz);
-                buildFailLogged.remove(k);
+            if (!far && !covered) {
+                continue;
             }
+            if (!hasTile(k, tx, tz)) {
+                continue;
+            }
+            evictTile(k, tx, tz);
+            n++;
+        }
+    }
+
+    private boolean hasTile(long k, int tx, int tz) {
+        return layer.store().version(tx, tz) >= 0 || gate.hasRecord(k);
+    }
+
+    private void evictTile(long k, int tx, int tz) {
+        gate.forget(k);
+        layer.filler().forget(tx, tz);
+        com.lodview.client.LodCacheStore.release(cell(), tx, tz);
+        layer.store().removeTile(tx, tz);
+        layer.records().remove(k);
+        backend.dispose(tx, tz);
+        buildFailLogged.remove(k);
+    }
+
+    private void fullEvictSweep(int ctx, int ctz, int limit) {
+        evictPending.clear();
+        evictSort.clear();
+        final java.util.Set<Long> tracked = layer.filler().trackedTiles();
+        if (tracked != null) {
+            evictSort.addAll(tracked);
+        }
+        evictSort.addAll(gate.builtKeys());
+        evictSort.addAll(gate.failedKeys());
+        evictSort.addAll(gate.orphanRetryKeys());
+        layer.store().addTileKeys(evictSort);
+        for (long k : evictSort) {
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
+            if (TileEvictor.outside(tx, tz, ctx, ctz, limit)
+                    || TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles)) {
+                evictPending.add(k);
+            }
+        }
+        if (evictPending.size() > MAX_EVICT_PER_TICK) {
+            evictSort.clear();
+            evictSort.addAll(evictPending);
+            final int fx = ctx;
+            final int fz = ctz;
+            evictSort.sort((a, b) -> Integer.compare(
+                    Math.max(Math.abs(TileKey.tx(b) - fx), Math.abs(TileKey.tz(b) - fz)),
+                    Math.max(Math.abs(TileKey.tx(a) - fx), Math.abs(TileKey.tz(a) - fz))));
+            evictPending.clear();
+            evictPending.addAll(evictSort);
         }
     }
 
@@ -602,6 +681,11 @@ final class OuterLayer {
         building.clear();
         buildFailLogged.clear();
         results.clear();
+        evictPending.clear();
+        evictSort.clear();
+        evictCtx = Integer.MIN_VALUE;
+        evictCtz = Integer.MIN_VALUE;
+        evictRadius = -1;
         flush();
         backend.disposeAll();
         layer.store().clear();
@@ -619,6 +703,11 @@ final class OuterLayer {
         buildPool.shutdownNow();
         backend.disposeAll();
         gate.clear();
+        evictPending.clear();
+        evictSort.clear();
+        evictCtx = Integer.MIN_VALUE;
+        evictCtz = Integer.MIN_VALUE;
+        evictRadius = -1;
     }
 
     private MeshOptions options() {
