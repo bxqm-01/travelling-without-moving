@@ -362,3 +362,12 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - OuterLayer 只算一次 LayerPlan.radiusTiles(layout)；LayerGapCheck/LayerLayoutCheck/LayerSpecCheck 同步更新（LayerSpecCheck 增 from-layer-table 用例）。
 - 验证：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/dac36a6… 不变。
 - 部署：	ravelling_without_moving-1.5.42-beta.jar（154076 B，SHA256 FD2977180F36AA4180848D364545AA5E9D425D8C76FF521296B5C30C1D142492），提交  d3a349。
+
+## 1.5.43-beta — V2 径向剔除用垂直包围 + 遮挡判定预计算/去 atan2
+
+- 径向剔除不再写死探针高度 TILE_PROBE_Y=80：GlRenderBackend 记录每个已上传 tile 的 {minY, maxY}（取 floor/ceil 保守），绘制改用 RadialCull.cullsBox——球心在 tile 中心+垂直中点、半径含水平外接半宽与垂直半高；整个球都在视锥外才剔。高空/深地 tile 不再被 80 探针误剔。
+- 遮挡每帧缓存：LodRuntime.render() 每帧只取一次 player x/z/eyeY 与 occTans 引用到 occFrame* 字段，逐 tile occHidden 不再调 Minecraft.getInstance()；occDark 帧内生效。
+- OcclusionPlan.sectorOf 去掉逐角 tan2：象限 + 预计算 	an(k·π/32) 边界比较（轴对齐/45°显式分支）；OcclusionCheck 用 16 万整数网格 + 20 万随机方向对拍旧 atan2 实现全一致。
+- 检查器：OcclusionCheck 新增等价的快速扇区对拍；CullingCheck 新增 sectionBox（高 tile 保留/背后剔除/近处保留）。
+- 验证：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/dac36a6… 不变。
+- 部署：	ravelling_without_moving-1.5.43-beta.jar（155045 B，SHA256 7A7348C0A94EB2B2DE4440CAEF1B132780BC1E1FA699352851C6AE3684AF8DC2）；提交 ee252bd。
