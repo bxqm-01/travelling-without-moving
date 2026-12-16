@@ -314,3 +314,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - `RegionSampler.sampleRow`：同一行内按 chunk 缓存 `cols`，同区块多列只做一次 `chunk()` 查找；`McColumnSupplier.RawRowSource` 合并 live→region→gen 的位掩码（区域行只填 needMask 槽位）；`LodRuntime` 与 `of(mc)` 使用批量入口。
 - 离线：`ColumnRowCheck` PASS（default row 与逐列一致、supplier live/region/gen 掩码合并、regionRow 只填 needed 槽位；该检查需要完整 MC classpath，不列入 build.ps1 -Check）；VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
 - 部署：`travelling_without_moving-1.5.36-beta.jar`，回滚点 1.5.35。
+## 1.5.37 — 批次 2 U6：HUD 5 Hz 缓存与宽度单次测量
+
+- `LodRuntime` 新增 `hudLines` 缓存：在 10 tick（0.5 s）统计刷新时一次性拼好面板行，`onRenderGui` 每帧只调用 `HudPanel.draw`；缓存为空时才兜底重建。`directMb()` 随之从每帧一次降到 2 Hz 一次。
+- `HudPanel.fit` 增加 `widthOut` 输出，`draw` 复用该宽度，去掉原来 `fit` 之后又调 `font.width` 的重复测量。
+- VertDump/VertDumpL3 逐位不变；`build.ps1 -Check` ALL CHECKS PASS。
+- 部署：`travelling_without_moving-1.5.37-beta.jar`，回滚点 1.5.36。

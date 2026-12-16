@@ -24,31 +24,41 @@ final class HudPanel {
     private HudPanel() {
     }
 
-    /** 把一行裁到不超过 {@code maxWidth} 像素（超出加省略号）。 */
-    static String fit(Minecraft mc, String line, int maxWidth) {
-        if (mc.font.width(line) <= maxWidth) {
+    /**
+     * 把一行裁到不超过 {@code maxWidth} 像素（超出加省略号），并把最终像素宽度写入
+     * {@code widthOut[0]} —— 调用方不再用 {@code font.width} 量第二遍。
+     */
+    static String fit(Minecraft mc, String line, int maxWidth, int[] widthOut) {
+        final int full = mc.font.width(line);
+        if (full <= maxWidth) {
+            widthOut[0] = full;
             return line;
         }
         final String ellipsis = "…";
         int lo = 0;
         int hi = line.length();
+        int bestW = mc.font.width(ellipsis);
         while (lo < hi) {
             final int mid = (lo + hi + 1) >>> 1;
-            if (mc.font.width(line.substring(0, mid) + ellipsis) <= maxWidth) {
+            final int w = mc.font.width(line.substring(0, mid) + ellipsis);
+            if (w <= maxWidth) {
                 lo = mid;
+                bestW = w;
             } else {
                 hi = mid - 1;
             }
         }
+        widthOut[0] = bestW;
         return line.substring(0, lo) + ellipsis;
     }
 
     static void draw(GuiGraphics g, Minecraft mc, String[] lines) {
         final int maxWidth = Math.max(40, g.guiWidth() - MARGIN * 2);
         int y = g.guiHeight() - MARGIN - BOTTOM_MARGIN;
+        final int[] width = new int[1];
         for (int i = lines.length - 1; i >= 0; i--) {
-            final String line = fit(mc, lines[i], maxWidth);
-            final int w = mc.font.width(line);
+            final String line = fit(mc, lines[i], maxWidth, width);
+            final int w = width[0];
             final int x = Math.max(MARGIN, g.guiWidth() - MARGIN - w);
             g.fill(x - PAD, y - 2, x + w + PAD, y + 9, 0xB0000000);
             g.drawString(mc.font, line, x, y, 0xFFFFFFFF, true);

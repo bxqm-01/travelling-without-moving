@@ -205,6 +205,8 @@ public final class LodRuntime {
     private int lastCtz = Integer.MIN_VALUE;
     /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
     private volatile LodStats hudStats;
+    /** F3 面板文本缓存：2 Hz 刷新，onRenderGui 每帧只 draw；不缓存时每帧都要全表 stats + 拼 8 行字符串。 */
+    private volatile String[] hudLines;
     private int hudTick;
     /** 单调 tick 计数：只用于“没数据/坏数据”的退避，不参与逻辑判定。 */
     private int nowTick;
@@ -429,8 +431,18 @@ public final class LodRuntime {
         if (rt == null) {
             return;
         }
-        final LodStats stats = rt.hudStats != null ? rt.hudStats : rt.store.stats();
         final GuiGraphics g = event.getGuiGraphics();
+        String[] lines = rt.hudLines;
+        if (lines == null) {
+            final LodStats stats = rt.hudStats != null ? rt.hudStats : rt.store.stats();
+            lines = buildHudLines(rt, mc, stats);
+            rt.hudLines = lines;
+        }
+        HudPanel.draw(g, mc, lines);
+    }
+
+    /** 组装 F3 面板的文本行；只在 5 Hz 刷新或缓存为空时调用（不在每帧做字符串拼接）。 */
+    private static String[] buildHudLines(LodRuntime rt, Minecraft mc, LodStats stats) {
         final java.util.List<String> out = new java.util.ArrayList<>(8);
         out.add("[TWM] " + (LodRuntime.enabled ? "on" : "off")
                 + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
@@ -461,7 +473,7 @@ public final class LodRuntime {
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
-        HudPanel.draw(g, mc, out.toArray(new String[0]));
+        return out.toArray(new String[0]);
     }
 
     /**
@@ -1001,6 +1013,8 @@ public final class LodRuntime {
             lastBuilds = builds;
             missScan = missAcc;
             missAcc = 0;
+            // HUD 文本同频（5 Hz）缓存：每帧拼 8 行字符串 + F3 全表统计的分配都在这里消掉。
+            hudLines = buildHudLines(this, mc, hudStats);
         }
 
         // 3b) region 的“缺失”标记定期作废：刚跑过的区块可能这时才写进 .mca。
