@@ -1,20 +1,15 @@
 package com.lodview.client;
 
 import com.lodview.render.LodRuntime;
-import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.common.NeoForge;
-import org.lwjgl.glfw.GLFW;
 
 /**
- * 唯一装配点：事件注册、shader 持有、按键开关。
+ * 唯一装配点：事件注册、shader 持有。
  *
  * <p>v1（LodRenderer/Lod2Renderer/FarTiers）已在 1.2.0 删除，只剩 v2 一条路径：
  * {@link LodGenQueue} 供货 → {@code LodRuntime} 建 mesh → {@code GlRenderBackend} 画进
@@ -26,9 +21,6 @@ public final class LodSystem {
 
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
-    private static KeyMapping debugKey;
-    private static KeyMapping lightKey;
-    private static KeyMapping occKey;
 
     private LodSystem() {
     }
@@ -40,7 +32,6 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener(LodGenQueue::onServerTick);
         // 必须排在所有 LOD 层之后：把主 framebuffer 绑回来，否则原版地形会画进 LOD 的 FBO。
         NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
-        NeoForge.EVENT_BUS.addListener(LodSystem::onClientTick);
         NeoForge.EVENT_BUS.addListener(LodRuntime::onClientTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e) -> {
             if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
@@ -61,45 +52,6 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) ->
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
         modEventBus.addListener(LodSystem::onRegisterShaders);
-        modEventBus.addListener(LodSystem::onRegisterKeys);
-    }
-
-    private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
-        // F12：显隐调试 HUD，不改变任何渲染行为。
-        debugKey = new KeyMapping("key.twm.debug", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F12, "key.categories.twm");
-        event.register(debugKey);
-        // F6：采样列的天光补偿（夜里远景太黑时手动加亮，0/2/4/6 循环）。
-        lightKey = new KeyMapping("key.twm.light", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F6, "key.categories.twm");
-        event.register(lightKey);
-        // F7：绘制期地形遮挡剔除（默认开，运行时对比帧率/画面）。
-        occKey = new KeyMapping("key.twm.occ", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F7, "key.categories.twm");
-        event.register(occKey);
-    }
-
-    private static void onClientTick(ClientTickEvent.Post event) {
-        if (debugKey != null) {
-            while (debugKey.consumeClick()) {
-                LodRuntime.debugHud = !LodRuntime.debugHud;
-            }
-        }
-        if (lightKey != null) {
-            while (lightKey.consumeClick()) {
-                LodRuntime.cycleLightBoost();
-            }
-        }
-        if (occKey != null) {
-            while (occKey.consumeClick()) {
-                boolean on = LodRuntime.toggleOcclusionDraw();
-                var player = net.minecraft.client.Minecraft.getInstance().player;
-                if (player != null) {
-                    player.displayClientMessage(net.minecraft.network.chat.Component.translatable(
-                            on ? "twm.occ.on" : "twm.occ.off"), true);
-                }
-            }
-        }
     }
 
     private static void onRegisterShaders(RegisterShadersEvent event) {

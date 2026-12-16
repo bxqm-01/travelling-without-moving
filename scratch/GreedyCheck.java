@@ -108,7 +108,7 @@ public final class GreedyCheck {
     private static MeshOptions opts(int cell, boolean greedy) {
         return new MeshOptions(cell, MeshOptions.DEFAULT.yOffset(), MeshOptions.DEFAULT.skirtDepth(),
                 MeshOptions.DEFAULT.walls(), MeshOptions.DEFAULT.lightMode(),
-                MeshOptions.DEFAULT_LIGHT_BOOST, greedy);
+                greedy);
     }
 
     /** 顶面覆盖面积（世界格数）：每个顶面四边形的 (x1-x0)*(z1-z0) 之和。 */

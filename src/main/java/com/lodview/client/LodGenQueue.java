@@ -79,7 +79,7 @@ public final class LodGenQueue {
     private static long extractCalls;
     private static long extractNull;
     private static long extractWrites;
-    /** 一次性取证：GEN 抽到的地表方块计数，F12 时打到日志，用来查“草被采成土”。 */
+    /** 一次性取证：GEN 抽到的地表方块计数，F3 调试时打到日志，用来查“草被采成土”。 */
     /** Diagnostic: one-line sizes of the generator tables. */
     public static String memStats() {
         return "gen=" + (GEN.size() + GEN2.size() + GEN1.size()) + "/seen=" + SEEN.size()
@@ -88,7 +88,7 @@ public final class LodGenQueue {
 
     private static final Map<String, Integer> STATE_HIST = new ConcurrentHashMap<>();
 
-    /** F12 取证：返回出现最多的 8 个地表方块。 */
+    /** F3 取证：返回出现最多的 8 个地表方块。 */
     public static String stateHistogram() {
         return STATE_HIST.entrySet().stream()
                 .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))

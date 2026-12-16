@@ -119,7 +119,6 @@ public final class ColumnPipeline implements MeshBuilder {
         final byte[] lights = snapshot.light();
         final byte[] states = snapshot.state();
         final boolean lightmap = options.lightMode() == MeshOptions.LightMode.LIGHTMAP;
-        final int boost = Math.max(0, options.lightBoost());
 
         if (options.greedyTop()) {
             return buildGreedy(snapshot, options, borders);
@@ -170,15 +169,6 @@ public final class ColumnPipeline implements MeshBuilder {
                 int rgb = colors[idx] & 0x00FFFFFF;
                 // LIGHTMAP：逐列真实 packed light；FLAT：保持旧行为（alpha=255，不查 lightmap）。
                 int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
-                // 采样列没有真实光照：给天光加几级，夜里远景才看得见；真实来源不动。
-                if (lightmap && boost > 0) {
-                    final State st = State.byOrdinal(states[idx]);
-                    if (st != State.LIVE && st != State.REGION) {
-                        final int blk = (alpha >> 4) & 0xF;
-                        final int sky = Math.min(15, (alpha & 0xF) + boost);
-                        alpha = (blk << 4) | sky;
-                    }
-                }
                 float y = h + yOffset;
                 // 世界坐标：tile 原点 + 列内偏移，全部用 long 乘，避免 int 溢出成负值。
                 float x0 = (float) (((long) snapshot.tx() * SIZE + lx) * cell);
@@ -293,7 +283,7 @@ public final class ColumnPipeline implements MeshBuilder {
 
         final int[] alphas = new int[SIZE * SIZE];
         for (int i = 0; i < alphas.length; i++) {
-            alphas[i] = states[i] == NONE ? 0xFF : alphaOf(states, lights, i, lightmap, options.lightBoost());
+            alphas[i] = states[i] == NONE ? 0xFF : alphaOf(lights, i, lightmap);
         }
 
         // 第一遍：数（矩形 + 墙）。
@@ -462,18 +452,9 @@ public final class ColumnPipeline implements MeshBuilder {
         return new int[]{lx, lz, w, depth};
     }
 
-    /** 与逐列路径同一口径的顶点 alpha（packed light + 采样列天光补偿）。 */
-    private static int alphaOf(byte[] states, byte[] lights, int idx, boolean lightmap, int boost) {
-        int alpha = lightmap ? (lights[idx] & 0xFF) : 0xFF;
-        if (lightmap && boost > 0) {
-            State st = State.byOrdinal(states[idx]);
-            if (st != State.LIVE && st != State.REGION) {
-                int blk = (alpha >> 4) & 0xF;
-                int sky = Math.min(15, (alpha & 0xF) + boost);
-                alpha = (blk << 4) | sky;
-            }
-        }
-        return alpha;
+    /** 与逐列路径同一口径的顶点 alpha（packed light）。 */
+    private static int alphaOf(byte[] lights, int idx, boolean lightmap) {
+        return lightmap ? (lights[idx] & 0xFF) : 0xFF;
     }
 
     private static float wallBottom(byte[] states, short[] heights, int lx, int lz, int d,

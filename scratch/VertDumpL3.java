@@ -7,7 +7,7 @@ import com.lodview.pipeline.ColumnPipeline;
 import java.security.MessageDigest;
 
 /**
- * L3 专用顶点转储：cell=2 + greedyTop=true + lightBoost=2（与 OuterLayer 的冻结口径一致）。
+ * L3 专用顶点转储：cell=2 + greedyTop=true（与 OuterLayer 的冻结口径一致）。
  *
  * <p>为什么不复用 VertDump：{@code VertDump} 走 cell=1 + DEFAULT(cell=1,greedy=false)，
  * 根本不经过 L3 的 cell/贪心/裙边路径，无法证明 S2 的参数化没改 L3 的几何。
@@ -18,8 +18,7 @@ public final class VertDumpL3 {
     private static final int SIZE = 32;
 
     private static final MeshOptions L3 = new MeshOptions(
-            2, -0.05f, 24, true, MeshOptions.LightMode.LIGHTMAP,
-            MeshOptions.DEFAULT_LIGHT_BOOST, true);
+            2, -0.05f, 24, true, MeshOptions.LightMode.LIGHTMAP, true);
 
     public static void main(String[] args) throws Exception {
         final int n = SIZE * SIZE;

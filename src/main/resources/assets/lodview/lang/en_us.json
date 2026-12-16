@@ -1,8 +1,3 @@
 {
-  "key.categories.twm": "Travelling Without Moving",
-  "key.twm.debug": "Toggle LOD debug HUD",
-  "key.twm.light": "Cycle distant light boost (0/2/4/6)",
-  "key.twm.occ": "Toggle terrain occlusion culling",
-  "twm.occ.on": "Occlusion culling: ON",
-  "twm.occ.off": "Occlusion culling: OFF"
+  "key.categories.twm": "Travelling Without Moving"
 }

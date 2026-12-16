@@ -36,7 +36,7 @@ public final class TileCost {
 
             final ColumnPipeline pipeline = new ColumnPipeline();
             final MeshOptions options = new MeshOptions(cell, -0.05f, 24, true,
-                    MeshOptions.LightMode.LIGHTMAP, MeshOptions.DEFAULT_LIGHT_BOOST, true);
+                    MeshOptions.LightMode.LIGHTMAP, true);
             final com.lodview.pipeline.BorderHeights border = (lx, lz) ->
                     ring[(lz + 1) * (span + 2) + lx + 1];
 

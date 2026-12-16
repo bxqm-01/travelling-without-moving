@@ -269,3 +269,13 @@
 门禁：`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`；`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0`；`build.ps1 -Check` ALL CHECKS PASS（包含新增 BorderCheck/CompactPlanCheck/RecordOrphanCheck，FillerCheck 196 项）。
 部署：`travelling_without_moving-1.5.30-beta.jar` 145603 B，SHA256 `10026D692440B5DFD8DE77CFD274FA71950A0AE46345C05975D682BAC0D6008D`；回滚点 `baseline/travelling_without_moving-1.5.29-baseline.jar`（tag `audit-baseline-1.5.29`）。
 待实机：任意场景下观察 `build=/up=` 不再异常飙升、L2/L3/L4 画面与 1.5.29 一致、长时间运行内存/arena 不涨、渲染/收材不卡顿；若出现边界/空洞异常，回滚 1.5.29。
+## 1.5.31 — 收掉测试用按键与无效的亮度旋钮
+
+- 删除 F6/F7/F12 三个自定义键位及 lang 键（key.twm.*、	wm.occ.*）：LodSystem 不再注册按键与 onClientTick 按键处理（LodSystem.java 只保留事件注册与 shader）。
+- 删除天光补偿 lightBoost（MeshOptions 字段/DEFAULT_LIGHT_BOOST/ColumnPipeline boost 分支/LodRuntime.lightBoost()/OuterLayer.options() 传参/cycleLightBoost()）；原因：地表列 sky 本已为 15（RegionSampler 默认 0x0F、开阔地表 getBrightness(SKY)=15），F6 只在树荫下生效，夜里亮度由原版 lightmap 决定，抬 sky 几乎无观感变化。
+- 遮挡剔除常开（删 occDraw/	oggleOcclusionDraw()/HUD occ=）；绘制期谓词仍走 OcclusionPlan.blockedRect。
+- 调试信息唯一开关改为原版 F3 调试屏：LodRuntime.debugHud() 实时读 showDebugScreen()，HUD/洞取证/矩阵日志/reconcile/demandStats 都由 F3 驱动（demandStats 因此修掉 
+eed=?：F3 打开时每 600 tick 统计一次）。
+- 同步清理 MeshOptions javadoc、scratch VertDumpL3/GreedyCheck/TileCost 构造参数与注释（删 LightBoostCheck.java）。
+- 门禁：VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7；VertDumpL3 17382/dac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0；uild.ps1 -Check ALL CHECKS PASS（22 项）。
+- 部署：`travelling_without_moving-1.5.31-beta.jar` 143817 B，SHA256 `EE301FDE14455F4C16AA3C0363FC01A7A733C69CEE23B0800220D46E1418411B`；回滚点 1.5.30 jar。

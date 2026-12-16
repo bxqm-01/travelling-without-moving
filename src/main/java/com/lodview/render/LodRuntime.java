@@ -90,7 +90,7 @@ public final class LodRuntime {
 
     /** 把所有“隐藏开关”在一处打印出来：它们只可能来自 JVM 参数，出问题时至少要能在日志里看到。 */
     private static void logSwitches() {
-        LOG.info("[TWM] switches: l3off={} layers={} l4gen={} reconcile={} occ=on(F7)",
+        LOG.info("[TWM] switches: l3off={} layers={} l4gen={} reconcile={}",
                 Boolean.getBoolean("lodview.l3off"),
                 System.getProperty("lodview.layers", ""),
                 Boolean.getBoolean("lodview.l4gen"),
@@ -127,15 +127,16 @@ public final class LodRuntime {
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
 
-    /** 唯一的调试开关（F12）：只在为 true 时画右下角那一行 HUD。 */
-    public static volatile boolean debugHud = false;
+    /** 唯一的调试开关就是原版 F3 调试屏：HUD/诊断只在 F3 打开时跑（不再有自定义按键）。 */
+    public static boolean debugHud() {
+        final Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.getDebugOverlay() != null && mc.getDebugOverlay().showDebugScreen();
+    }
 
     private static LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
 
-    /** 运行时可调项（F6 亮度）：不进 MeshOptions，只作为构建入参。 */
-    private static volatile int lightBoost = MeshOptions.DEFAULT_LIGHT_BOOST;
-    /** 顶面贪心合并常开；没有开关（原先的 F7 已删除）。 */
+    /** 顶面贪心合并常开（没有开关）。 */
     private static final boolean greedyTop = true;
 
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
@@ -143,14 +144,10 @@ public final class LodRuntime {
     /** L3: cell=2, 768-1024. null = disabled. */
     private com.lodview.render.LayerStack stack;
     private final MapLodStore store;
-    /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 + 两个可调项。 */
+    /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 / 贪心。 */
     private MeshOptions meshOptions() {
         return new MeshOptions(store.cell(), -0.05f, 24, true,
-                MeshOptions.LightMode.LIGHTMAP, lightBoost, greedyTop);
-    }
-    /** 读取当前可调亮度补偿（F6）：外层 options 与 L2 共用同一份，避免硬编码 DEFAULT。 */
-    static int lightBoost() {
-        return lightBoost;
+                MeshOptions.LightMode.LIGHTMAP, greedyTop);
     }
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend = new GlRenderBackend();
@@ -230,15 +227,6 @@ public final class LodRuntime {
     private volatile boolean occDark;
     private double occStatX;
     private double occStatZ;
-    /** 绘制期遮挡总开关：默认开，F7 运行时切换（不再读 JVM 属性，避免隐藏状态）。 */
-    private static volatile boolean occDraw = true;
-
-    /** F7：切换绘制期遮挡剔除，返回切换后的状态。 */
-    public static boolean toggleOcclusionDraw() {
-        occDraw = !occDraw;
-        LOG.info("[TWM] occlusion draw {}", occDraw ? "on" : "off");
-        return occDraw;
-    }
     private int missAcc;
     private long centerTile;
     private int radiusTiles;
@@ -247,7 +235,7 @@ public final class LodRuntime {
     private int refreshRing;
     private int rebuiltAcc;
     private int emptyAcc;
-    /** F12 洞取证节流。 */
+    /** F3 洞取证节流。 */
     private int holeTick;
     /** 两个独立计时器：region 缺失标记（200 tick）与 tick 统计（100 tick），互不干扰。 */
     private int missingTick;
@@ -384,7 +372,7 @@ public final class LodRuntime {
             return;
         }
         try {
-            // F6：合成器关掉时不 early-return，而是直接画进主 framebuffer（旁路 FBO）。
+            // 合成器关掉时不 early-return，而是直接画进主 framebuffer（旁路 FBO）。
             final boolean pass = LodCompositor.beginIfNeeded(mc);
             try {
                 final Vec3 cam = event.getCamera().getPosition();
@@ -420,10 +408,10 @@ public final class LodRuntime {
         }
     }
 
-    /** F12 或 F3 打开时的一行诊断：tiles/valid/interp/none/draw。 */
+    /** F3 打开时的一行诊断：tiles/valid/interp/none/draw。 */
     public static void onRenderGui(RenderGuiEvent.Post event) {
         final Minecraft mc = Minecraft.getInstance();
-        if (!debugHud && !mc.getDebugOverlay().showDebugScreen()) {
+        if (!debugHud()) {
             return;
         }
         if (mc.level == null || mc.player == null) {
@@ -439,7 +427,6 @@ public final class LodRuntime {
         out.add("[TWM] " + (LodRuntime.enabled ? "on" : "off")
                 + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
                 + "  rd=" + mc.options.renderDistance().get()
-                + "  boost=" + lightBoost + "  greedy=" + (greedyTop ? "on" : "off")
                 + "  merge=" + greedyPct());
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                 + "  draw=" + rt.backend.drawnTiles()
@@ -461,37 +448,12 @@ public final class LodRuntime {
                 + "  " + com.lodview.core.Diag.line());
         out.add("[cull] L2 occ=" + rt.occBlocked + "/" + rt.occScanned
                 + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan)
-                + "  drawCut=" + rt.backend.occludedTiles() + "  occ=" + (occDraw ? "on" : "off")
+                + "  drawCut=" + rt.backend.occludedTiles()
                 + (rt.occDark ? " dark" : ""));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  " + LodCacheStore.statsLine());
         HudPanel.draw(g, mc, out.toArray(new String[0]));
-    }
-
-    /**
-     * F11：循环采样列的天光补偿（0 → 2 → 4 → 6 → 0）。只改顶点光照、不动数据，
-     * 清一次重建闸门，让所有 tile 在接下来几 tick 内按新亮度重建。
-     */
-    public static void cycleLightBoost() {
-        final int[] steps = {0, 2, 4, 6};
-        int next = steps[0];
-        for (int i = 0; i < steps.length; i++) {
-            if (steps[i] == lightBoost) {
-                next = steps[(i + 1) % steps.length];
-                break;
-            }
-        }
-        lightBoost = next;
-        final LodRuntime rt = instance;
-        if (rt != null) {
-            // 只作废“网格版本”，保留填充位：切亮度不需要把整张图重新采一遍。
-            rt.gate.clearBuilt();
-            if (rt.stack != null) {
-                rt.stack.clearBuilt();
-            }
-        }
-        LOG.info("[TWM] light boost = {}", next);
     }
 
     /**
@@ -683,8 +645,8 @@ public final class LodRuntime {
         }
         occMaxTan = max;
 
-        if (!debugHud && !mc.getDebugOverlay().showDebugScreen()) {
-            return; // 扫描与日志纯诊断：F3/F12 关闭时不做，扇区表上面已重建
+        if (!debugHud()) {
+            return; // 扫描与日志纯诊断：F3 关闭时不做，扇区表上面已重建
         }
         int scanned = 0;
         int blocked = 0;
@@ -724,9 +686,6 @@ public final class LodRuntime {
      * ③ 该方向无样本（-inf）时 blocked() 直接返回 false。只影响绘制，不影响数据/淘汰。
      */
     private boolean occHidden(int tx, int tz, int tileBlocks, int topY) {
-        if (!occDraw) {
-            return false;
-        }
         final float[] tans = occTans;
         final Minecraft mc = Minecraft.getInstance();
         if (tans == null || mc.player == null) {
@@ -836,12 +795,12 @@ public final class LodRuntime {
 
         // 0) 对账只统计（C3 第 2 步）：不改任何调度行为，只把差异打到 HUD。
         //    扫描仍照常跑，用它当 oracle；diff 恒 0 才允许下一步接动作。
-        if ((nowTick % 20) == 0 && (debugHud || RECONCILE_ACT)) {
+        if ((nowTick % 20) == 0 && (debugHud() || RECONCILE_ACT)) {
             reconcileStats(ctx, ctz, radiusTiles, innerTiles);
         }
         // 0b) 需求观测（PLAN-2.0 §11）：每 30s 数一次「半径内没数据」的 tile，
         //     只打日志 + HUD，不改任何调度行为；用于判断「发出去的请求到底有多少是必要的」。
-        if (debugHud && (nowTick - demandStatTick) >= 600) {
+        if (debugHud() && (nowTick - demandStatTick) >= 600) {
             demandStatTick = nowTick;
             demandStats(ctx, ctz, radiusTiles);
         }
@@ -1011,8 +970,7 @@ public final class LodRuntime {
         }
 
         // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
-        final boolean f3open = mc.getDebugOverlay().showDebugScreen();
-        if ((++hudTick % 10) == 0 && (debugHud || f3open)) {
+        if ((++hudTick % 10) == 0 && debugHud()) {
             hudStats = store.stats();
             // 区间增量：采样窗口是 10 tick = 0.5 s，所以要乘 2 才是每秒；乘 5 会把读数放大 2.5 倍。
             final long meshBytes = ColumnPipeline.MESH_BYTES.get();
@@ -1056,7 +1014,7 @@ public final class LodRuntime {
                     LodCacheStore.loadedSize(),
                     LodGenQueue.memStats(), RegionSampler.memStats());
         }
-        if (debugHud && (++holeTick % 100 == 0) && Minecraft.getInstance().player != null) {
+        if (debugHud() && (++holeTick % 100 == 0) && Minecraft.getInstance().player != null) {
             final var p = Minecraft.getInstance().player.blockPosition();
             logHoles(Math.floorDiv(p.getX(), 32), Math.floorDiv(p.getZ(), 32));
         }
@@ -1124,7 +1082,7 @@ public final class LodRuntime {
         }
     }
 
-    /** F12 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
+    /** F3 打开时每 5 秒列一次附近带 NONE 的 tile，用于把“三角/空洞”归到数据还是裙边。 */
     private void logHoles(int ctx, int ctz) {        LOG.info("[TWM] gen surface states: {}", com.lodview.client.LodGenQueue.stateHistogram());
         int logged = 0;
         for (int dz = -6; dz <= 6 && logged < 6; dz++) {
@@ -1457,7 +1415,7 @@ public final class LodRuntime {
 
     /** Log the matrices actually handed to the shader; verifies we are not reconstructing them. */
     private static void matrixLog(Matrix4f mv, Matrix4f proj) {
-        if (!debugHud) {
+        if (!debugHud()) {
             return;
         }
         if ((++matrixLogTick % 100) != 0) {
@@ -1491,7 +1449,7 @@ public final class LodRuntime {
         return String.format(java.util.Locale.ROOT, "%.1f", bytes / 1048576.0);
     }
 
-    /** 贪心合并省下的顶面百分比（矩形数/覆盖列数，自上次 F7 以来）；没跑过贪心时显示 “-”。 */
+    /** 贪心合并省下的顶面百分比（矩形数/覆盖列数，累计口径）；没跑过贪心时显示 “-”。 */
     private static String greedyPct() {
         final double ratio = ColumnPipeline.greedyRatio();
         if (ratio < 0) {

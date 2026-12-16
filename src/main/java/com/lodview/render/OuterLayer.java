@@ -316,7 +316,7 @@ final class OuterLayer {
         recFill = f;
         recBuild = b;
         recEvict = e;
-        if (LodRuntime.debugHud && (f + b + e) > 0 && (ticks % 200) == 0) {
+        if (LodRuntime.debugHud() && (f + b + e) > 0 && (ticks % 200) == 0) {
             LOG.info("[TWM] l3 reconcile diff fill={} build={} evict={} (r={}, skip={})",
                     f, b, e, radiusTiles, skipTiles);
         }
@@ -341,7 +341,7 @@ final class OuterLayer {
         playerTileZ = ctz;
         drainDirty();
         drainResults();
-        if ((ticks % 20) == 0 && (LodRuntime.debugHud || LodRuntime.reconcileAct())) {
+        if ((ticks % 20) == 0 && (LodRuntime.debugHud() || LodRuntime.reconcileAct())) {
             reconcileStats();
         }
         if ((ticks % REPAIR_PERIOD) == 0) {
@@ -361,7 +361,7 @@ final class OuterLayer {
         final long ft0 = System.nanoTime();
         layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks);
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
-        if (LodRuntime.debugHud && (ticks % 200) == 0) {
+        if (LodRuntime.debugHud() && (ticks % 200) == 0) {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
@@ -623,7 +623,7 @@ final class OuterLayer {
 
     private MeshOptions options() {
         return new MeshOptions(layer.cell(), -0.05f, 24, true,
-                MeshOptions.LightMode.LIGHTMAP, LodRuntime.lightBoost(), true);
+                MeshOptions.LightMode.LIGHTMAP, true);
     }
 
     /** 34×34 边界环：只采外圈 132 格（pipeline 只会读越界的 nx/nz），内圈填 NONE。 */

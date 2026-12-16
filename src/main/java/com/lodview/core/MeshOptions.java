@@ -1,15 +1,14 @@
 package com.lodview.core;
 
 /**
- * 网格生成参数：采样步长、抬升、裙边、是否画墙、光照模式、天光补偿与贪心顶面。
+ * 网格生成参数：采样步长、抬升、裙边、是否画墙、光照模式与贪心顶面。
  *
  * <p>这些值全部是<b>入参</b>，不在构建过程里读静态状态：同一快照 + 同一 options 必须得到
- * 同一份顶点字节（离线对比见 {@code scratch/MeshHash}）。运行时的可调项（F7 亮度、F6 贪心）
- * 保存在 {@code LodRuntime}，每 tick 构造一次 options 传进来。
+ * 同一份顶点字节（离线对比见 {@code scratch/MeshHash}）。options 由 {@code LodRuntime}
+ * 每 tick 构造一次传进来。
  */
 public record MeshOptions(int cell, float yOffset, int skirtDepth,
-                          boolean walls, LightMode lightMode,
-                          int lightBoost, boolean greedyTop) {
+                          boolean walls, LightMode lightMode, boolean greedyTop) {
 
     public enum LightMode {
         /** 顶点色 × lightmap：顶点 alpha 携带 packed light（{@code block<<4 | sky}），由 shader 查光照贴图。 */
@@ -30,9 +29,6 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
      * <p>{@code skirtDepth = 24}：旧 L3 调 {@code ColumnMesher.emit(..., 1, Y_OFFSET, 24)}
      * （{@code FarTiers} 的 8 是给 4/8 格粗采样的 T2/T3 用的，v2 目前只建 cell=1）。
      */
-    /** 采样列默认天光补偿级数（F7 循环 0/2/4/6 的起点）。 */
-    public static final int DEFAULT_LIGHT_BOOST = 2;
-
     public static final MeshOptions DEFAULT =
-            new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP, DEFAULT_LIGHT_BOOST, false);
+            new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP, false);
 }
