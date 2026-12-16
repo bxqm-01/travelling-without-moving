@@ -17,4 +17,17 @@ import com.lodview.core.ColumnView;
 public interface ColumnSupplier {
 
     ColumnView column(int wx, int wz);
+
+    /**
+     * U5：批量取一行（世界 z 固定，沿 +X 以 {@code step} 为步长取 {@code count} 列，
+     * 写入 {@code out[0..count-1]}，没数据的槽位必须写 {@link ColumnView#NONE}）。
+     *
+     * <p>默认实现逐列委托 {@link #column}；能按区块批量查表的实现（如 region）可覆写以减少
+     * 每列重复的区块查找/world 检查。结果必须与逐列调用完全一致。
+     */
+    default void columnRow(int wx0, int wz, int step, int count, ColumnView[] out) {
+        for (int i = 0; i < count; i++) {
+            out[i] = column(wx0 + i * step, wz);
+        }
+    }
 }

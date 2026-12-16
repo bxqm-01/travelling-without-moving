@@ -301,6 +301,7 @@ public final class LodRuntime {
         this.supplier = new McColumnSupplier(mc,
                 (x, z) -> liveColumn(mc, x, z),
                 (x, z) -> RegionSampler.sample(mc, x, z),
+                (x0, z, step, count, need, out) -> RegionSampler.sampleRow(mc, x0, z, step, count, need, out),
                 LodGenQueue::dataAt);
         this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
         this.stack = new com.lodview.render.LayerStack();

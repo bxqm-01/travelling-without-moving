@@ -14,6 +14,9 @@ import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
+import com.lodview.core.ColumnView;
+import com.lodview.core.State;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -242,6 +245,71 @@ public final class RegionSampler {
         }
         return com.lodview.core.Column.build(h, (packed >> 4) & 0xF, packed & 0xF,
                 (int) (emissive | rgb));
+    }
+
+    /**
+     * U5：批量取一行 region 列（世界 z 固定，沿 +X 以 step 为步长取 count 列）。
+     * 只处理 {@code needMask} 置位的槽；命中写入 {@code out[i]}（State.REGION）并在返回值里置位。
+     * 同一区块的多列只做一次 {@link #chunk(int,int)} 查找；解码语义与 {@link #sample} 完全一致。
+     */
+    public static long sampleRow(Minecraft mc, int wx0, int wz, int step, int count, long needMask, ColumnView[] out) {
+        if (count <= 0 || count > 62 || out == null || out.length < count) {
+            return 0L;
+        }
+        init(mc);
+        if (regionDir == null || mc.level == null) {
+            return 0L;
+        }
+        final int levelMinY = mc.level.getMinBuildHeight();
+        final int cz = wz >> 4;
+        final int lz = wz & 15;
+        long hits = 0L;
+        int lastCx = Integer.MIN_VALUE;
+        int lastCz = Integer.MIN_VALUE;
+        long[] cols = null;
+        for (int i = 0; i < count; i++) {
+            if ((needMask & (1L << i)) == 0L) {
+                continue;
+            }
+            final int wx = wx0 + i * step;
+            final int cx = wx >> 4;
+            if (cx != lastCx || cz != lastCz) {
+                cols = chunk(cx, cz);
+                lastCx = cx;
+                lastCz = cz;
+            }
+            if (cols == null) {
+                continue;
+            }
+            final long col = cols[lz * 16 + (wx & 15)];
+            if (col == 0L) {
+                continue;
+            }
+            out[i] = viewOf(col, levelMinY);
+            hits |= 1L << i;
+        }
+        return hits;
+    }
+
+    /** 单列解码：与 {@link #sample} 同口径（颜色去掉 bit24 标记，光照 0 回退 0x0F）。 */
+    private static ColumnView viewOf(long col, int minY) {
+        int relH = (int) (col >>> 48);
+        int stateId = (int) ((col >>> 16) & 0xFFFFFF);
+        int depth = (int) ((col >>> 8) & 0xFF);
+        boolean water = (col & 1L) != 0L;
+        int h = minY + relH;
+        int rgb;
+        if (water) {
+            rgb = regionWaterColor(Math.max(1, depth));
+        } else {
+            BlockState state = Block.stateById(stateId);
+            rgb = colorForRegion(state);
+        }
+        int packed = (int) ((col >>> 40) & 0xFF);
+        if (packed == 0) {
+            packed = 0x0F;
+        }
+        return new ColumnView(h, rgb & 0x00FFFFFF, packed, State.REGION);
     }
 
     /** 深水压暗：与 LIVE/GEN 共用 {@link BlockColor#water(int)}，三路同色。 */

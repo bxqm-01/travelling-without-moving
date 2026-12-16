@@ -308,3 +308,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - `ColumnPipeline` 新增 `ThreadLocal<GreedyScratch>`（alphas int[1024]、used boolean[1024]、rect int[4]），每线程复用，build 内不再分配三块数组与每矩形 int[4]；`greedyRect` 改为写入 out 数组；两遍扫描前 `Arrays.fill(used,false)`。
 - 门禁：VertDump `17346/ec205625…`、VertDumpL3 `17382/adac36a6…` 不变；GreedyCheck PASS（flat 1024x、cell2 4096、terrain 1814→1109）；`build.ps1 -Check` ALL CHECKS PASS。
 - 部署：`travelling_without_moving-1.5.35-beta.jar`，回滚点 1.5.34。
+## 1.5.36 — 批次 2 U5：区域列按行批量取
+
+- `ColumnSupplier` 新增默认 `columnRow(wx0,wz,step,count,out)`：一行 32 列复用同一批取列调用，结果必须与逐列一致；`LodTileFiller` 每行调用一次并复用 `rowViews[32]`。
+- `RegionSampler.sampleRow`：同一行内按 chunk 缓存 `cols`，同区块多列只做一次 `chunk()` 查找；`McColumnSupplier.RawRowSource` 合并 live→region→gen 的位掩码（区域行只填 needMask 槽位）；`LodRuntime` 与 `of(mc)` 使用批量入口。
+- 离线：`ColumnRowCheck` PASS（default row 与逐列一致、supplier live/region/gen 掩码合并、regionRow 只填 needed 槽位；该检查需要完整 MC classpath，不列入 build.ps1 -Check）；VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
+- 部署：`travelling_without_moving-1.5.36-beta.jar`，回滚点 1.5.35。

@@ -74,6 +74,8 @@ public final class LodTileFiller {
     private final int[] pendingHeight = new int[COLUMNS];
     private final int[] pendingRgb = new int[COLUMNS];
     private final int[] pendingLight = new int[COLUMNS];
+    /** U5：每行批量取列的结果，复用避免每列一份视图对象；每次 fillTile 覆盖全部 32 槽。 */
+    private final ColumnView[] rowViews = new ColumnView[SIZE];
 
     /** 单遍补洞（保守默认）；需要“洞全填满”时用三参构造传 3。 */
     public LodTileFiller(LodStore store, ColumnSupplier supplier) {
@@ -148,9 +150,9 @@ public final class LodTileFiller {
         // 第一遍：supplier 有数据的列直接落库，同时在本地数组里留下“谁 present”
         for (int lz = 0; lz < SIZE; lz++) {
             final int wz = baseZ + lz * cell;
+            supplier.columnRow(baseX, wz, cell, SIZE, rowViews);
             for (int lx = 0; lx < SIZE; lx++) {
-                final int wx = baseX + lx * cell;
-                final ColumnView view = supplier.column(wx, wz);
+                final ColumnView view = rowViews[lx];
                 if (view == null || !view.present()) {
                     continue;
                 }

@@ -44,9 +44,17 @@ public final class McColumnSupplier implements ColumnSupplier {
         long columnRaw(int wx, int wz);
     }
 
+    /** U5：批量取一行原始列，只填 needMask 置位的槽，返回命中位掩码。 */
+    @FunctionalInterface
+    public interface RawRowSource {
+
+        long row(int wx0, int wz, int step, int count, long needMask, ColumnView[] out);
+    }
+
     private final Minecraft mc;
     private final RawSource liveFetch;
     private final RawSource regionFetch;
+    private final RawRowSource regionRow;
     private final RawSource genFetch;
 
     public McColumnSupplier(Minecraft mc, RawSource regionFetch, RawSource genFetch) {
@@ -59,9 +67,18 @@ public final class McColumnSupplier implements ColumnSupplier {
      * @param genFetch    生成队列的候选数据
      */
     public McColumnSupplier(Minecraft mc, RawSource liveFetch, RawSource regionFetch, RawSource genFetch) {
+        this(mc, liveFetch, regionFetch, null, genFetch);
+    }
+
+    /**
+     * U5 批量构造：{@code regionRow} 可选（null 时逐列走 {@code regionFetch}）。
+     */
+    public McColumnSupplier(Minecraft mc, RawSource liveFetch, RawSource regionFetch,
+                            RawRowSource regionRow, RawSource genFetch) {
         this.mc = mc;
         this.liveFetch = liveFetch;
         this.regionFetch = Objects.requireNonNull(regionFetch, "regionFetch");
+        this.regionRow = regionRow;
         this.genFetch = Objects.requireNonNull(genFetch, "genFetch");
     }
 
@@ -71,7 +88,10 @@ public final class McColumnSupplier implements ColumnSupplier {
      */
     public static McColumnSupplier of(Minecraft mc) {
         Objects.requireNonNull(mc, "mc");
-        return new McColumnSupplier(mc, (wx, wz) -> RegionSampler.sample(mc, wx, wz), LodGenQueue::dataAt);
+        return new McColumnSupplier(mc, null,
+                (wx, wz) -> RegionSampler.sample(mc, wx, wz),
+                (wx0, wz, step, count, need, out) -> RegionSampler.sampleRow(mc, wx0, wz, step, count, need, out),
+                LodGenQueue::dataAt);
     }
 
     @Override
@@ -91,6 +111,66 @@ public final class McColumnSupplier implements ColumnSupplier {
             return unpack(gen, near(wx, wz) ? State.GEN2 : State.GEN);
         }
         return ColumnView.NONE;
+    }
+
+    @Override
+    public void columnRow(int wx0, int wz, int step, int count, ColumnView[] out) {
+        if (count <= 0) {
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            out[i] = ColumnView.NONE;
+        }
+        if (count > 62 || (liveFetch == null && regionRow == null)) {
+            for (int i = 0; i < count; i++) {
+                out[i] = column(wx0 + i * step, wz);
+            }
+            return;
+        }
+        long missing = (count == 64 ? -1L : (1L << count) - 1L);
+        if (liveFetch != null) {
+            for (int i = 0; i < count; i++) {
+                final long raw = liveFetch.columnRaw(wx0 + i * step, wz);
+                if (raw >= 0L) {
+                    out[i] = unpack(raw, State.LIVE);
+                    missing &= ~(1L << i);
+                }
+            }
+            if (missing == 0L) {
+                return;
+            }
+        }
+        if (regionRow != null) {
+            final long hits = regionRow.row(wx0, wz, step, count, missing, out);
+            missing &= ~hits;
+            if (missing == 0L) {
+                return;
+            }
+        } else {
+            for (int i = 0; i < count; i++) {
+                if ((missing & (1L << i)) == 0L) {
+                    continue;
+                }
+                final long raw = regionFetch.columnRaw(wx0 + i * step, wz);
+                if (raw >= 0L) {
+                    out[i] = unpack(raw, State.REGION);
+                    missing &= ~(1L << i);
+                }
+            }
+            if (missing == 0L) {
+                return;
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            if ((missing & (1L << i)) == 0L) {
+                continue;
+            }
+            final int wx = wx0 + i * step;
+            final long raw = genFetch.columnRaw(wx, wz);
+            if (raw >= 0L) {
+                out[i] = unpack(raw, near(wx, wz) ? State.GEN2 : State.GEN);
+            }
+        }
     }
 
     /** 近场判据：与 {@code LodGenQueue.extract} 相同的 Chebyshev chunk 距离，中心取玩家当前 chunk。 */
