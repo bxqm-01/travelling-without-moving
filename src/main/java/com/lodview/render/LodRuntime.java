@@ -1315,6 +1315,9 @@ public final class LodRuntime {
         tracked.addAll(filler.trackedTiles());
         tracked.addAll(gate.builtKeys());
         tracked.addAll(gate.failedKeys());
+        // 1.5.29：store 里可能存在“fillState 已被清、从没建过网格”的孤儿 tile
+        // （reloadTile 先 forget 再部分填充时不会重新标 FILLED），只按追踪集合淘汰永远删不掉。
+        store.addTileKeys(tracked);
         // 先把“越界”的挑出来，再按距玩家从远到近删——一次视距收缩可能有上千个 tile，
         // 若在同一 tick 全删，每个都要一次 GL 删除，会顶出一帧几十毫秒的尖峰。
         final java.util.ArrayList<Long> outside = evictOutside;

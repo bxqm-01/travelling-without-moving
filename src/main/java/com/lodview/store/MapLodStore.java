@@ -268,6 +268,14 @@ public final class MapLodStore implements LodStore {
         // clear 不逐个 tile 通知：调用方（换世界）本来就要整体丢弃渲染资源。
     }
 
+    /**
+     * 淘汰对账用：把当前所有 tile 键拷进 out。包含 fillState 已被清掉、
+     * 也没建过网格的“孤儿 tile”（1.5.29 修的 L2 tiles 膨胀来源），所以不能只看追踪集合。
+     */
+    public void addTileKeys(java.util.Collection<Long> out) {
+        out.addAll(tiles.keySet());
+    }
+
     @Override
     public void removeTile(int tx, int tz) {
         tiles.remove(key(tx, tz));

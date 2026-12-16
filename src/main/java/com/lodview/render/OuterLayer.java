@@ -89,9 +89,11 @@ final class OuterLayer {
         this.layer = new LodLayer(layout, supplier, 3, LayerPlan.radiusTiles(layout));
         this.tileBlocks = layout.tileBlocks();
         this.maxRadiusTiles = LayerPlan.radiusTiles(layout);
-        // P2“先窄后宽”：先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
+        // P2“先窄后宽”：L3（有 GEN 数据源）先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
         // 一步到 1024 会让最外圈长时间半空，观感是“整片缺一块”；先连上再推远更接近“墨迹扩散”。
-        this.radiusTiles = Math.min(maxRadiusTiles, 14);
+        // L4+ 只有 region 数据，未探索区本来为空，覆盖率不可能到 95%：直接从满半径起步，
+        // 否则 1792–2048 这段即使 region 里有数据也永远不显示（1.5.29）。
+        this.radiusTiles = layout.cell() >= 4 ? maxRadiusTiles : Math.min(maxRadiusTiles, 14);
         this.nextGrowTick = 600;
         this.skipTiles = Math.max(1, skipTiles);
         this.backend = new GlRenderBackend(tileBlocks);
@@ -419,6 +421,8 @@ final class OuterLayer {
         }
         keys.addAll(gate.builtKeys());
         keys.addAll(gate.failedKeys());
+        // 1.5.29：同 L2，把 store 里的孤儿 tile 也纳入淘汰（fillState 被清且没建过网格的不会进前三个集合）。
+        layer.store().addTileKeys(keys);
         for (Long k : keys) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
