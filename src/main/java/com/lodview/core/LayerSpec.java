@@ -28,14 +28,16 @@ public final class LayerSpec {
         this.sharePercent = sharePercent;
     }
 
-    public static LayerSpec of(int id, int cell, int startBlocks, int endBlocks, int sharePercent) {
-        if (cell < 1) {
-            throw new IllegalArgumentException("cell < 1");
+    /**
+     * 从层表派生规格：id/cell/start/end 的唯一来源是 {@link LayerLayout#declared()}，
+     * 这里不再接受第二套数字，避免运行时 spec 与层表漂移。
+     */
+    public static LayerSpec from(LayerLayout.Layer layer, int sharePercent) {
+        if (layer == null) {
+            throw new IllegalArgumentException("layer == null");
         }
-        if (endBlocks < startBlocks) {
-            throw new IllegalArgumentException("endBlocks < startBlocks");
-        }
-        return new LayerSpec(id, cell, startBlocks, endBlocks, Math.max(1, Math.min(100, sharePercent)));
+        return new LayerSpec(layer.index(), layer.cell(), layer.startBlocks(), layer.endBlocks(),
+                Math.max(1, Math.min(100, sharePercent)));
     }
 
     /** 把总预算按占比分给本层；至少 1，避免小占比把某层饿死。 */

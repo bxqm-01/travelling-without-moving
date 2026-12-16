@@ -38,7 +38,7 @@ public final class LayerLayout {
      *
      * <p>注意：这里的“覆盖区间”是<b>设计口径</b>。运行时的内洞（L2 让给原版的那一圈）
      * 不等于 {@code startBlocks}：它随视距变化（{@code rd/2} tile），所以
-     * {@code LayerPass} 的 skipTiles 必须由调用方显式传入，不能从这里推导。
+     * {@code LayerPlan.skipTiles} 必须由调用方显式传入，不能从这里推导。
      */
     private static final Layer[] DECLARED = {
             new Layer(2, 1, 0, 768),
@@ -55,14 +55,6 @@ public final class LayerLayout {
     /** 全部声明层（含未启用的占位层）。 */
     public static Layer[] declared() {
         return DECLARED.clone();
-    }
-
-    /** 当前实际启用的层（L2）。接 L3 时在这里加，别处不用改。 */
-    private static final Layer[] ACTIVE = {DECLARED[0]};
-
-    /** 当前实际启用的层（L2）。返回共享数组，调用方不得修改。 */
-    public static Layer[] active() {
-        return ACTIVE;
     }
 
     /** 按格边长找已声明的层；没有则 null。 */

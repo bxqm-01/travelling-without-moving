@@ -17,7 +17,7 @@ public final class LayerGapCheck {
     public static void main(String[] args) {
         int checks = 0;
         for (int rd = 2; rd <= 32; rd++) {
-            final int radius = new LodLayer(LayerLayout.active()[0], STUB, 3, 24).radiusTiles(rd);
+            final int radius = new LodLayer(LayerLayout.byCell(1), STUB, 3, 24).radiusTiles(rd);
             final int l2End = (radius + 1) * L2_TILE;
             final int overlap = l2End - L3_START;
             check("rd=" + rd + " radius=" + radius + " l2End=" + l2End + " overlap=" + overlap,
@@ -27,7 +27,7 @@ public final class LayerGapCheck {
             checks += 3;
         }
         check("rd=32 radius==24",
-                new LodLayer(LayerLayout.active()[0], STUB, 3, 24).radiusTiles(32) == 24,
+                new LodLayer(LayerLayout.byCell(1), STUB, 3, 24).radiusTiles(32) == 24,
                 "32 视距行为发生变化");
         checks++;
         System.out.println("LayerGapCheck: checks=" + checks + " PASS");

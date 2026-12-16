@@ -28,12 +28,19 @@ public final class LayerPlan {
     /** 测试/诊断用：显式指定开关。 */
     public static List<LayerLayout.Layer> active(boolean l3, boolean l4) {
         final List<LayerLayout.Layer> out = new ArrayList<>(3);
-        out.add(LayerLayout.byCell(1));                 // L2：cell=1，0–768
-        if (l3) {
-            out.add(LayerLayout.byCell(2));             // L3：cell=2，768–1024
-        }
-        if (l4) {
-            out.add(LayerLayout.byCell(4));             // L4：cell=4，1024–2048
+        // 单一真值：按 LayerLayout.DECLARED 的顺序与属性挑层，不再在这里重复区间数字。
+        for (final LayerLayout.Layer layer : LayerLayout.declared()) {
+            if (layer.cell() == 1) {
+                out.add(layer);                          // L2：基础环，始终启用
+            } else if (layer.cell() == 2) {
+                if (l3) {
+                    out.add(layer);                      // L3：GEN 数据源
+                }
+            } else if (layer.cell() == 4) {
+                if (l4) {
+                    out.add(layer);                      // L4：region-only
+                }
+            }
         }
         return out;
     }
@@ -69,8 +76,7 @@ public final class LayerPlan {
 
     /** 某层的最大 tile 半径（含）。 */
     public static int radiusTiles(LayerLayout.Layer layer) {
-        final int tileBlocks = layer.tileBlocks();
-        return Math.max(1, (layer.endBlocks() + tileBlocks - 1) / tileBlocks);
+        return layer.tilesPerSide();
     }
 
     /**

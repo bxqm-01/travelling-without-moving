@@ -96,9 +96,10 @@ final class OuterLayer {
 
     OuterLayer(LayerLayout.Layer layout, int skipTiles, ColumnSupplier supplier) {
         this.layout = layout;
-        this.layer = new LodLayer(layout, supplier, 3, LayerPlan.radiusTiles(layout));
+        final int maxRadius = LayerPlan.radiusTiles(layout);
+        this.layer = new LodLayer(layout, supplier, 3, maxRadius);
         this.tileBlocks = layout.tileBlocks();
-        this.maxRadiusTiles = LayerPlan.radiusTiles(layout);
+        this.maxRadiusTiles = maxRadius;
         // P2“先窄后宽”：L3（有 GEN 数据源）先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
         // 一步到 1024 会让最外圈长时间半空，观感是“整片缺一块”；先连上再推远更接近“墨迹扩散”。
         // L4+ 只有 region 数据，未探索区本来为空，覆盖率不可能到 95%：直接从满半径起步，

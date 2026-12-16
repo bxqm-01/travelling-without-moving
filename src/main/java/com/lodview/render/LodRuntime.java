@@ -321,7 +321,7 @@ public final class LodRuntime {
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 (x0, z, step, count, need, out) -> RegionSampler.sampleRow(mc, x0, z, step, count, need, out),
                 LodGenQueue::dataAt);
-        this.layer = new LodLayer(LayerLayout.active()[0], supplier, INTERP_PASSES, MAX_RADIUS_TILES);
+        this.layer = new LodLayer(LayerLayout.byCell(1), supplier, INTERP_PASSES, MAX_RADIUS_TILES);
         this.stack = new com.lodview.render.LayerStack();
         for (com.lodview.core.LayerLayout.Layer planLayer : com.lodview.core.LayerPlan.active()) {
             if (planLayer.cell() == 1) {
@@ -341,7 +341,7 @@ public final class LodRuntime {
         this.filler = layer.filler();
         this.gate = new com.lodview.core.RebuildGate(layer.records());
         final com.lodview.core.LayerLayout.Layer l = layer.layout();
-        this.spec = com.lodview.core.LayerSpec.of(l.index(), l.cell(), l.startBlocks(), l.endBlocks(), 100);
+        this.spec = com.lodview.core.LayerSpec.from(l, 100);
         // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
         RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }

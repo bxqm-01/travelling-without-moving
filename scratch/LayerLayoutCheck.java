@@ -61,8 +61,8 @@ public final class LayerLayoutCheck {
         }
         expect(LayerLayout.byCell(1) != null, "cell 1 declared");
         expect(LayerLayout.byCell(3) == null, "cell 3 not declared");
-        expect(LayerLayout.active().length == 1, "only L2 active now");
-        expect(LayerLayout.active()[0].cell() == 1, "L2 is cell 1");
+        expect(LayerLayout.byCell(1).cell() == 1, "L2 is cell 1");
+        expect(LayerLayout.byCell(1).tileBlocks() == 32, "L2 tile 32 blocks");
         expect(LayerLayout.forRadius(100).cell() == 1, "100 blocks still L2");
         expect(LayerLayout.forRadius(1000).cell() == 2, "1000 blocks L3");
     }
