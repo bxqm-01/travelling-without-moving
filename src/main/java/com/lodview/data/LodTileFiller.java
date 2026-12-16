@@ -58,6 +58,8 @@ public final class LodTileFiller {
     private static final int EMPTY_RETRY_TICKS = 60;
     /** 坏数据/异常的重试间隔：比空数据更保守，避免反复撞同一块坏数据。 */
     private static final int ERROR_RETRY_TICKS = 200;
+    /** 部分填充（有数据但没铺满）的重试间隔：不标 FILLED，长退避等新数据。 */
+    private static final int PARTIAL_RETRY_TICKS = 200;
 
     /** per-tile 记录（与 RebuildGate 共享同一张表）。 */
     private final com.lodview.core.RecordStore records;
@@ -122,6 +124,13 @@ public final class LodTileFiller {
      * @return 实际写入 store 的列数（supplier 命中的 present 列 + 补出来的 INTERP 列）
      */
     public int fillTile(int tx, int tz) {
+        return fillTile(tx, tz, 0);
+    }
+
+    /**
+     * 填一个 tile（带当前 tick，部分填充时据此设长退避）。
+     */
+    public int fillTile(int tx, int tz, int nowTick) {
         final int baseX = tx * tileBlocks;
         final int baseZ = tz * tileBlocks;
         final long tk = key(tx, tz);
@@ -134,7 +143,6 @@ public final class LodTileFiller {
         }
 
         Arrays.fill(states, NONE);
-        final int before = store.columnsWithData(tx, tz);
         int written = 0;
 
         // 第一遍：supplier 有数据的列直接落库，同时在本地数组里留下“谁 present”
@@ -239,13 +247,14 @@ public final class LodTileFiller {
             }
         }
 
-        // 完成判定不能用 written：written 只统计“值发生变化”的列，部分填充也会 >0，
-        // 于是一块只写到一半的 tile 被当成“填过了”，之后再也不重试（外圈永久空洞）。
-        // 规则：铺满 1024 列 → 完成；已有数据但本轮没长出新列 → 静默（等事件或下一轮）；
-        // 一列都没有 → 不标记，交给退避重试。
+        // 完成判定不能用 written：written 只统计“值发生变化”的列，部分填充也会 >0。
+        // 只有真正铺满 1024 列才算完成；部分填充设长退避等新数据；一列都没有交给 fillSome 的退避。
         final int after = store.columnsWithData(tx, tz);
-        if (after >= COLUMNS || (after > 0 && after == before && written == 0)) {
-            records.orFillState(key(tx, tz), FILLED);
+        if (after >= COLUMNS) {
+            records.orFillState(tk, FILLED);
+            records.setRetryAt(tk, 0);
+        } else if (after > 0) {
+            records.setRetryAt(tk, nowTick + PARTIAL_RETRY_TICKS);
         }
         return written;
     }
@@ -306,9 +315,15 @@ public final class LodTileFiller {
                         return produced;
                     }
                     try {
-                        if (fillTile(tx, tz) > 0) {
+                        final int w = fillTile(tx, tz, nowTick);
+                        final int cols = store.columnsWithData(tx, tz);
+                        if (cols >= COLUMNS) {
                             records.orFillState(k, FILLED);
                             records.setRetryAt(k, 0);
+                            produced++;
+                        } else if (cols > 0) {
+                            // 部分填充：不标 FILLED，仍消耗预算（别让它白占扫描循环），长退避后再试。
+                            records.setRetryAt(k, nowTick + PARTIAL_RETRY_TICKS);
                             produced++;
                         } else {
                             // 没数据（region 未写盘 / GEN 还没到）：不标 FILLED，退避后再试。

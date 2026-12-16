@@ -39,6 +39,8 @@ final class OuterLayer {
                 return t;
             });
     private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** worker 抛异常/空网格时只记一次日志。 */
+    private final java.util.Set<Long> buildFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.Queue<BuildResult> results = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** 整层重置时自增；旧结果回来直接丢弃（传送后不把旧地形传上去）。 */
     private int epoch;
@@ -237,7 +239,7 @@ final class OuterLayer {
             final int tz = TileKey.tz(key);
             gate.forget(key);
             layer.filler().forget(tx, tz);
-            layer.filler().fillTile(tx, tz);
+            layer.filler().fillTile(tx, tz, ticks);
         }
     }
 
@@ -339,7 +341,7 @@ final class OuterLayer {
         playerTileZ = ctz;
         drainDirty();
         drainResults();
-        if ((ticks % 20) == 0) {
+        if ((ticks % 20) == 0 && (LodRuntime.debugHud || LodRuntime.reconcileAct())) {
             reconcileStats();
         }
         if ((ticks % REPAIR_PERIOD) == 0) {
@@ -367,7 +369,7 @@ final class OuterLayer {
             // 非 0 说明数据有、但 fillSome 没走到这里（预算/跳过/退避）。
             final int probeTx = ctx + skipTiles;
             final int vBefore = layer.store().version(probeTx, ctz);
-            final int w = layer.filler().fillTile(probeTx, ctz);
+            final int w = layer.filler().fillTile(probeTx, ctz, ticks);
             final int px2 = probeTx * tileBlocks;
             LOG.info("[TWM] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}) written={} ver {}->{} col({},{})={}",
                     qx, pz, ticks, gen, sample, filled(), tiles(),
@@ -421,6 +423,7 @@ final class OuterLayer {
         }
         keys.addAll(gate.builtKeys());
         keys.addAll(gate.failedKeys());
+        keys.addAll(gate.orphanRetryKeys());
         // 1.5.29：同 L2，把 store 里的孤儿 tile 也纳入淘汰（fillState 被清且没建过网格的不会进前三个集合）。
         layer.store().addTileKeys(keys);
         for (Long k : keys) {
@@ -436,6 +439,7 @@ final class OuterLayer {
                 layer.store().removeTile(tx, tz);
                 layer.records().remove(k);
                 backend.dispose(tx, tz);
+                buildFailLogged.remove(k);
             }
         }
     }
@@ -474,7 +478,12 @@ final class OuterLayer {
         final int ep = epoch;
         buildPool.execute(() -> {
             final long bt0 = System.nanoTime();
-            final Mesh mesh = pipeline.build(snap, options(), border);
+            Mesh mesh = null;
+            try {
+                mesh = pipeline.build(snap, options(), border);
+            } catch (Throwable t) {
+                LOG.error("[TWM] l3 mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
+            }
             com.lodview.core.Diag.build(System.nanoTime() - bt0);
             results.add(new BuildResult(key, tx, tz, version, ep, mesh, snap));
         });
@@ -485,15 +494,24 @@ final class OuterLayer {
     private void drainResults() {
         BuildResult r;
         while ((r = results.poll()) != null) {
-            building.remove(r.key());
+            // 先判代次：旧代的运行中 worker 回来时不能动新代的 building。
             if (r.epoch() != epoch) {
                 continue;
             }
+            building.remove(r.key());
             if (layer.store().version(r.tx(), r.tz()) != r.version()) {
                 continue;
             }
             final Mesh mesh = r.mesh();
-            if (mesh == null || mesh.vertexCount() == 0) {
+            if (mesh == null) {
+                scanEmpty++;
+                if (buildFailLogged.add(r.key())) {
+                    LOG.error("[TWM] l3 build({},{}) 失败，该版本不再重试", r.tx(), r.tz());
+                }
+                gate.markFailed(r.key(), r.version());
+                continue;
+            }
+            if (mesh.vertexCount() == 0) {
                 // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
                 scanEmpty++;
                 gate.markFailed(r.key(), r.version());
@@ -530,7 +548,7 @@ final class OuterLayer {
                 final int wx = baseX + lx * c;
                 final int wz = baseZ + lz * c;
                 final ColumnView cur = layer.store().column(wx, wz);
-                if (cur != null && cur.present()) {
+                if (cur != null && cur.state().priority() >= State.GEN.priority()) {
                     continue;
                 }
                 if (layer.store().setColumn(wx, wz, s.heightAt(lx, lz),
@@ -582,6 +600,7 @@ final class OuterLayer {
     void resetAll() {
         epoch++;
         building.clear();
+        buildFailLogged.clear();
         results.clear();
         flush();
         backend.disposeAll();
@@ -604,22 +623,32 @@ final class OuterLayer {
 
     private MeshOptions options() {
         return new MeshOptions(layer.cell(), -0.05f, 24, true,
-                MeshOptions.LightMode.LIGHTMAP, MeshOptions.DEFAULT_LIGHT_BOOST, true);
+                MeshOptions.LightMode.LIGHTMAP, LodRuntime.lightBoost(), true);
     }
 
-    /** 34×34 边界环：主线程先采成数组，pipeline 只读它（与 L2 同口径）。 */
+    /** 34×34 边界环：只采外圈 132 格（pipeline 只会读越界的 nx/nz），内圈填 NONE。 */
     private BorderHeights borders(int tx, int tz) {
         final int cell = layer.cell();
         final int[] ringH = new int[34 * 34];
-        for (int lz = -1; lz <= 32; lz++) {
-            for (int lx = -1; lx <= 32; lx++) {
-                final long wx = ((long) tx * TileSnapshot.SIZE + lx) * cell;
-                final long wz = ((long) tz * TileSnapshot.SIZE + lz) * cell;
-                final ColumnView view = layer.store().column((int) wx, (int) wz);
-                ringH[(lz + 1) * 34 + (lx + 1)] =
-                        view == null || !view.present() || view.state() == State.NONE
-                                ? BorderHeights.NONE : view.height();
-            }
+        java.util.Arrays.fill(ringH, BorderHeights.NONE);
+        final long baseX = (long) tx * TileSnapshot.SIZE;
+        final long baseZ = (long) tz * TileSnapshot.SIZE;
+        for (int i = -1; i <= 32; i++) {
+            final int idx = i + 1;
+            final long wx = (baseX + i) * cell;
+            final long wz = (baseZ + i) * cell;
+            final ColumnView vt = layer.store().column((int) wx, (int) ((baseZ - 1) * cell));
+            ringH[0 * 34 + idx] = vt == null || !vt.present() || vt.state() == State.NONE
+                    ? BorderHeights.NONE : vt.height();
+            final ColumnView vb = layer.store().column((int) wx, (int) ((baseZ + 32) * cell));
+            ringH[33 * 34 + idx] = vb == null || !vb.present() || vb.state() == State.NONE
+                    ? BorderHeights.NONE : vb.height();
+            final ColumnView vl = layer.store().column((int) ((baseX - 1) * cell), (int) wz);
+            ringH[idx * 34 + 0] = vl == null || !vl.present() || vl.state() == State.NONE
+                    ? BorderHeights.NONE : vl.height();
+            final ColumnView vr = layer.store().column((int) ((baseX + 32) * cell), (int) wz);
+            ringH[idx * 34 + 33] = vr == null || !vr.present() || vr.state() == State.NONE
+                    ? BorderHeights.NONE : vr.height();
         }
         return (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
     }

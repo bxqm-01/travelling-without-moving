@@ -52,6 +52,8 @@ public final class LodCacheStore {
     private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
     /** 每个 tile 每个世界只尝试读一次。key 含 cell。 */
     private static final Set<Long> TRIED = ConcurrentHashMap.newKeySet();
+    /** IO 异常计数：前 2 次允许重试，之后保留 TRIED 不再反复读同一个坏文件。 */
+    private static final java.util.Map<Long, Integer> IO_FAILS = new ConcurrentHashMap<>();
     /** 换世界计数：LodRuntime 用它重置“从近到远”的预热游标。 */
     private static final java.util.concurrent.atomic.AtomicInteger EPOCH =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -102,6 +104,7 @@ public final class LodCacheStore {
         EPOCH.incrementAndGet();
         REQUESTED.clear();
         TRIED.clear();
+        IO_FAILS.clear();
         LOADED.clear();
         dir = mc.gameDirectory.toPath().resolve("twm-cache")
                 .resolve(String.format(Locale.ROOT, "%016x", w));
@@ -144,15 +147,21 @@ public final class LodCacheStore {
                 final TileSnapshot snap = LodCache.decode(data, w, cell);
                 if (snap == null) {
                     MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
-                    REQUESTED.remove(k); // 允许以后（文件被重写后）再读一次
-                    TRIED.remove(k);     // TRIED 必须在“失败”时也撤销，否则本会话永久 miss
+                    REQUESTED.remove(k);
+                    // 坏文件保持 TRIED：不再本会话反复解码同一份坏数据；文件被重写时 submitSave 会撤销 TRIED。
                     return;
                 }
                 HITS.incrementAndGet();
+                IO_FAILS.remove(k);
                 LOADED.add(new Entry(cell, snap));
                 REQUESTED.remove(k);
             } catch (IOException | RuntimeException e) {
                 REQUESTED.remove(k);
+                final int fails = IO_FAILS.merge(k, 1, Integer::sum);
+                if (fails < 2) {
+                    // 临时 IO 错误允许再试一次；连续 2 次失败则保留 TRIED，避免每 tick 重撞同一坏文件。
+                    TRIED.remove(k);
+                }
                 LOG.debug("[TWM] 缓存读取失败 (c{}, {},{}): {}", cell, tx, tz, e.toString());
             }
         });
@@ -221,8 +230,10 @@ public final class LodCacheStore {
     }
 
     public static void reset() {
+        EPOCH.incrementAndGet();
         REQUESTED.clear();
         TRIED.clear();
+        IO_FAILS.clear();
         LOADED.clear();
         dir = null;
         world = 0;

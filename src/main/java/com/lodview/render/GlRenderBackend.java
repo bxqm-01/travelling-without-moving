@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.lodview.LodView;
+import com.lodview.core.CompactPlan;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.Mesh;
 import com.lodview.core.RenderBackend;
@@ -461,32 +462,48 @@ public final class GlRenderBackend implements RenderBackend {
         // 不会出现“搬一半覆盖源”的自我重叠问题（跨 buffer 拷贝无重叠语义）。
         final List<Map.Entry<Long, int[]>> alive = new ArrayList<>(ranges.entrySet());
         alive.sort(Comparator.comparingInt(e -> e.getValue()[0]));
-        int cursor = 0;
+        // 先算好新偏移、全部拷贝成功后再一次性提交；中途异常时 ranges 保持旧偏移（旧 vbo 仍在）。
+        final int[] oldOffsets = new int[alive.size()];
+        final int[] vcounts = new int[alive.size()];
+        for (int i = 0; i < alive.size(); i++) {
+            final int[] range = alive.get(i).getValue();
+            oldOffsets[i] = range[0];
+            vcounts[i] = range[1];
+        }
+        final int[] newOffsets = CompactPlan.plan(oldOffsets, vcounts, VERTEX_BYTES);
+        int compacted = 0;
+        for (int vc : vcounts) {
+            compacted += Math.max(0, vc) * VERTEX_BYTES;
+        }
         try {
             GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, oldVbo);
             GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, newVbo);
-            for (Map.Entry<Long, int[]> entry : alive) {
-                final int[] range = entry.getValue();
-                final int bytes = range[1] * VERTEX_BYTES;
+            for (int i = 0; i < alive.size(); i++) {
+                final int bytes = vcounts[i] * VERTEX_BYTES;
                 if (bytes <= 0) {
                     continue;
                 }
                 GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER,
-                        (long) range[0], (long) cursor, bytes);
-                range[0] = cursor;
-                // 紧凑重排后槽容量同步收缩，否则下一块会压到邻居身上。
-                range[2] = range[1];
-                cursor += bytes;
+                        (long) oldOffsets[i], (long) newOffsets[i], bytes);
             }
         } catch (RuntimeException e) {
             GL15.glDeleteBuffers(newVbo);
             bindAttributes();
             throw e;
         }
+        for (int i = 0; i < alive.size(); i++) {
+            final int[] range = alive.get(i).getValue();
+            if (range[1] * VERTEX_BYTES <= 0) {
+                continue;
+            }
+            range[0] = newOffsets[i];
+            // 紧凑重排后槽容量同步收缩，否则下一块会压到邻居身上。
+            range[2] = range[1];
+        }
         vbo = newVbo;
         capacity = target;
-        used = cursor;
-        liveBytes = cursor;
+        used = compacted;
+        liveBytes = compacted;
         if (oldVbo != 0) {
             GL15.glDeleteBuffers(oldVbo);
         }

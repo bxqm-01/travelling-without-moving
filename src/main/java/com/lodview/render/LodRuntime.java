@@ -148,6 +148,10 @@ public final class LodRuntime {
         return new MeshOptions(store.cell(), -0.05f, 24, true,
                 MeshOptions.LightMode.LIGHTMAP, lightBoost, greedyTop);
     }
+    /** 读取当前可调亮度补偿（F6）：外层 options 与 L2 共用同一份，避免硬编码 DEFAULT。 */
+    static int lightBoost() {
+        return lightBoost;
+    }
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend = new GlRenderBackend();
     /** 每 tick 最多提交多少个 tile 去构建（异步后限额按“提交”算，不再卡上传）。 */
@@ -169,13 +173,15 @@ public final class LodRuntime {
             });
     /** 已提交、尚未上传的 tile：防止同一 tile 被重复排队。 */
     private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 硬重置/关闭代次：worker 回来时先比对，旧世界的结果直接丢弃、不动 building。 */
+    private volatile int epoch;
     /** 每 tick 重建的 fill/build/upload 配额（M1-B/C2）。 */
     private WorkBudget budget = new WorkBudget(0, 0, 0L);
     /** worker 构建完成、等客户端线程上传的结果。 */
     private final java.util.Queue<MeshResult> meshResults = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /** 一次 build 的产物；{@code mesh == null} 表示构建抛异常（该版本不再重试）。 */
-    private record MeshResult(long key, int tx, int tz, int version, Mesh mesh) {}
+    private record MeshResult(long key, int tx, int tz, int version, int epoch, Mesh mesh) {}
 
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
@@ -495,6 +501,7 @@ public final class LodRuntime {
      * 是“传送一下大卡”的主要来源；这里整体丢弃后靠磁盘缓存重建，代价是短暂的空画面。
      */
     private void hardReset() {
+        epoch++;
         DIRTY_TILES.clear();
         QUEUED.clear();
         carveSeen.clear();
@@ -518,11 +525,11 @@ public final class LodRuntime {
     public static void shutdown() {
         final LodRuntime rt = instance;
         instance = null;
-        lastLevel = new WeakReference<>(null);
         if (rt == null) {
             return;
         }
         try {
+            rt.epoch++;
             rt.meshPool.shutdownNow();
             rt.building.clear();
             rt.meshResults.clear();
@@ -535,6 +542,7 @@ public final class LodRuntime {
                 rt.stack.disposeAll();
             }
             // v2 打开时旧 LodRenderer 停用，它原本承担的世界切换清理必须由这里补上
+            LodCacheStore.reset();
             RegionSampler.reset();
             LodGenQueue.reset();
         } catch (Throwable t) {
@@ -828,12 +836,12 @@ public final class LodRuntime {
 
         // 0) 对账只统计（C3 第 2 步）：不改任何调度行为，只把差异打到 HUD。
         //    扫描仍照常跑，用它当 oracle；diff 恒 0 才允许下一步接动作。
-        if ((nowTick % 20) == 0) {
+        if ((nowTick % 20) == 0 && (debugHud || RECONCILE_ACT)) {
             reconcileStats(ctx, ctz, radiusTiles, innerTiles);
         }
         // 0b) 需求观测（PLAN-2.0 §11）：每 30s 数一次「半径内没数据」的 tile，
         //     只打日志 + HUD，不改任何调度行为；用于判断「发出去的请求到底有多少是必要的」。
-        if ((nowTick - demandStatTick) >= 600) {
+        if (debugHud && (nowTick - demandStatTick) >= 600) {
             demandStatTick = nowTick;
             demandStats(ctx, ctz, radiusTiles);
         }
@@ -954,24 +962,32 @@ public final class LodRuntime {
                 // 这里按同一口径把快照外那一圈（cell 索引 lx/lz ∈ [-1,32]）从 store 采出来，
                 // 让 v2 的边界墙与旧路径逐顶点一致（少了它每个 tile 边界会留 1 格竖缝）。
                 final int cell = store.cell();
-                // 主线程先把 34×34 的边界环采成纯数组：pipeline.build 之后若挪到 worker，
-                // 也不会再去读非线程安全的 store（审计 R 项）。cell 索引 [-1..32] → 0..33。
+                // 主线程先把 34×34 的边界环采成纯数组（pipeline 只读它）。列采样只发生在
+                // nx/nz 越出 [0,31] 的 132 个外圈格；内圈 1024 格从不读取，填 NONE 即可。
                 final int[] ringH = new int[34 * 34];
+                java.util.Arrays.fill(ringH, BorderHeights.NONE);
                 final long brdT0 = System.nanoTime();
-                for (int lz = -1; lz <= 32; lz++) {
-                    for (int lx = -1; lx <= 32; lx++) {
-                        final long wx = ((long) snap.tx() * TileSnapshot.SIZE + lx) * cell;
-                        final long wz = ((long) snap.tz() * TileSnapshot.SIZE + lz) * cell;
-                        final ColumnView view = store.column((int) wx, (int) wz);
-                        ringH[(lz + 1) * 34 + (lx + 1)] =
-                                view == null || !view.present() ? BorderHeights.NONE : view.height();
-                    }
+                final long baseX = (long) snap.tx() * TileSnapshot.SIZE;
+                final long baseZ = (long) snap.tz() * TileSnapshot.SIZE;
+                for (int i = -1; i <= 32; i++) {
+                    final int idx = i + 1;
+                    final long wx = (baseX + i) * cell;
+                    final long wz = (baseZ + i) * cell;
+                    final ColumnView vt = store.column((int) wx, (int) ((baseZ - 1) * cell));
+                    ringH[0 * 34 + idx] = vt == null || !vt.present() ? BorderHeights.NONE : vt.height();
+                    final ColumnView vb = store.column((int) wx, (int) ((baseZ + 32) * cell));
+                    ringH[33 * 34 + idx] = vb == null || !vb.present() ? BorderHeights.NONE : vb.height();
+                    final ColumnView vl = store.column((int) ((baseX - 1) * cell), (int) wz);
+                    ringH[idx * 34 + 0] = vl == null || !vl.present() ? BorderHeights.NONE : vl.height();
+                    final ColumnView vr = store.column((int) ((baseX + 32) * cell), (int) wz);
+                    ringH[idx * 34 + 33] = vr == null || !vr.present() ? BorderHeights.NONE : vr.height();
                 }
-                com.lodview.core.Diag.borders(System.nanoTime() - brdT0, 34 * 34);
+                com.lodview.core.Diag.borders(System.nanoTime() - brdT0, 132);
                 final BorderHeights borders = (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
                 // 构建交给单线程 worker：快照、环高数组、options 都是不可变输入，
                 // pipeline 只读它们 + 静态常量，所以不需要加锁。
                 final int ver = version;
+                final int ep = epoch;
                 meshPool.execute(() -> {
                     Mesh built = null;
                     final long t0 = System.nanoTime();
@@ -981,7 +997,7 @@ public final class LodRuntime {
                         LOG.error("[TWM] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
                     }
                     com.lodview.core.Diag.build(System.nanoTime() - t0);
-                    meshResults.add(new MeshResult(k, tx, tz, ver, built));
+                    meshResults.add(new MeshResult(k, tx, tz, ver, ep, built));
                 });
                 submitted++;
                 // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
@@ -995,7 +1011,8 @@ public final class LodRuntime {
         }
 
         // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
-        if ((++hudTick % 10) == 0) {
+        final boolean f3open = mc.getDebugOverlay().showDebugScreen();
+        if ((++hudTick % 10) == 0 && (debugHud || f3open)) {
             hudStats = store.stats();
             // 区间增量：采样窗口是 10 tick = 0.5 s，所以要乘 2 才是每秒；乘 5 会把读数放大 2.5 倍。
             final long meshBytes = ColumnPipeline.MESH_BYTES.get();
@@ -1021,9 +1038,10 @@ public final class LodRuntime {
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
         if ((++statsTick % 100) == 0) {
+            final LodStats st = store.stats();
             LOG.info("[TWM] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
-                    store.stats().tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
-                    store.stats().validColumns());
+                    st.tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
+                    st.validColumns());
             rebuiltAcc = 0;
             emptyAcc = 0;
         }
@@ -1052,6 +1070,17 @@ public final class LodRuntime {
         boolean first = true;
         MeshResult r;
         while ((r = meshResults.peek()) != null) {
+            // 代次不符：旧世界/硬重置之前提交的结果直接丢弃，且绝不能动 building（可能已被新构建占用）。
+            if (r.epoch() != epoch) {
+                meshResults.poll();
+                continue;
+            }
+            // 版本校验必须在上传预算之前：过期结果不该扣预算，也不该占用一次上传名额。
+            if (store.version(r.tx(), r.tz()) != r.version()) {
+                meshResults.poll();
+                building.remove(r.key());
+                continue;
+            }
             // 上传限流：队首允许超发一次（单 tile 槽约 347KB，预算不足时永远凑不齐会饿死）。
             if (r.mesh() != null) {
                 final long bytes = r.mesh().data().remaining();
@@ -1069,16 +1098,14 @@ public final class LodRuntime {
                 gate.markFailed(r.key(), r.version());
                 continue;
             }
-            if (store.version(r.tx(), r.tz()) != r.version()) {
-                continue; // 构建期间数据又变了：这份过期，交给新一轮
-            }
             try {
                 backend.upload(r.tx(), r.tz(), mesh);
             } catch (RuntimeException e) {
-                // 不记“已建”，下个 tick 会带着同一版本重试；这里只留痕一次，避免每 tick 刷屏。
+                // 与 L3 同语义：记录失败版本，同版本不再每 tick 重占重建名额；数据变化后才重试。
                 if (uploadFailLogged.add(r.key())) {
-                    LOG.error("[TWM] upload({},{}) 失败，将重试：{}", r.tx(), r.tz(), e.toString());
+                    LOG.error("[TWM] upload({},{}) 失败，该版本不再重试：{}", r.tx(), r.tz(), e.toString());
                 }
+                gate.markFailed(r.key(), r.version());
                 continue;
             }
             gate.markBuilt(r.key(), mesh.version());
@@ -1191,16 +1218,19 @@ public final class LodRuntime {
      * <p>事件/区块到达走 {@link #drainDirtyTiles()}，定期复检走 {@link #refreshNearest(int,int,int)}，
      * 两者都只调这里，避免“两套重读逻辑各改一半”。
      */
-    private void reloadTile(int tx, int tz) {
+    private boolean reloadTile(int tx, int tz) {
         final long k = MapLodStore.key(tx, tz);
         final int before = store.version(tx, tz);
         filler.forget(tx, tz);
-        filler.fillTile(tx, tz);
+        filler.fillTile(tx, tz, nowTick);
         // 只有数据真的变了才作废“已建”记忆。否则每 5 tick 的复检会把同一份几何
         // 无条件重建一次（每次 build 都新分配顶点缓冲），静止不动也会持续吃内存。
         if (store.version(tx, tz) != before) {
             gate.forget(k);
+            markNeighborTiles(tx, tz);
+            return true;
         }
+        return false;
     }
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
@@ -1281,7 +1311,6 @@ public final class LodRuntime {
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
                     reloadTile(tx, tz);
-                    markNeighborTiles(tx, tz);
                     done++;
                 }
             }
@@ -1315,6 +1344,7 @@ public final class LodRuntime {
         tracked.addAll(filler.trackedTiles());
         tracked.addAll(gate.builtKeys());
         tracked.addAll(gate.failedKeys());
+        tracked.addAll(gate.orphanRetryKeys());
         // 1.5.29：store 里可能存在“fillState 已被清、从没建过网格”的孤儿 tile
         // （reloadTile 先 forget 再部分填充时不会重新标 FILLED），只按追踪集合淘汰永远删不掉。
         store.addTileKeys(tracked);
@@ -1501,8 +1531,8 @@ public final class LodRuntime {
                     final int wz = baseZ + lz * cell;
                     // 只填“还没有数据”的列。缓存是上一局的 GEN，同优先级；
                     // 若直接覆盖，会把本局刚抽到的新 GEN 顶回旧地形。
-                    final var cur = store.column(wx, wz);
-                    if (cur != null && cur.present()) {
+                    final ColumnView cur = store.column(wx, wz);
+                    if (cur != null && cur.state().priority() >= State.GEN.priority()) {
                         continue;
                     }
                     store.setColumn(wx, wz, s.heightAt(lx, lz),

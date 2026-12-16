@@ -85,6 +85,11 @@ public final class RebuildGate {
         return records.failedKeys();
     }
 
+    /** 只有 retryAt 的孤儿记录键（淘汰时并集，防止只增不减）。 */
+    public Set<Long> orphanRetryKeys() {
+        return records.orphanRetryKeys();
+    }
+
     /** 诊断用：排查“卡在失败态”时看这里。零运行成本，勿当死代码删除。 */
     public int builtCount() {
         return records.builtCount();

@@ -175,6 +175,22 @@ public final class RecordStore {
         return out;
     }
 
+    /**
+     * 孤儿退避键：只有 retryAt、没有任何版本/填充记忆的记录。
+     * <p>fillSome 对“没数据”的 tile 会 setRetryAt，这会新建一条记录；它不在 trackedFill /
+     * built / failed 任何并集里，只增不减。淘汰时并入这些键，让记录随半径真正回收。
+     */
+    public Set<Long> orphanRetryKeys() {
+        final Set<Long> out = new HashSet<>();
+        for (Map.Entry<Long, LodRecord> e : records.entrySet()) {
+            final LodRecord r = e.getValue();
+            if (r.fillState == 0 && r.builtVersion < 0 && r.failedVersion < 0 && r.retryAt != 0) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
     public int size() {
         return records.size();
     }

@@ -298,6 +298,47 @@ public final class FillerCheck {
         final int nullWritten = new LodTileFiller(nullStore, (x, z) -> null).fillTile(0, 0);
         require(nullWritten == 0, "supplier 返回 null 应按 NONE 处理");
 
+        // ------------------------------------------------------------ 7. T3 部分填充
+        section("7. T3 部分填充：不满 1024 不标 FILLED，设长退避");
+        final MapLodStore partStore = new MapLodStore();
+        final LodTileFiller partFiller = new LodTileFiller(partStore,
+                (x, z) -> (x == 0 && z == 0) ? new ColumnView(FLOOR_H, FLOOR_RGB,
+                        ColumnView.DEFAULT_LIGHT, REGION) : ColumnView.NONE);
+        final int partWritten = partFiller.fillTile(0, 0, 50);
+        require(partWritten == 1, "只写 1 列，实际 " + partWritten);
+        require(partStore.columnsWithData(0, 0) == 1, "部分填充应只有 1 列");
+        require(!partFiller.isFilled(0, 0), "部分填充不应标 FILLED");
+        require(partFiller.retryAt(0, 0) == 250, "部分填充应退避 nowTick+200，实际 " + partFiller.retryAt(0, 0));
+
+        final MapLodStore fullStore = new MapLodStore();
+        final boolean[] expanded = {false};
+        final LodTileFiller fullFiller = new LodTileFiller(fullStore,
+                (x, z) -> (expanded[0] || (x == 0 && z == 0))
+                        ? new ColumnView(FLOOR_H, FLOOR_RGB, ColumnView.DEFAULT_LIGHT, REGION)
+                        : ColumnView.NONE);
+        require(fullFiller.fillTile(0, 0, 0) == 1, "扩满前 1 列");
+        require(!fullFiller.isFilled(0, 0), "扩满前不应 FILLED");
+        expanded[0] = true;
+        require(fullFiller.fillTile(0, 0, 0) == 1023, "扩满后补 1023 列");
+        require(fullFiller.isFilled(0, 0), "铺满 1024 才标 FILLED");
+        require(fullFiller.retryAt(0, 0) == 0, "铺满后清退避");
+
+        // fillSome：部分填充仍计 produced，但退避后重试；满 1024 才 FILLED
+        final MapLodStore partSomeStore = new MapLodStore();
+        final LodTileFiller someFiller = new LodTileFiller(partSomeStore,
+                (x, z) -> (expanded[0] || (x == 0 && z == 0))
+                        ? new ColumnView(FLOOR_H, FLOOR_RGB, ColumnView.DEFAULT_LIGHT, REGION)
+                        : ColumnView.NONE);
+        expanded[0] = false;
+        require(someFiller.fillSome(0, 0, 0, 1, 0, 100) == 1, "部分填充应计 produced=1");
+        require(!someFiller.isFilled(0, 0), "fillSome 部分填充不应 FILLED");
+        require(someFiller.retryAt(0, 0) == 300, "fillSome 部分填充应退避 300，实际 " + someFiller.retryAt(0, 0));
+        require(someFiller.fillSome(0, 0, 0, 1, 0, 150) == 0, "退避中不应重试");
+        expanded[0] = true;
+        require(someFiller.fillSome(0, 0, 0, 1, 0, 301) == 1, "到期后应重试并铺满");
+        require(someFiller.isFilled(0, 0), "满 1024 应标 FILLED");
+        require(someFiller.retryAt(0, 0) == 0, "满 1024 后清退避");
+
         // ------------------------------------------------------------ 汇总
         System.out.println();
         System.out.println("=== interpPasses 权衡（4×4 洞，单 tile 1024 列） ===");

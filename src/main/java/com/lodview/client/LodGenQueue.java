@@ -114,6 +114,8 @@ public final class LodGenQueue {
     private static int lastPcx = Integer.MIN_VALUE;
     private static int lastPcz = Integer.MIN_VALUE;
     private static ServerLevel lastLevel;
+    /** 完成回调只置位、由服务器线程在 tick 开头排序：避免跨线程改 ArrayList（并发 CME/错乱）。 */
+    private static volatile boolean sortNeeded;
 
     private LodGenQueue() {}
 
@@ -141,6 +143,10 @@ public final class LodGenQueue {
         }
 
         ChunkPos center = player.chunkPosition();
+        if (sortNeeded) {
+            sortNeeded = false;
+            sort(center);
+        }
         if (Math.abs(center.x - lastPcx) > 8 || Math.abs(center.z - lastPcz) > 8) {
             lastPcx = center.x;
             lastPcz = center.z;
@@ -199,7 +205,7 @@ public final class LodGenQueue {
                 loadsSinceSort++;
                 if (loadsSinceSort >= SORT_EVERY) {
                     loadsSinceSort = 0;
-                    sort(new ChunkPos(lastPcx, lastPcz));
+                    sortNeeded = true;
                 }
             });
             issued++;
@@ -352,21 +358,23 @@ public final class LodGenQueue {
     private static void refill(ChunkPos center) {
         lastCenterX = center.x;
         lastCenterZ = center.z;
+        final int skip = skipChunks();
         // 两条带各自枚举、各自限额：此前共用一个 8192 的额度且从 ring 0 起扫，
         // rd=12 时环 12..47 就有 8k+ 个待办，外带（L3）一个都进不来 —— L2/L3 永远不同步的根因。
-        refillBand(center, 0, OUTER_BAND_BONUS_FROM - 1, PENDING, REFILL_CAP_INNER);
-        final int outer0 = Math.max(OUTER_BAND_BONUS_FROM, skipChunks());
+        refillBand(center, 0, OUTER_BAND_BONUS_FROM - 1, PENDING, REFILL_CAP_INNER, skip);
+        final int outer0 = Math.max(OUTER_BAND_BONUS_FROM, skip);
         final int outer1 = Math.max(outer0 - 1, RADIUS_CHUNKS);
-        refillBand(center, outer0, outer1, OUTER, REFILL_CAP_OUTER);
+        refillBand(center, outer0, outer1, OUTER, REFILL_CAP_OUTER, skip);
     }
 
     private static void refillBand(ChunkPos center, int ring0, int ring1,
-                                   java.util.List<ChunkPos> dest, int cap) {
+                                   java.util.List<ChunkPos> dest, int cap, int skip) {
         if (ring1 < ring0 || dest.size() >= cap) {
             return;
         }
+        final int startRing = Math.max(ring0, skip);
         int added = 0;
-        for (int ring = ring0; ring <= ring1 && added < cap; ring++) {
+        for (int ring = startRing; ring <= ring1 && added < cap; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
                 for (int dx = -ring; dx <= ring; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
@@ -374,10 +382,6 @@ public final class LodGenQueue {
                     }
                     int cx = center.x + dx;
                     int cz = center.z + dz;
-                    // 视距内由原版负责：这里不排队，否则前几分钟全花在“已经加载过”的区块上。
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) < skipChunks()) {
-                        continue;
-                    }
                     final long key = ChunkPos.asLong(cx, cz);
                     final int desired = ring <= 24 ? 1 : (ring <= 64 ? 2 : 8);
                     if (!SEEN.add(key)) {
@@ -385,7 +389,8 @@ public final class LodGenQueue {
                         Integer old = STEP.get(key);
                         if (old != null && old > desired) {
                             dropChunkData(cx, cz);
-                            STEP.remove(key);
+                            // 重抽目标步长先写回：否则失败后 STEP 缺项，refill 不会再把它当成“该更细”。
+                            STEP.put(key, desired);
                             dest.add(new ChunkPos(cx, cz));
                             if (++added >= cap) {
                                 return;
@@ -416,15 +421,40 @@ public final class LodGenQueue {
         }
     }
 
-    /** 按到玩家的距离排序，队首最近。 */
+    /** 按到玩家的距离排序，队首最近。权重一次算完（yaw/三角函数不参与比较），稳定排序保持原顺序。 */
     private static void sort(ChunkPos center) {
-        if (PENDING.size() < 2) {
+        final float yaw = viewYaw;
+        final boolean hasYaw = !Float.isNaN(yaw);
+        final double fx = hasYaw ? -Math.sin(Math.toRadians(yaw)) : 0.0;
+        final double fz = hasYaw ? Math.cos(Math.toRadians(yaw)) : 0.0;
+        sortBand(PENDING, center.x, center.z, hasYaw, fx, fz);
+        sortBand(OUTER, center.x, center.z, hasYaw, fx, fz);
+    }
+
+    private static final class WPos {
+        final ChunkPos pos;
+        final long w;
+
+        WPos(ChunkPos pos, long w) {
+            this.pos = pos;
+            this.w = w;
+        }
+    }
+
+    private static void sortBand(java.util.List<ChunkPos> list, int cx, int cz,
+                                 boolean hasYaw, double fx, double fz) {
+        final int n = list.size();
+        if (n < 2) {
             return;
         }
-        final int cx = center.x;
-        final int cz = center.z;
-        PENDING.sort((a, b) -> Long.compare(weight(a, cx, cz), weight(b, cx, cz)));
-        OUTER.sort((a, b) -> Long.compare(weight(a, cx, cz), weight(b, cx, cz)));
+        final ArrayList<WPos> tmp = new ArrayList<>(n);
+        for (ChunkPos p : list) {
+            tmp.add(new WPos(p, weight(p, cx, cz, hasYaw, fx, fz)));
+        }
+        tmp.sort((a, b) -> Long.compare(a.w, b.w));
+        for (int i = 0; i < n; i++) {
+            list.set(i, tmp.get(i).pos);
+        }
     }
 
     /**
@@ -432,7 +462,7 @@ public final class LodGenQueue {
      * 让它和中环交错出队。否则内环几千个区块会把外环饿到几分钟后都轮不到，
      * 表现为"L3 随机、极慢地偶尔冒一块"。
      */
-    private static long weight(ChunkPos p, int cx, int cz) {
+    private static long weight(ChunkPos p, int cx, int cz, boolean hasYaw, double fx, double fz) {
         long dx = p.x - cx;
         long dz = p.z - cz;
         long d2 = dx * dx + dz * dz;
@@ -448,10 +478,7 @@ public final class LodGenQueue {
         }
         // 扇区优先：正前 ±45° 先补（×0.6），背后后补（×1.25）。原地转头也是需求变化，
         // 由 LodRuntime 每 tick 把 yaw 传进来；16 扇区量化留给调用方做滞回。
-        final float yaw = viewYaw;
-        if (!Float.isNaN(yaw) && d2 > 0) {
-            final double fx = -Math.sin(Math.toRadians(yaw));
-            final double fz = Math.cos(Math.toRadians(yaw));
+        if (hasYaw && d2 > 0) {
             final double inv = 1.0 / Math.sqrt((double) d2);
             final double cos = (dx * fx + dz * fz) * inv;
             if (cos > 0.7071) {
@@ -617,6 +644,7 @@ public final class LodGenQueue {
         done = 0;
         failed = 0;
         loadsSinceSort = 0;
+        sortNeeded = false;
         lastRequest = 0L;
         lastPcx = Integer.MIN_VALUE;
         lastPcz = Integer.MIN_VALUE;
