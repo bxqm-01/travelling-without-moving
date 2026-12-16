@@ -184,7 +184,11 @@ public final class LodRuntime {
     private final java.util.Queue<MeshResult> meshResults = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /** 一次 build 的产物；{@code mesh == null} 表示构建抛异常（该版本不再重试）。 */
-    private record MeshResult(long key, int tx, int tz, int version, int epoch, Mesh mesh) {}
+    /**
+     * 构建结果：携带构建时用的同一份 {@code snap}，落盘时直接编码它，
+     * 不再上传后再向 store 索取一次新快照（U7：少一次 8KB 深拷贝，且磁盘内容与网格同版本）。
+     */
+    private record MeshResult(long key, int tx, int tz, int version, int epoch, Mesh mesh, TileSnapshot snap) {}
 
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
@@ -986,7 +990,7 @@ public final class LodRuntime {
                         LOG.error("[TWM] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
                     }
                     com.lodview.core.Diag.build(System.nanoTime() - t0);
-                    meshResults.add(new MeshResult(k, tx, tz, ver, ep, built));
+                    meshResults.add(new MeshResult(k, tx, tz, ver, ep, built, snap));
                 });
                 submitted++;
                 // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
@@ -1102,9 +1106,8 @@ public final class LodRuntime {
             if (mesh.vertexCount() > 0) {
                 rebuiltAcc++;
                 if (savesThisTick < 4) {
-                    final TileSnapshot done = store.snapshot(r.tx(), r.tz());
-                    if (done != null) {
-                        LodCacheStore.submitSave(store.cell(), done);
+                    if (r.snap() != null) {
+                        LodCacheStore.submitSave(store.cell(), r.snap());
                         savesThisTick++;
                     }
                 }

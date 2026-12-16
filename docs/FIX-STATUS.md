@@ -320,3 +320,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - `HudPanel.fit` 增加 `widthOut` 输出，`draw` 复用该宽度，去掉原来 `fit` 之后又调 `font.width` 的重复测量。
 - VertDump/VertDumpL3 逐位不变；`build.ps1 -Check` ALL CHECKS PASS。
 - 部署：`travelling_without_moving-1.5.37-beta.jar`，回滚点 1.5.36。
+## 1.5.38 — 批次 2 U7：构建与落盘共用快照、缓存编码移出客户端线程
+
+- `LodRuntime.MeshResult` 携带构建时的 `TileSnapshot`；上传成功后直接编码该快照写盘，去掉原来再向 store 索取一次 `snapshot()` 的 8KB 深拷贝（降低主线程分配，且磁盘内容与本次网格版本一致）。
+- `LodCacheStore.submitSave` 把 `LodCache.encode` 挪进 IO 线程；提交时记录 world 与 epoch，换世界后迟到的写盘任务直接丢弃。
+- VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
+- 部署：`travelling_without_moving-1.5.38-beta.jar`，回滚点 1.5.37。

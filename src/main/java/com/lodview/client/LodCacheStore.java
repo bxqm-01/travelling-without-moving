@@ -196,12 +196,17 @@ public final class LodCacheStore {
         if (d == null || snap == null) {
             return;
         }
-        final byte[] data = LodCache.encode(world, cell, snap);
-        if (data == null) {
-            return;
-        }
+        final long w = world;
+        final int ep = EPOCH.get();
         IO.execute(() -> {
+            if (ep != EPOCH.get()) {
+                return; // 换世界后迟到任务作废
+            }
             try {
+                final byte[] data = LodCache.encode(w, cell, snap);
+                if (data == null) {
+                    return;
+                }
                 final Path f = d.resolve(file(cell, snap.tx(), snap.tz()));
                 Files.write(f, data);
                 SAVES.incrementAndGet();
