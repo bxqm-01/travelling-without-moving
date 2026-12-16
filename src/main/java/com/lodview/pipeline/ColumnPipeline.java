@@ -2,6 +2,7 @@ package com.lodview.pipeline;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.lodview.core.Mesh;
@@ -95,6 +96,19 @@ public final class ColumnPipeline implements MeshBuilder {
     private static final float[] FACE_SHADE = {0.8f, 0.8f, 0.6f, 0.6f};
     private static final int[] DIR_X = {0, 0, -1, 1};
     private static final int[] DIR_Z = {-1, 1, 0, 0};
+
+    /**
+     * 贪心路径的线程本地暂存（U4）：alphas / used / rect 每次 build 复用，避免每 tick
+     * 每个 tile 分配三块小数组与每矩形一个 int[4]。同一线程可重入调用（build 内不再调 build）。
+     */
+    private static final ThreadLocal<GreedyScratch> GREEDY_SCRATCH =
+            ThreadLocal.withInitial(GreedyScratch::new);
+
+    private static final class GreedyScratch {
+        final int[] alphas = new int[SIZE * SIZE];
+        final boolean[] used = new boolean[SIZE * SIZE];
+        final int[] rect = new int[4];
+    }
 
     @Override
     public Mesh build(TileSnapshot snapshot, MeshOptions options) {
@@ -281,21 +295,24 @@ public final class ColumnPipeline implements MeshBuilder {
         final int skirt = Math.max(0, options.skirtDepth());
         final boolean walls = options.walls();
 
-        final int[] alphas = new int[SIZE * SIZE];
+        final GreedyScratch scratch = GREEDY_SCRATCH.get();
+        final int[] alphas = scratch.alphas;
+        final boolean[] used = scratch.used;
+        final int[] rect = scratch.rect;
         for (int i = 0; i < alphas.length; i++) {
             alphas[i] = states[i] == NONE ? 0xFF : alphaOf(lights, i, lightmap);
         }
 
         // 第一遍：数（矩形 + 墙）。
         int quads = 0;
-        boolean[] used = new boolean[SIZE * SIZE];
+        Arrays.fill(used, false);
         for (int lz = 0; lz < SIZE; lz++) {
             for (int lx = 0; lx < SIZE; lx++) {
                 int idx = lz * SIZE + lx;
                 if (states[idx] == NONE || used[idx]) {
                     continue;
                 }
-                int[] rect = greedyRect(states, heights, colors, alphas, used, lx, lz);
+                greedyRect(states, heights, colors, alphas, used, lx, lz, rect);
                 quads++;
                 GREEDY_RECTS.incrementAndGet();
                 GREEDY_CELLS.addAndGet((long) rect[2] * rect[3]);
@@ -324,14 +341,14 @@ public final class ColumnPipeline implements MeshBuilder {
                 .order(ByteOrder.nativeOrder());
 
         // 第二遍：写。矩形先于墙，和逐列版保持同样的“顶面在前”顺序。
-        used = new boolean[SIZE * SIZE];
+        Arrays.fill(used, false);
         for (int lz = 0; lz < SIZE; lz++) {
             for (int lx = 0; lx < SIZE; lx++) {
                 int idx = lz * SIZE + lx;
                 if (states[idx] == NONE || used[idx]) {
                     continue;
                 }
-                int[] rect = greedyRect(states, heights, colors, alphas, used, lx, lz);
+                greedyRect(states, heights, colors, alphas, used, lx, lz, rect);
                 int w = rect[2];
                 int depth = rect[3];
                 float x0 = (float) (((long) snapshot.tx() * SIZE + lx) * cell);
@@ -414,8 +431,8 @@ public final class ColumnPipeline implements MeshBuilder {
     }
 
     /** 从 (lx,lz) 起按“同高/同色/同光”贪心扩张，返回 {lx, lz, 宽, 深}，并在 used 里标记占用。 */
-    private static int[] greedyRect(byte[] states, short[] heights, int[] colors, int[] alphas,
-                                    boolean[] used, int lx, int lz) {
+    private static void greedyRect(byte[] states, short[] heights, int[] colors, int[] alphas,
+                                   boolean[] used, int lx, int lz, int[] out) {
         int idx = lz * SIZE + lx;
         int h = heights[idx];
         int rgb = colors[idx] & 0x00FFFFFF;
@@ -449,7 +466,10 @@ public final class ColumnPipeline implements MeshBuilder {
                 used[(lz + zz) * SIZE + lx + xx] = true;
             }
         }
-        return new int[]{lx, lz, w, depth};
+        out[0] = lx;
+        out[1] = lz;
+        out[2] = w;
+        out[3] = depth;
     }
 
     /** 与逐列路径同一口径的顶点 alpha（packed light）。 */

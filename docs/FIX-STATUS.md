@@ -303,3 +303,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 新增 `scratch/StoreBulkCheck`：批量与逐列逐列对拍、等级守卫、NONE 跳过、version/columnsWithData 一致、全 NONE 不建 tile。
 - 门禁：VertDump/VertDumpL3 哈希不变；`build.ps1 -Check` ALL CHECKS PASS（24 项）。
 - 部署：`travelling_without_moving-1.5.34-beta.jar`（148106 B），回滚点 1.5.33。
+## 1.5.35 — 批次 2 U4：贪心网格缓冲复用
+
+- `ColumnPipeline` 新增 `ThreadLocal<GreedyScratch>`（alphas int[1024]、used boolean[1024]、rect int[4]），每线程复用，build 内不再分配三块数组与每矩形 int[4]；`greedyRect` 改为写入 out 数组；两遍扫描前 `Arrays.fill(used,false)`。
+- 门禁：VertDump `17346/ec205625…`、VertDumpL3 `17382/adac36a6…` 不变；GreedyCheck PASS（flat 1024x、cell2 4096、terrain 1814→1109）；`build.ps1 -Check` ALL CHECKS PASS。
+- 部署：`travelling_without_moving-1.5.35-beta.jar`，回滚点 1.5.34。
