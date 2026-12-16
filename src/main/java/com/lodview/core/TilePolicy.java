@@ -77,4 +77,21 @@ public final class TilePolicy {
     public static boolean withinInner(int tx, int tz, int ctx, int ctz, int innerTiles) {
         return withinInner(tx - ctx, tz - ctz, innerTiles);
     }
+
+    /**
+     * L2 脏队列/缓存回灌是否值得处理这个 tile。
+     *
+     * <p>GEN 生成区块到 64–72 区块远、region 读取到 2048 格（L4），这些回调都会通知 L2；
+     * 以前 {@code chunkLoaded} 无条件入队、{@code drainDirtyTiles} 无范围过滤，把远处
+     * tile 也写进 L2 store。U1 的增量淘汰只枚举"移动穿过的边界环"，抓不到事后在半径外
+     * 写入的 tile ⇒ L2 store 的 tile 数无限增长（1.5.40 实测 rd=32 涨到 12969）。
+     * 这里统一过滤：半径 +2 以内、且没被原版完全覆盖才值得重读/回灌。
+     */
+    public static boolean l2DirtyRelevant(int tx, int tz, int ctx, int ctz, int radiusTiles,
+                                          int innerTiles, int tileBlocks, long px, long pz) {
+        if (Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz)) > radiusTiles + 2) {
+            return false;
+        }
+        return !coveredByVanillaFully(tx, tz, tileBlocks, innerTiles, px, pz);
+    }
 }

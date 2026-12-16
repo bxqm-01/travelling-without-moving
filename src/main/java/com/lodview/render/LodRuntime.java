@@ -205,8 +205,8 @@ public final class LodRuntime {
     private int scanCtx = Integer.MIN_VALUE;
     private int scanCtz = Integer.MIN_VALUE;
     private int scanRadius = -1;
-    private int lastCtx = Integer.MIN_VALUE;
-    private int lastCtz = Integer.MIN_VALUE;
+    private volatile int lastCtx = Integer.MIN_VALUE;
+    private volatile int lastCtz = Integer.MIN_VALUE;
     /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
     private volatile LodStats hudStats;
     /** F3 面板文本缓存：2 Hz 刷新，onRenderGui 每帧只 draw；不缓存时每帧都要全表 stats + 拼 8 行字符串。 */
@@ -253,7 +253,7 @@ public final class LodRuntime {
     private double occStatZ;
     private int missAcc;
     private long centerTile;
-    private int radiusTiles;
+    private volatile int radiusTiles;
     private int refreshCounter;
     /** refreshNearest 的环游标：每轮换一圈，避免只复检最内圈。 */
     private int refreshRing;
@@ -930,8 +930,8 @@ public final class LodRuntime {
         drainMeshResults();
         // 0b) 磁盘缓存：换世界换目录；读回的 tile 按 GEN 灌进 store（真值仍可覆盖）
         LodCacheStore.ensureWorld(mc);
-        applyCacheLoads();
-        preheatCache();
+        applyCacheLoads(ctx, ctz, radiusTiles, innerTiles, px, pz);
+        preheatCache(px, pz, innerTiles);
 
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
@@ -947,7 +947,7 @@ public final class LodRuntime {
         if ((++refreshCounter % 5) == 0) {
             refreshNearest(ctx, ctz, 4);
         }
-        drainDirtyTiles();
+        drainDirtyTiles(ctx, ctz, radiusTiles, innerTiles, px, pz);
 
         // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
         int submitted = 0;
@@ -991,12 +991,10 @@ public final class LodRuntime {
                         if (nowTick - since < CARVE_GRACE_TICKS) {
                             continue;
                         }
-                        if (gate.hasBuilt(k)) {
+                        if (gate.hasBuilt(k) || store.version(tx, tz) >= 0) {
                             com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
                         }
                         carveSeen.remove(k);
-                        // 没有数据：先看上次退出留下的磁盘缓存（读回按 GEN 提交，盖不过真值）
-                        LodCacheStore.requestLoad(store.cell(), tx, tz);
                         continue;
                     }
                     carveSeen.remove(k);
@@ -1222,11 +1220,21 @@ public final class LodRuntime {
 
     /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
     public static void chunkLoaded(int cx, int cz) {
-        enqueueTile(MapLodStore.key(Math.floorDiv(cx, 2), Math.floorDiv(cz, 2)));
         // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
         // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
         final LodRuntime rt = instance;
         if (rt != null) {
+            final int tb = rt.store.tileBlocks();
+            final int tx = Math.floorDiv(cx * 16, tb);
+            final int tz = Math.floorDiv(cz * 16, tb);
+            final int lctx = rt.lastCtx;
+            final int lctz = rt.lastCtz;
+            // 只在 L2 自身范围内入队：GEN/region 会为远处（L3/L4）区块回调这里，
+            // 不过滤会把远处 tile 写进 L2 store（1.5.40 实测 tiles 从 533 涨到 13404）。
+            if (lctx == Integer.MIN_VALUE
+                    || !com.lodview.core.TileEvictor.outside(tx, tz, lctx, lctz, rt.radiusTiles + 2)) {
+                enqueueTile(MapLodStore.key(tx, tz));
+            }
             // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
             rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
         }
@@ -1303,7 +1311,8 @@ public final class LodRuntime {
     }
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
-    private void drainDirtyTiles() {
+    private void drainDirtyTiles(int ctx, int ctz, int radius, int inner, int px, int pz) {
+        final int tb = store.tileBlocks();
         for (int n = 0; n < spec.budget(DRAIN_BUDGET_TILES); n++) {
             final Long k = DIRTY_TILES.poll();
             if (k == null) {
@@ -1312,6 +1321,9 @@ public final class LodRuntime {
             QUEUED.remove(k);
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
+            if (!com.lodview.core.TilePolicy.l2DirtyRelevant(tx, tz, ctx, ctz, radius, inner, tb, px, pz)) {
+                continue;
+            }
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
@@ -1610,12 +1622,18 @@ public final class LodRuntime {
         return String.format(java.util.Locale.ROOT, "%.1f", total / 1048576.0);
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
-    private void applyCacheLoads() {
+    private void applyCacheLoads(int ctx, int ctz, int radius, int inner, int px, int pz) {
         for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(4)) {
             final TileSnapshot s = e.snap();
             if (e.cell() != store.cell()) {
                 // 别的层的缓存：交回它自己的层，绝不写进 L2 的 store（tile 尺寸不同）
                 stack.applyCache(e.cell(), s);
+                continue;
+            }
+            final int tb0 = store.tileBlocks();
+            if (!com.lodview.core.TilePolicy.l2DirtyRelevant(s.tx(), s.tz(), ctx, ctz, radius, inner, tb0, px, pz)) {
+                // 越界/内圈缓存不写：释放已读标记，避免占着 TRIED 又被反复请求。
+                LodCacheStore.release(e.cell(), s.tx(), s.tz());
                 continue;
             }
             final int cell = store.cell();
@@ -1650,7 +1668,7 @@ public final class LodRuntime {
         }
     }
     /** 每 tick 从内到外请求一小批缓存，保证“近处先成形”。 */
-    private void preheatCache() {
+    private void preheatCache(int px, int pz, int innerTiles) {
         final int epoch = LodCacheStore.epoch();
         if (epoch == 0) {
             return;
@@ -1677,7 +1695,12 @@ public final class LodRuntime {
         final int[] p = new int[2];
         int budget = 12;
         while (budget > 0 && preheat.next(p)) {
-            LodCacheStore.requestLoad(store.cell(), ctx + p[0], ctz + p[1]);
+            final int tx = ctx + p[0];
+            final int tz = ctz + p[1];
+            if (com.lodview.core.TilePolicy.coveredByVanillaFully(tx, tz, store.tileBlocks(), innerTiles, px, pz)) {
+                continue;
+            }
+            LodCacheStore.requestLoad(store.cell(), tx, tz);
             budget--;
         }
     }
