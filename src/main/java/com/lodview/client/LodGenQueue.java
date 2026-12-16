@@ -71,8 +71,13 @@ public final class LodGenQueue {
     /** 每个区块上次抽数的步长（1/2/8）：玩家走近后据此重抽，避免 8 格旧值留在近景。 */
     private static final Map<Long, Integer> STEP = new ConcurrentHashMap<>();
     private static final AtomicInteger INFLIGHT = new AtomicInteger();
+    /** 代次：换世界/维度时递增；旧代次的 future 回调只释放票据，绝不改新世界的计数/队列/表格。 */
+    private static final java.util.concurrent.atomic.AtomicLong EPOCH =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** READY 必须带来源 ServerLevel：换世界后旧票据也要还给它当时那一层。 */
+    private record Ready(ChunkPos pos, ServerLevel level, long epoch) {}
     /** 生成完成、但还没在主线程读过的区块；下个 tick 由服务器线程统一取数据。 */
-    private static final java.util.concurrent.ConcurrentLinkedQueue<ChunkPos> READY =
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Ready> READY =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static long dropped;
     private static long fast;
@@ -189,18 +194,27 @@ public final class LodGenQueue {
             }
             final ChunkPos target = pos;
             final ServerLevel genLevel = level;
+            final long ep = EPOCH.get();
             CompletableFuture<ChunkResult<ChunkAccess>> future =
                     cache.getChunkFuture(target.x, target.z, ChunkStatus.FULL, true);
             INFLIGHT.incrementAndGet();
             future.whenComplete((result, error) -> {
-                INFLIGHT.decrementAndGet();
+                // 旧代次的回调：计数与票据都只属于当时的队列/层，不能污染新世界。
+                if (ep == EPOCH.get()) {
+                    INFLIGHT.decrementAndGet();
+                }
                 if (error != null || result == null) {
-                    failed++;
+                    if (ep == EPOCH.get()) {
+                        failed++;
+                    }
                     // 失败也要摘票：getChunkFuture 会挂一个 UNKNOWN 票（level 33），不摘就永久留在内存里。
                     releaseTicket(genLevel, target);
                     return;
                 }
-                READY.add(target);
+                READY.add(new Ready(target, genLevel, ep));
+                if (ep != EPOCH.get()) {
+                    return;
+                }
                 done++;
                 loadsSinceSort++;
                 if (loadsSinceSort >= SORT_EVERY) {
@@ -215,11 +229,16 @@ public final class LodGenQueue {
     /** 在服务器线程统一消费 READY：此时区块一定已挂到 chunk map，getChunkNow 才可靠。 */
     private static void drainReady(ServerLevel level) {
         for (int i = 0; i < 32; i++) {
-            ChunkPos pos = READY.poll();
-            if (pos == null) {
+            Ready r = READY.poll();
+            if (r == null) {
                 return;
             }
+            final ChunkPos pos = r.pos();
             try {
+                if (r.epoch() != EPOCH.get()) {
+                    // 旧世界完成的结果：只还票，不抽数据、不改 SEEN。
+                    continue;
+                }
                 LevelChunk lc = level.getChunkSource().getChunkNow(pos.x, pos.z);
                 if (lc == null || lc instanceof net.minecraft.world.level.chunk.EmptyLevelChunk) {
                     dropped++;
@@ -232,7 +251,7 @@ public final class LodGenQueue {
                 failed++;
             } finally {
                 // 抽完立刻摘票：否则区块会以 level 33 常驻内存（1.2.51 那次堆 OOM 的真因）。
-                releaseTicket(level, pos);
+                releaseTicket(r.level(), pos);
             }
         }
     }
@@ -626,6 +645,13 @@ public final class LodGenQueue {
     }
 
     public static void reset() {
+        EPOCH.incrementAndGet();
+        // 旧世界里已完成但还没消费的 READY：把票还给它们原来的层，再丢弃。
+        Ready r;
+        while ((r = READY.poll()) != null) {
+            releaseTicket(r.level(), r.pos());
+        }
+        INFLIGHT.set(0);
         PENDING.clear();
         OUTER.clear();
         SEEN.clear();

@@ -326,3 +326,10 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - `LodCacheStore.submitSave` 把 `LodCache.encode` 挪进 IO 线程；提交时记录 world 与 epoch，换世界后迟到的写盘任务直接丢弃。
 - VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
 - 部署：`travelling_without_moving-1.5.38-beta.jar`，回滚点 1.5.37。
+## 1.5.39 — 批次 2 U8：GEN 队列代次与线程模型
+
+- `LodGenQueue` 新增 `EPOCH`：换世界/维度 `reset()` 递增代次、清空 INFLIGHT 与 READY（READY 里未消费的条目按来源层补摘票）。
+- `READY` 改为 `Ready(ChunkPos, ServerLevel, epoch)`：完成回调携带请求时的 level 与代次；`drainReady` 用来源层摘票，旧代次只摘票不抽数、不改 SEEN/计数。
+- future 回调按代次守卫：旧代次不递减 INFLIGHT、不计 failed/done/loadsSinceSort，不再污染新世界。
+- VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
+- 部署：`travelling_without_moving-1.5.39-beta.jar`，回滚点 1.5.38。
