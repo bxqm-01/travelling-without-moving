@@ -339,3 +339,17 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 脏 bbox：`markOccDirty` 合并区块/方块事件的坐标范围，仅重采 bbox 覆盖的网格单元（±1 格裕量）；表只覆盖玩家周围 ±80 格，范围外事件直接忽略（NeighborNotify 等高频事件被节流）；`hardReset` 清空表与脏态。
 - 离线：`OcclusionCheck` 21 项 PASS（新增复用重载与分配版逐位一致）；`build.ps1 -Check` ALL CHECKS PASS（24 项）；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
 - 部署：`travelling_without_moving-1.5.40-beta.jar` 153669 B，SHA256 `D750294E3824AD52FDB57E31ADDA4DEBF5CF6DC6114BD8E54509CD356636DEE7`。
+
+## 1.5.41-beta — L2 脏回调/缓存回灌范围过滤（修 tiles 无限增长）
+
+- 现象（1.5.40 实测截图）：rd=32 时 L2 	iles=12969（理论上限 (2·(23+2)+1)^2=2601），draw=619/950、arena 仅 172MB；日志 	iles 静止时也从 533 涨到 13404。
+- 根因：LodGenQueue.extract（GEN 到 64–72 区块）、RegionSampler 读盘监听（L3/L4 到 2048 格）、ChunkEvent.Load/Unload 都会调 LodRuntime.chunkLoaded，旧实现无条件把区块所在 L2 tile 入脏队列；drainDirtyTiles 无范围过滤，把 GEN/REGION 数据写进 L2 store 的远处 tile。1.5.40 U1 把全表淘汰改成"移动穿越边界环"，抓不到事后在半径外写入的 tile ⇒ store 只增。
+- 修复：
+  - core/TilePolicy.l2DirtyRelevant(tx,tz,ctx,ctz,radius,inner,tb,px,pz)：半径 +2 外或原版完全覆盖的 tile 一律不处理；
+  - LodRuntime.chunkLoaded 只在 L2 范围内入队（lastCtx/lastCtz/radiusTiles 改 volatile）；
+  - drainDirtyTiles 与 pplyCacheLoads 按同一判据过滤（越界/内圈缓存调用 LodCacheStore.release 释放 TRIED）；
+  - preheatCache 跳过原版完全覆盖的内圈；
+  - 内圈 carve 时数据-only（store.version>=0）也走 TileEvictor.evict，移除对 covered 内圈 tile 的 LodCacheStore.requestLoad。
+- 验证：新增 scratch/DirtyRangeCheck（边界/内圈/方形角/远处/上限/映射/移动中心）PASS（rel=1852 ≤ 2601）；uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
+- 部署：	ravelling_without_moving-1.5.41-beta.jar（153996 B，SHA256 F673BDA36904D9711E2F81F47A15A060272CAC3FCC4FA6693B9E79FAEE3C1E21），提交 16b66a7。
+- 待实机：站定 1–2 分钟 	iles 应稳定在 ≤ 约 1700–2600 且不单调涨；dirty 应回落到接近 0；之后按 docs/DESIGN-BATCH3.md 推进 V4→V2→V1→V3。
