@@ -147,6 +147,35 @@ public final class OcclusionCheck {
                 "复用输出数组的结果必须与分配版逐位一致");
         checks++;
 
+        // 9) V2：快速 sectorOf（象限+斜率）与旧 atan2 公式逐点一致
+        int mismatch = 0;
+        for (int dx = -200; dx <= 200; dx++) {
+            for (int dz = -200; dz <= 200; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                if (OcclusionPlan.sectorOf(dx, dz) != oldSectorOf(dx, dz)) {
+                    mismatch++;
+                }
+            }
+        }
+        final java.util.Random rnd = new java.util.Random(20261216L);
+        for (int i = 0; i < 200000; i++) {
+            final double dx = (rnd.nextDouble() - 0.5) * 2000.0;
+            final double dz = (rnd.nextDouble() - 0.5) * 2000.0;
+            if (OcclusionPlan.sectorOf(dx, dz) != oldSectorOf(dx, dz)) {
+                mismatch++;
+            }
+        }
+        check("fast sectorOf matches atan2", mismatch == 0,
+                "网格+随机方向与 atan2 不一致数量=" + mismatch);
+        checks++;
+        check("sectorOf diagonals", OcclusionPlan.sectorOf(1, 1) == 8
+                        && OcclusionPlan.sectorOf(-1, 1) == 24
+                        && OcclusionPlan.sectorOf(-1, -1) == 40
+                        && OcclusionPlan.sectorOf(1, -1) == 56,
+                "45° 对角线扇区错误");
+
         System.out.println("OcclusionCheck: checks=" + checks + " PASS");
     }
 
@@ -154,5 +183,18 @@ public final class OcclusionCheck {
         if (!ok) {
             throw new IllegalStateException("FAIL " + what + " —— " + why);
         }
+    }
+
+    /** 旧实现（V1 前）的扇区公式，仅用于对拍新实现。 */
+    private static int oldSectorOf(double dx, double dz) {
+        double a = Math.atan2(dz, dx);
+        if (a < 0) {
+            a += 2 * Math.PI;
+        }
+        int s = (int) (a / (2 * Math.PI) * OcclusionPlan.SECTORS);
+        if (s >= OcclusionPlan.SECTORS) {
+            s = 0;
+        }
+        return s;
     }
 }

@@ -49,9 +49,6 @@ public final class GlRenderBackend implements RenderBackend {
     private static final int VERTEX_BYTES = 16;
     private static final int INITIAL_BYTES = 1 << 20; // 1 MiB
 
-    /** tile 判定用的采样高度（径向剔除探针）。 */
-    private static final float TILE_PROBE_Y = 80.0f;
-
     /** 一个 tile 的边长（方块）：L2=32，L3=64。仅用于剔除中心计算。 */
     private final int tileBlocks;
 
@@ -85,7 +82,8 @@ public final class GlRenderBackend implements RenderBackend {
 
     private int drawnTiles;
     private int occludedTiles;
-    private final Map<Long, Integer> tops = new HashMap<>();
+    /** key → {minY, maxY}（取整保守：floor/ceil），来自 Mesh 的垂直包围（含裙边）。 */
+    private final Map<Long, int[]> bounds = new HashMap<>();
     private Occluder occluder;
     private int skippedTiles;
     private boolean warnedThread;
@@ -137,7 +135,7 @@ public final class GlRenderBackend implements RenderBackend {
             write(old[0], buf);
             ranges.put(k, new int[] {old[0], vertices, old[2]});
             versions.put(k, version);
-            tops.put(k, Math.round(mesh.maxY()));
+            bounds.put(k, new int[] {(int) Math.floor(mesh.minY()), (int) Math.ceil(mesh.maxY())});
             return;
         }
         final int slotBytes = Math.max(bytes, (bytes + bytes / 4 + 255) & ~255);
@@ -151,7 +149,7 @@ public final class GlRenderBackend implements RenderBackend {
         used += slotBytes;
         liveBytes += slotBytes;
         versions.put(k, version);
-        tops.put(k, Math.round(mesh.maxY()));
+        bounds.put(k, new int[] {(int) Math.floor(mesh.minY()), (int) Math.ceil(mesh.maxY())});
         // 源头治理：used 只增会让“飞过的路”永久占着显存（跨图旅行时表现为缓慢泄漏）。
         // 一旦空洞超过活数据的一半，就在下一次上传时做一次重排，把 used 拉回 liveBytes。
         if (used > (long) liveBytes * 3 / 2 + (16 << 20)) {
@@ -312,12 +310,15 @@ public final class GlRenderBackend implements RenderBackend {
                     final long key = entry.getKey();
                     final int tx = TileKey.tx(key);
                     final int tz = TileKey.tz(key);
-                    if (RadialCull.culls(cull, tx * (float) tileBlocks + tileBlocks * 0.5f, TILE_PROBE_Y, tz * (float) tileBlocks + tileBlocks * 0.5f)) {
+                    final int[] bb = bounds.get(key);
+                    final int minY = bb == null ? -2048 : bb[0];
+                    final int maxY = bb == null ? 4096 : bb[1];
+                    if (RadialCull.cullsBox(cull, tx * (float) tileBlocks + tileBlocks * 0.5f,
+                            minY, maxY, tz * (float) tileBlocks + tileBlocks * 0.5f, tileBlocks)) {
                         skippedTiles++;
                         continue;
                     }
-                    final Integer top = tops.get(key);
-                    if (occluder != null && top != null && occluder.hidden(tx, tz, tileBlocks, top)) {
+                    if (occluder != null && bb != null && occluder.hidden(tx, tz, tileBlocks, bb[1])) {
                         occludedTiles++;
                         continue;
                     }
@@ -358,8 +359,8 @@ public final class GlRenderBackend implements RenderBackend {
      * <p>只给统计/诊断用：让 HUD 的 occ= 与绘制期 drawCut 走同一个判据（topY + blockedRect）。
      */
     public int topOf(int tx, int tz) {
-        final Integer t = tops.get(TileKey.of(tx, tz));
-        return t == null ? Integer.MIN_VALUE : t;
+        final int[] b = bounds.get(TileKey.of(tx, tz));
+        return b == null ? Integer.MIN_VALUE : b[1];
     }
 
     public int drawnTiles() {
@@ -427,12 +428,12 @@ public final class GlRenderBackend implements RenderBackend {
         liveBytes = 0;
         ranges.clear();
         versions.clear();
-        tops.clear();
+        bounds.clear();
     }
 
     private void release(long key) {
         final int[] old = ranges.remove(key);
-        tops.remove(key);
+        bounds.remove(key);
         if (old != null) {
             liveBytes -= (long) old[2] * VERTEX_BYTES;
         }

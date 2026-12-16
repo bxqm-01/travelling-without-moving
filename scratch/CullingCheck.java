@@ -36,6 +36,7 @@ public final class CullingCheck {
         sectionSignCalibration();
         sectionAspect();
         sectionCameraOffset();
+        sectionBox();
 
         if (!FAILURES.isEmpty()) {
             for (String f : FAILURES) {
@@ -135,6 +136,29 @@ public final class CullingCheck {
         expectAt("camera", "tile 100 side-front kept", false, 1100f, 70f, -600f, view, proj,
                 1000f, 70f, -500f);
         System.out.println("ok camera: offset camera origin subtracted correctly");
+    }
+
+    /**
+     * V2：cullsBox 用 Mesh 的垂直包围（球体）而不是写死探针高度 y=80。
+     * 相机在 (0,300,-500) 平视：高空 256–320 的 tile 不能被“80 探针”误剔；远处背后仍要剔。
+     */
+    private static void sectionBox() {
+        Matrix4f proj = new Matrix4f().perspective(70f * DEG, 1.0f, 0.05f, 20000f);
+        Matrix4f view = new Matrix4f();
+        final RadialCull.Frame f = RadialCull.frame(view, proj, 0f, 300f, 0f);
+        // 正前方 300 格、高度 256..320：球心在视线水平上 → 必须保留
+        require("box", "high tile ahead kept",
+                !RadialCull.cullsBox(f, 0f, 256, 320, -300f, 32));
+        // 正后方 300 格：整球在背后 → 必须剔除
+        require("box", "behind tile culled",
+                RadialCull.cullsBox(f, 0f, 60, 88, 300f, 32));
+        // 斜后方 60° 处应被剔（限角 54° 以外）
+        require("box", "side-back tile culled",
+                RadialCull.cullsBox(f, 300f, 60, 88, 300f, 32));
+        // 很近的 tile（球与相机距离 < MIN_CULL_DIST + r）不剔
+        require("box", "near tile kept",
+                !RadialCull.cullsBox(f, 0f, 290, 310, -20f, 32));
+        System.out.println("ok box: vertical bounds respected (probe-y removed)");
     }
 
     // ------------------------------------------------------------------ helpers

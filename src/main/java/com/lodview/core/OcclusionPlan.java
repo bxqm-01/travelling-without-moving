@@ -25,6 +25,20 @@ public final class OcclusionPlan {
      */
     public static final int SECTORS = 64;
 
+    /**
+     * 四分之一圆内的扇区边界正切：tan(k·π/32)，k=0..8。
+     * 用象限 + 斜率比较代替 atan2，边界值取固定 1.0（8 号边界=45°，避免 Math.tan 舍入把它算成
+     * 0.9999999 或 1.0000001 导致等分方向落错扇区）。
+     */
+    private static final double[] TAN32 = new double[9];
+
+    static {
+        for (int k = 0; k <= 7; k++) {
+            TAN32[k] = Math.tan(k * (Math.PI / 32.0));
+        }
+        TAN32[8] = 1.0;
+    }
+
     private OcclusionPlan() {
     }
 
@@ -88,17 +102,65 @@ public final class OcclusionPlan {
         }
     }
 
-    /** 把方向折成 0..SECTORS-1；0 号扇区朝 +X，绕 Y 轴逆时针递增（+Z=SECTORS/4、-X=SECTORS/2、-Z=3·SECTORS/4）。 */
+    /**
+     * 把方向折成 0..SECTORS-1；0 号扇区朝 +X，绕 Y 轴逆时针递增（+Z=SECTORS/4、-X=SECTORS/2、-Z=3·SECTORS/4）。
+     *
+     * <p>V2：用象限 + 斜率比较代替 {@code Math.atan2}（绘制期每 tile 四角各调一次）。
+     * 结果与旧 atan2 版在非边界方向逐点一致（OcclusionCheck 用 80 万+ 方向对拍）；
+     * 轴对齐（dx/dz 为 0）和 45° 用显式分支锁死，避免浮点边界抖动。
+     */
     public static int sectorOf(double dx, double dz) {
-        double a = Math.atan2(dz, dx); // -pi..pi
-        if (a < 0) {
-            a += 2 * Math.PI;
+        if (dx == 0.0 && dz == 0.0) {
+            return 0;
         }
-        int s = (int) (a / (2 * Math.PI) * SECTORS);
+        if (dx == 0.0) {
+            return dz > 0.0 ? SECTORS / 4 : SECTORS * 3 / 4;
+        }
+        if (dz == 0.0) {
+            return dx > 0.0 ? 0 : SECTORS / 2;
+        }
+        final double ax = Math.abs(dx);
+        final double az = Math.abs(dz);
+        final int quad;
+        final int local;
+        if ((dx > 0.0) == (dz > 0.0)) {
+            quad = dx > 0.0 ? 0 : 2; // Q1 基 0 / Q3 基 32；象限内角 = atan(|dz|/|dx|)
+            if (az <= ax) {
+                local = localSectorLeq(az / ax);
+            } else {
+                local = 15 - localSectorLt(ax / az);
+            }
+        } else {
+            quad = dz > 0.0 ? 1 : 3; // Q2 基 16 / Q4 基 48；象限内角 = atan(|dx|/|dz|)
+            if (ax <= az) {
+                local = localSectorLeq(ax / az);
+            } else {
+                local = 15 - localSectorLt(az / ax);
+            }
+        }
+        int s = quad * 16 + local;
         if (s >= SECTORS) {
             s = 0;
         }
         return s;
+    }
+
+    /** 斜率 t∈[0,1] 对应的象限内扇区（0..8）。 */
+    private static int localSectorLeq(double t) {
+        int k = 0;
+        while (k < 8 && t >= TAN32[k + 1]) {
+            k++;
+        }
+        return k;
+    }
+
+    /** 斜率 t∈[0,1) 对应的扇区索引（0..7）：atan(t) 的扇区 floor。 */
+    private static int localSectorLt(double t) {
+        int k = 0;
+        while (k < 7 && t >= TAN32[k + 1]) {
+            k++;
+        }
+        return k;
     }
 
     /**

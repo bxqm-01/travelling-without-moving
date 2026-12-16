@@ -60,12 +60,14 @@ public final class RadialCull {
         private final float fz;
         private final float fl;
         private final float cosLimit;
+        private final float sinLimit;
         private final boolean active;
         /** 投影矩阵是否给出可用的水平半角；false 时只按“背后”剔除。 */
         private final boolean hasLimit;
 
         private Frame(boolean active, float camX, float camY, float camZ,
-                      float fx, float fy, float fz, float fl, float cosLimit, boolean hasLimit) {
+                      float fx, float fy, float fz, float fl, float cosLimit, float sinLimit,
+                      boolean hasLimit) {
             this.active = active;
             this.camX = camX;
             this.camY = camY;
@@ -75,6 +77,7 @@ public final class RadialCull {
             this.fz = fz;
             this.fl = fl;
             this.cosLimit = cosLimit;
+            this.sinLimit = sinLimit;
             this.hasLimit = hasLimit;
         }
     }
@@ -83,7 +86,7 @@ public final class RadialCull {
     public static Frame frame(Matrix4f view, Matrix4f proj,
                               float camX, float camY, float camZ) {
         if (!CULL_RADIAL || view == null || proj == null) {
-            return new Frame(false, camX, camY, camZ, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
+            return new Frame(false, camX, camY, camZ, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
         }
         // 第 3 行 = -forward（gluLookAt 的第三行）；取负得世界前向。
         final float fx = -view.m02();
@@ -93,13 +96,14 @@ public final class RadialCull {
         final float m00 = proj.m00();
         if (Math.abs(m00) <= EPS) {
             // 没有可用的水平投影：仍保留“背后剔除”，只是不做角度判定（与原实现同序）。
-            return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, 0.0f, false);
+            return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, 0.0f, 0.0f, false);
         }
         final float halfXDeg = (float) Math.toDegrees(Math.atan(1.0 / Math.abs(m00)));
         final float limitDeg = Math.min(MAX_HALF_ANGLE_DEG,
                 halfXDeg * HALF_ANGLE_SCALE + HALF_ANGLE_PAD_DEG);
         final float cosLimit = (float) Math.cos(limitDeg * DEG_TO_RAD);
-        return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, cosLimit, true);
+        final float sinLimit = (float) Math.sin(limitDeg * DEG_TO_RAD);
+        return new Frame(true, camX, camY, camZ, fx, fy, fz, fl, cosLimit, sinLimit, true);
     }
 
     /**
@@ -135,6 +139,46 @@ public final class RadialCull {
             return false;
         }
         return cosA < f.cosLimit;
+    }
+
+    /**
+     * V2：带垂直范围的保守版本（替代写死的 {@code TILE_PROBE_Y=80}）。
+     *
+     * <p>把 tile 的包围盒近似为球：水平半宽取方形的外接半径 {@code tileBlocks/√2}，
+     * 垂直半高取 {@code (maxY-minY)/2}，球心在 tile 中心与垂直中点。球与视锥“背后/角度”
+     * 严格比较：只有整个球都在锥外才剔；因此对任何高度的 tile 都不会因探针高度写死而误剔。
+     *
+     * @param minY,maxY 该 tile 网格的世界垂直范围（来自 {@link Mesh} 的包围）
+     * @param tileBlocks 该层 tile 的边长（方块）
+     */
+    public static boolean cullsBox(Frame f, float cx, int minY, int maxY, float cz, int tileBlocks) {
+        if (f == null || !f.active) {
+            return false;
+        }
+        final float dx = cx - f.camX;
+        final float dy = (minY + maxY) * 0.5f - f.camY;
+        final float dz = cz - f.camZ;
+        final float distSq = dx * dx + dy * dy + dz * dz;
+        final float halfW = Math.max(1, tileBlocks) * 0.5f;
+        final float halfH = Math.max(0, maxY - minY) * 0.5f;
+        final float radius = (float) Math.sqrt(2.0f * halfW * halfW + halfH * halfH);
+        if (distSq <= (MIN_CULL_DIST + radius) * (MIN_CULL_DIST + radius)) {
+            return false;
+        }
+        if (f.fl <= EPS) {
+            return false;
+        }
+        final float dist = (float) Math.sqrt(distSq);
+        final float sinAlpha = Math.min(1.0f, radius / dist);
+        final float cosA = (dx * f.fx + dy * f.fy + dz * f.fz) / dist / f.fl;
+        if (!f.hasLimit) {
+            // 没有水平投影可用：只剔整个球都在背后的情况（方向角 > 90°+α）。
+            return cosA < -sinAlpha;
+        }
+        // cos(limit + α) = cosLimit·cosα − sinLimit·sinα；球心角 > limit+α 才剔。
+        final float cosAlpha = (float) Math.sqrt(Math.max(0.0f, 1.0f - sinAlpha * sinAlpha));
+        final float cosBound = f.cosLimit * cosAlpha - f.sinLimit * sinAlpha;
+        return cosA < cosBound;
     }
 
     /**

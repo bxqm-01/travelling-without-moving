@@ -233,6 +233,11 @@ public final class LodRuntime {
     /** P3-b：绘制期遮挡谓词用的扇区地平线（tick 线程写、渲染线程读）。 */
     /** 地平线正切表；同线程写读（渲染期只读引用），volatile 仅为将来留余地。 */
     private volatile float[] occTans;
+    /** V2：每帧缓存一次遮挡判定参数（与 occTans 同一帧），逐 tile 不再调 Minecraft.getInstance()。 */
+    private double occFrameX;
+    private double occFrameY;
+    private double occFrameZ;
+    private volatile float[] occFrameTans;
     /** 地形被改过 / 区块到达：下一轮统计要把表重算（挖开一堵墙不该等满 60 tick）。 */
     private volatile boolean occTableDirty = true;
     /** U9：遮挡表复用的高度网格（41×41），以及上次网格原点与脏 bbox。 */
@@ -758,13 +763,12 @@ public final class LodRuntime {
      * ③ 该方向无样本（-inf）时 blocked() 直接返回 false。只影响绘制，不影响数据/淘汰。
      */
     private boolean occHidden(int tx, int tz, int tileBlocks, int topY) {
-        final float[] tans = occTans;
-        final Minecraft mc = Minecraft.getInstance();
-        if (tans == null || mc.player == null) {
+        final float[] tans = occFrameTans;
+        if (tans == null) {
             return false;
         }
         return com.lodview.core.OcclusionPlan.blockedRect(tans, tx * tileBlocks, tz * tileBlocks, tileBlocks,
-                mc.player.getX(), mc.player.getZ(), topY, mc.player.getEyeY(), 0.06, 160);
+                occFrameX, occFrameZ, topY, occFrameY, 0.06, 160);
     }
 
     /**
@@ -1492,6 +1496,18 @@ public final class LodRuntime {
     // ------------------------------------------------------------------ 每帧
 
     private void render(FrustumInfo frustum) {
+        // V2：每帧只取一次相机/遮挡参数；逐 tile 的 occluder 谓词只读这些字段。
+        final Minecraft frameMc = Minecraft.getInstance();
+        if (frameMc != null && frameMc.player != null) {
+            occFrameX = frameMc.player.getX();
+            occFrameY = frameMc.player.getEyeY();
+            occFrameZ = frameMc.player.getZ();
+        } else {
+            occFrameX = frustum.camX();
+            occFrameY = frustum.camY();
+            occFrameZ = frustum.camZ();
+        }
+        occFrameTans = occDark ? null : occTans;
         backend.draw(frustum, 1.0f);
         if (stack != null && !stack.isEmpty()) {
             stack.draw(frustum);
