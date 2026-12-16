@@ -10,7 +10,7 @@ import java.util.List;
  * <ul>
  *   <li>L2 永远在（它负责原版之外的第一圈）；</li>
  *   <li>L3 由 {@code -Dlodview.l3off=true} 关（默认开）；</li>
- *   <li>L4 只在 {@code -Dlodview.layers=4} 且显式允许时开（默认关，理由见 PLAN-1.6）。</li>
+ *   <li>L4 默认开（region-only：不抬生成半径，未探索区留空）；{@code -Dlodview.l4off=true} 排障时关。</li>
  * </ul>
  *
  * <p>本类只决定“开哪几层”，不建 tile、不分配内存；真正的实例由 {@code LayerStack} 建。
@@ -44,15 +44,13 @@ public final class LayerPlan {
     }
 
     /**
-     * L4 默认关。开启需要两个条件同时满足，避免“开关打开却静默无事发生”：
-     * <ol>
-     *   <li>{@code -Dlodview.layers=4}；</li>
-     *   <li>数据源允许（当前只接受 region-only：不抬生成半径，未探索区留空）。</li>
-     * </ol>
+     * L4 默认开（cell=4，1024–2048，tile 边长 128 块）。
+     *
+     * <p>数据源只用 LIVE/REGION（GEN 半径 64 区块 = 1024 块，正好到 L4 的起点，L4 区间内
+     * GEN 本来就没有数据），未探索区留空属预期；不抬生成半径。{@code -Dlodview.l4off=true} 排障时关。
      */
     public static boolean l4Enabled() {
-        return "4".equals(System.getProperty("lodview.layers", "").trim())
-                && !Boolean.getBoolean("lodview.l4gen");
+        return !Boolean.getBoolean("lodview.l4off");
     }
 
     /**
