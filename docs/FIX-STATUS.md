@@ -333,3 +333,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - future 回调按代次守卫：旧代次不递减 INFLIGHT、不计 failed/done/loadsSinceSort，不再污染新世界。
 - VertDump/VertDumpL3 不变；`build.ps1 -Check` ALL CHECKS PASS。
 - 部署：`travelling_without_moving-1.5.39-beta.jar`，回滚点 1.5.38。
+## 1.5.40 — 批次 2 U9：遮挡表最小重建间隔、数组复用与脏 bbox
+- 遮挡表重建统一最小间隔 `OCC_MIN_REBUILD_TICKS=10`：高速移动（moved>16）不再每 tick 全量重采 41×41=1681 列；仍保留 60 tick 周期与脏事件触发。
+- `OcclusionPlan` 新增复用输出数组的 `sectorTans(..., float[] out)` 重载（原分配版委托）；`LodRuntime` 复用 `occHeights`（int[1681]）与 `occTans`（float[64]），表重建不再每次分配两数组。
+- 脏 bbox：`markOccDirty` 合并区块/方块事件的坐标范围，仅重采 bbox 覆盖的网格单元（±1 格裕量）；表只覆盖玩家周围 ±80 格，范围外事件直接忽略（NeighborNotify 等高频事件被节流）；`hardReset` 清空表与脏态。
+- 离线：`OcclusionCheck` 21 项 PASS（新增复用重载与分配版逐位一致）；`build.ps1 -Check` ALL CHECKS PASS（24 项）；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
+- 部署：`travelling_without_moving-1.5.40-beta.jar` 153669 B，SHA256 `D750294E3824AD52FDB57E31ADDA4DEBF5CF6DC6114BD8E54509CD356636DEE7`。

@@ -130,6 +130,23 @@ public final class OcclusionCheck {
                 "最近角仰角高于地平线时不应判遮挡（按中心算会误判）");
         checks += 5;
 
+        // 8) U9：复用输出数组的重载与分配版逐位一致（每 10 tick 重建表时不再分配 float[64]）
+        final int hn = 9;
+        final int[] hs = new int[hn * hn];
+        for (int iz = 0; iz < hn; iz++) {
+            for (int ix = 0; ix < hn; ix++) {
+                hs[iz * hn + ix] = 64 + ((ix * 3 + iz) % 5);
+            }
+        }
+        final float[] alloc = OcclusionPlan.sectorTans(hs, hn, 4, -16, -16, 0.5, 0.5, 70.0);
+        final float[] reuse = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(reuse, 123.0f);
+        OcclusionPlan.sectorTans(hs, hn, 4, -16, -16, 0.5, 0.5, 70.0, reuse);
+        check("sectorTans reuse overload matches",
+                java.util.Arrays.equals(alloc, reuse),
+                "复用输出数组的结果必须与分配版逐位一致");
+        checks++;
+
         System.out.println("OcclusionCheck: checks=" + checks + " PASS");
     }
 

@@ -46,9 +46,24 @@ public final class OcclusionPlan {
                                      int worldX0, int worldZ0,
                                      double playerX, double playerZ, double eyeY) {
         final float[] out = new float[SECTORS];
+        sectorTans(heights, n, step, worldX0, worldZ0, playerX, playerZ, eyeY, out);
+        return out;
+    }
+
+    /**
+     * 复用输出数组的版本（U9）：每 0.5 秒重建表时不再分配新的 {@code float[SECTORS]}。
+     * {@code out} 长度必须为 {@link #SECTORS}；会被先填成 -inf 再写入。
+     */
+    public static void sectorTans(int[] heights, int n, int step,
+                                  int worldX0, int worldZ0,
+                                  double playerX, double playerZ, double eyeY,
+                                  float[] out) {
+        if (out == null || out.length != SECTORS) {
+            throw new IllegalArgumentException("out must have length " + SECTORS);
+        }
         java.util.Arrays.fill(out, Float.NEGATIVE_INFINITY);
         if (heights == null || n <= 0 || step <= 0) {
-            return out;
+            return;
         }
         for (int iz = 0; iz < n; iz++) {
             for (int ix = 0; ix < n; ix++) {
@@ -71,7 +86,6 @@ public final class OcclusionPlan {
                 }
             }
         }
-        return out;
     }
 
     /** 把方向折成 0..SECTORS-1；0 号扇区朝 +X，绕 Y 轴逆时针递增（+Z=SECTORS/4、-X=SECTORS/2、-Z=3·SECTORS/4）。 */

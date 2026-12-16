@@ -235,6 +235,18 @@ public final class LodRuntime {
     private volatile float[] occTans;
     /** 地形被改过 / 区块到达：下一轮统计要把表重算（挖开一堵墙不该等满 60 tick）。 */
     private volatile boolean occTableDirty = true;
+    /** U9：遮挡表复用的高度网格（41×41），以及上次网格原点与脏 bbox。 */
+    private int[] occHeights;
+    private int occGridX0 = Integer.MIN_VALUE;
+    private int occGridZ0 = Integer.MIN_VALUE;
+    private int occDirtyMinX = Integer.MAX_VALUE;
+    private int occDirtyMaxX = Integer.MIN_VALUE;
+    private int occDirtyMinZ = Integer.MAX_VALUE;
+    private int occDirtyMaxZ = Integer.MIN_VALUE;
+    private static final int OCC_MIN_REBUILD_TICKS = 10;
+    private static final int OCC_HALF_BLOCKS = 80;
+    private static final int OCC_STEP = 4;
+    private static final int OCC_N = 41;
     /** 处于地下/洞穴（天光 < 4 且眼高 < 20）：此时不做地平线剔除。 */
     private volatile boolean occDark;
     private double occStatX;
@@ -510,6 +522,11 @@ public final class LodRuntime {
         evictCtx = Integer.MIN_VALUE;
         evictCtz = Integer.MIN_VALUE;
         evictLimit = -1;
+        occTans = null;
+        occGridX0 = Integer.MIN_VALUE;
+        occGridZ0 = Integer.MIN_VALUE;
+        clearOccDirty();
+        occTableDirty = true;
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -646,25 +663,49 @@ public final class LodRuntime {
                         net.minecraft.core.BlockPos.containing(mc.player.getX(), eye, mc.player.getZ())) < 4;
         if (occDark) {
             occTans = null;
+            occGridX0 = Integer.MIN_VALUE;
+            occGridZ0 = Integer.MIN_VALUE;
+            clearOccDirty();
             return;
         }
         final double px = mc.player.getX();
         final double pz = mc.player.getZ();
-        final int step = 4;
-        final int n = 41;
-        final int[] hs = new int[n * n];
+        final int step = OCC_STEP;
+        final int n = OCC_N;
+        if (occHeights == null) {
+            occHeights = new int[n * n];
+        }
+        final int[] hs = occHeights;
         final int x0 = (int) Math.floor(px) - (n / 2) * step;
         final int z0 = (int) Math.floor(pz) - (n / 2) * step;
-        for (int iz = 0; iz < n; iz++) {
-            for (int ix = 0; ix < n; ix++) {
+        final boolean sameGrid = x0 == occGridX0 && z0 == occGridZ0;
+        final boolean partial = sameGrid && occDirtyMinX <= occDirtyMaxX && occDirtyMinZ <= occDirtyMaxZ;
+        int ix0 = 0;
+        int ix1 = n - 1;
+        int iz0 = 0;
+        int iz1 = n - 1;
+        if (partial) {
+            ix0 = Math.max(0, Math.floorDiv(occDirtyMinX - x0, step) - 1);
+            ix1 = Math.min(n - 1, Math.floorDiv(occDirtyMaxX - x0, step) + 1);
+            iz0 = Math.max(0, Math.floorDiv(occDirtyMinZ - z0, step) - 1);
+            iz1 = Math.min(n - 1, Math.floorDiv(occDirtyMaxZ - z0, step) + 1);
+        }
+        for (int iz = iz0; iz <= iz1; iz++) {
+            for (int ix = ix0; ix <= ix1; ix++) {
                 final int wx = x0 + ix * step + step / 2;
                 final int wz = z0 + iz * step + step / 2;
-                hs[iz * n + ix] = store.version(wx >> 5, wz >> 5) < 0
-                        ? -2000 : store.column(wx, wz).height();
+                final ColumnView col = store.version(wx >> 5, wz >> 5) < 0 ? null : store.column(wx, wz);
+                hs[iz * n + ix] = col == null ? -2000 : col.height();
             }
         }
-        final float[] tans = com.lodview.core.OcclusionPlan.sectorTans(
-                hs, n, step, x0, z0, px, pz, eye);
+        occGridX0 = x0;
+        occGridZ0 = z0;
+        clearOccDirty();
+        float[] tans = occTans;
+        if (tans == null) {
+            tans = new float[com.lodview.core.OcclusionPlan.SECTORS];
+        }
+        com.lodview.core.OcclusionPlan.sectorTans(hs, n, step, x0, z0, px, pz, eye, tans);
         occTans = tans;
         occStatX = px;
         occStatZ = pz;
@@ -724,6 +765,38 @@ public final class LodRuntime {
         }
         return com.lodview.core.OcclusionPlan.blockedRect(tans, tx * tileBlocks, tz * tileBlocks, tileBlocks,
                 mc.player.getX(), mc.player.getZ(), topY, mc.player.getEyeY(), 0.06, 160);
+    }
+
+    /**
+     * U9：把一次地形/区块事件合并进遮挡表的脏 bbox。表只覆盖玩家周围 ±80 格，
+     * 范围外的事件不可能影响扇区地平线，直接忽略（NeighborNotify 这类高频事件因此被节流）。
+     */
+    private void markOccDirty(int wx0, int wz0, int wx1, int wz1) {
+        final Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            return;
+        }
+        final int px = (int) Math.floor(mc.player.getX());
+        final int pz = (int) Math.floor(mc.player.getZ());
+        final int maxX = px + OCC_HALF_BLOCKS + OCC_STEP;
+        final int minX = px - OCC_HALF_BLOCKS - OCC_STEP;
+        final int maxZ = pz + OCC_HALF_BLOCKS + OCC_STEP;
+        final int minZ = pz - OCC_HALF_BLOCKS - OCC_STEP;
+        if (wx1 < minX || wx0 > maxX || wz1 < minZ || wz0 > maxZ) {
+            return;
+        }
+        occDirtyMinX = Math.min(occDirtyMinX, Math.max(minX, wx0));
+        occDirtyMaxX = Math.max(occDirtyMaxX, Math.min(maxX, wx1));
+        occDirtyMinZ = Math.min(occDirtyMinZ, Math.max(minZ, wz0));
+        occDirtyMaxZ = Math.max(occDirtyMaxZ, Math.min(maxZ, wz1));
+        occTableDirty = true;
+    }
+
+    private void clearOccDirty() {
+        occDirtyMinX = Integer.MAX_VALUE;
+        occDirtyMaxX = Integer.MIN_VALUE;
+        occDirtyMinZ = Integer.MAX_VALUE;
+        occDirtyMaxZ = Integer.MIN_VALUE;
     }
 
     /**
@@ -841,9 +914,12 @@ public final class LodRuntime {
         //     地形改动只提前到 10 tick 之后重建（挖掘时事件很密，避免每 tick 重采 1681 列）。
         final double occMovedX = mc.player.getX() - occStatX;
         final double occMovedZ = mc.player.getZ() - occStatZ;
-        if ((nowTick - occStatTick) >= 60
+        // U9：最小 10 tick 间隔——高速移动时每 tick 重建一次表（1681 列加锁读）没有必要。
+        final int occAge = nowTick - occStatTick;
+        if (occAge >= OCC_MIN_REBUILD_TICKS
+                && (occAge >= 60
                 || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0
-                || (occTableDirty && (nowTick - occStatTick) >= 10)) {
+                || occTableDirty)) {
             occTableDirty = false;
             occStatTick = nowTick;
             occlusionStats(mc, ctx, ctz, radiusTiles);
@@ -1152,7 +1228,7 @@ public final class LodRuntime {
         final LodRuntime rt = instance;
         if (rt != null) {
             // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
-            rt.occTableDirty = true;
+            rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
         }
         if (rt != null && rt.stack != null && !rt.stack.isEmpty()) {
             rt.stack.onChunkLoaded(cx, cz);
@@ -1193,7 +1269,7 @@ public final class LodRuntime {
         if (rt != null) {
             // 地表被改（挖墙/垒墙/放建筑）：地平线表必须重算，否则新地形不参与遮挡，
             // 表现为“挖开一堵墙后最多 3 秒才透光”。
-            rt.occTableDirty = true;
+            rt.markOccDirty(wx - 1, wz - 1, wx + 1, wz + 1);
             // 事件化（M1-B/C1）：L3 的 tile 是 64 方块，L2 的 32；各层自己换算。
             rt.stack.blockChanged(wx, wz);
         }
