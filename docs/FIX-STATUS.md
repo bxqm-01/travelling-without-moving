@@ -245,3 +245,27 @@
 - 离线：`OcclusionCheck` 20 项 PASS；`build.ps1 -Check` ALL PASS；`VertDump` 17346/ec205625…、`VertDumpL3` 17382/adac36a6… 均不变。
 - 部署：`travelling_without_moving-1.5.27-beta.jar` 142339 B，SHA256 `963DB4C72CCB26E286704C4B4B75CE6E236B70892993EA3D0C4B94D88E00CB25`；回滚点 `baseline/travelling_without_moving-1.5.25-stage4.jar`。
 - 待实机：站山脊/谷口看 `[L3] cut=` 是否明显 >0；768 边界是否不再闪（两层重叠消失）；L3 天际线是否整块缺口（四角保守不应有）。
+## 1.5.30 — PLAN-AUDIT v2 批次 1（T1–T17，离线可证部分）
+
+基线 `6961b41`（1.5.29，tag `audit-baseline-1.5.29`），提交 `92e55d8`。
+- **T1 fail 不再死循环**：`shutdown` 不再清空 `lastLevel`；`fail()` 只关 enabled，新单例/换世界才恢复，日志只打一次。
+- **T2 compact 回滚安全**：`GlRenderBackend.compact` 先由 `core/CompactPlan.plan` 算出全部新偏移，拷贝成功后才统一写回 `range[0]/range[2]`；失败删 newVbo、保留旧状态。
+- **T3 部分填充不再钉死**：`LodTileFiller.fillTile(...,nowTick)` 只在 `columnsWithData==1024` 标 FILLED；部分填充（>0 但 <1024）设 `retryAt=now+200` 退避重试；`fillSome` 以 store 列数判定，部分填充计入 produced；调用点改 3 参。
+- **T4 上传失败不无限重试**：`drainMeshResults` 先验 epoch、再验 version、失败记 `markFailed` 并只 log 一次，`building` 只在确认阶段移除。
+- **T5 外层 worker 异常留痕**：`OuterLayer` worker `catch(Throwable)` 产出 `mesh=null`；`drainResults` 对空网格 `markFailed` + `building.remove`，失败日志只记一次（淘汰/reset 时清 `buildFailLogged`）。
+- **T6 层结果带 epoch**：`MeshResult` 增 epoch；`hardReset`/`shutdown` 自增 epoch；过期结果丢弃且不动 building。
+- **T7 缓存重置与 IO 策略**：`LodCacheStore.reset()` 自增 EPOCH 并清 REQUESTED/TRIED/IO_FAILS/LOADED；decoder 失败只清 REQUESTED、保留 TRIED；IOException 连续 2 次失败后才保留 TRIED（首败允许重试）；`shutdown` 调 `reset()`。
+- **T8 reload 只在真变化时 forget/标邻居**：`reloadTile` 返回 changed，changed 才 `gate.forget + markNeighborTiles`；`refreshNearest` 删掉无条件 `markNeighborTiles`。
+- **T9 统计与日志门控**：`demandStats` 仅 debugHud；`reconcileStats` 需 debugHud 或 `-Dlodview.reconcile=true`；`hudStats` 只在 debugHud/F3 开时跑；重复 `store.stats()` 去掉；遮挡表重建（绘制用）不受门控。
+- **T10 边界环只采 132 边格**：`LodRuntime.borders` 与 `OuterLayer.borders` 由 1156 次 store.column 降为 132 次（内格默认 `BorderHeights.NONE`），`BorderCheck` 证明内圈 1024 格改动不影响网格字节。
+- **T11 亮度不再写死**：`LodRuntime.lightBoost()` 统一取 `MeshOptions.DEFAULT.lightBoost`，`OuterLayer.options()` 使用它。
+- **T12 缓存不被低优先级占位挡住**：`applyCacheLoads`/`OuterLayer.applyCache` 仅在现列优先级 ≥ GEN 时跳过；INTERP/GEN 占位可被缓存 GEN 覆盖。
+- **T13 retryAt 孤儿记录纳入淘汰**：`RecordStore.orphanRetryKeys()` + `RebuildGate` 转发，L2/L3 淘汰并集都加它。
+- **T14 跳过判断移出内循环**：`refill` 每 tick 算一次 `skipChunks()`，`refillBand` 从 `max(ring0, skip)` 起环。
+- **T15 排序去三角与快照 yaw**：`sort` 一次快照 viewYaw 与玩家坐标、预计算权重数组；比较器不再调 sin/cos；权重相同保持原序。
+- **T16 whenComplete 不跨线程排序**：回调只置 `sortNeeded`，服务器 tick 开头单线程 `sort(center)`。
+- **T17 排序早退修复**：`PENDING.size()<2` 只跳过 PENDING，不再跳过 OUTER；重抽路径 `STEP.put(key, desired)` 而不是 remove。
+
+门禁：`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`；`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0`；`build.ps1 -Check` ALL CHECKS PASS（包含新增 BorderCheck/CompactPlanCheck/RecordOrphanCheck，FillerCheck 196 项）。
+部署：`travelling_without_moving-1.5.30-beta.jar` 145603 B，SHA256 `10026D692440B5DFD8DE77CFD274FA71950A0AE46345C05975D682BAC0D6008D`；回滚点 `baseline/travelling_without_moving-1.5.29-baseline.jar`（tag `audit-baseline-1.5.29`）。
+待实机：任意场景下观察 `build=/up=` 不再异常飙升、L2/L3/L4 画面与 1.5.29 一致、长时间运行内存/arena 不涨、渲染/收材不卡顿；若出现边界/空洞异常，回滚 1.5.29。
