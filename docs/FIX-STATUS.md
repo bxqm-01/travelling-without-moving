@@ -295,3 +295,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 新增 `BlockColor.clearCaches()`（清 SPRITE_AVG/BASE_CACHE/REGION_CACHE）；`LodSystem` 注册 `RegisterClientReloadListenersEvent` 在资源重载时清理；`LodRuntime.onClientTick` 换世界时也清理。
 - 门禁：VertDump 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`；VertDumpL3 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0`；`build.ps1 -Check` ALL CHECKS PASS（23 项）。
 - 部署：`travelling_without_moving-1.5.33-beta.jar`（147841 B），回滚点 1.5.32。
+## 1.5.34 — 批次 2 U3：整块批量写列
+
+- `MapLodStore.setTileColumns(tx,tz,heights,rgb,light,state)`：一次锁整块 tile、只写 `state!=NONE` 的列，每列仍走 apply 等级守卫与四元组变化判定，返回真实变化列数；全 NONE 不建 tile。
+- `MapLodStore.columnsWithData` 不再克隆 `byState`（直接返回 `tile.valid`，O(1)）。
+- `LodTileFiller.fillTile`：supplier 采样与 INTERP 补洞先在本地数组完成，末尾一次 `setTileColumns` 写回（去掉每列 `setColumn` 的加锁与 floorDiv/floorMod）。
+- 新增 `scratch/StoreBulkCheck`：批量与逐列逐列对拍、等级守卫、NONE 跳过、version/columnsWithData 一致、全 NONE 不建 tile。
+- 门禁：VertDump/VertDumpL3 哈希不变；`build.ps1 -Check` ALL CHECKS PASS（24 项）。
+- 部署：`travelling_without_moving-1.5.34-beta.jar`（148106 B），回滚点 1.5.33。

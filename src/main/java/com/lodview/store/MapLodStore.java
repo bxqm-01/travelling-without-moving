@@ -102,6 +102,46 @@ public final class MapLodStore implements LodStore {
     }
 
     /**
+     * U3：一次锁整块 tile，按列数组批量写（下标 = lz * 32 + lx，与内部数组一致）。
+     *
+     * <p>只写 {@code state[i] != NONE} 的列（NONE 表示“这列本次没有数据”，不动库里旧值）；
+     * 每一列仍走 {@link #apply} 的来源等级守卫与“四元组变化才 version++”规则，
+     * 返回值是真正发生变化的列数，语义与逐列 {@link #setColumn} 完全一致。
+     */
+    public int setTileColumns(int tx, int tz, short[] heights, int[] rgb, byte[] light, byte[] state) {
+        Objects.requireNonNull(heights, "heights");
+        Objects.requireNonNull(rgb, "rgb");
+        Objects.requireNonNull(light, "light");
+        Objects.requireNonNull(state, "state");
+        final byte none = (byte) State.NONE.ordinal();
+        boolean any = false;
+        for (int i = 0; i < state.length; i++) {
+            if (state[i] != none) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return 0;
+        }
+        final Tile tile = tiles.computeIfAbsent(key(tx, tz), k -> new Tile());
+        int changed = 0;
+        synchronized (tile.lock) {
+            final int n = Math.min(COLUMNS, state.length);
+            for (int i = 0; i < n; i++) {
+                final byte s = state[i];
+                if (s == none) {
+                    continue;
+                }
+                if (apply(tile, i, heights[i], rgb[i], light[i], s)) {
+                    changed++;
+                }
+            }
+        }
+        return changed;
+    }
+
+    /**
      * 区块卸载时把该 tile 里所有 LIVE 列降回 NONE，让下一次 fillTile 用 region/GEN 重写。
      * <p>不降级的话，{@code LodTileFiller} 的 isCovered 短路会把“卸载前的 LIVE 快照”当成永久权威，
      * 这段时间里 /setblock、破坏方块在 LOD 上永远不会体现。
@@ -221,7 +261,8 @@ public final class MapLodStore implements LodStore {
     }
 
     /** 各状态列数（下标 = {@link State#ordinal()}），无该 tile 时返回 null。 */
-    public int[] stateCounts(int tx, int tz) {        final Tile tile = tiles.get(key(tx, tz));
+    public int[] stateCounts(int tx, int tz) {
+        final Tile tile = tiles.get(key(tx, tz));
         if (tile == null) {
             return null;
         }
@@ -232,17 +273,13 @@ public final class MapLodStore implements LodStore {
 
     @Override
     public int columnsWithData(int tx, int tz) {
-        final int[] counts = stateCounts(tx, tz);
-        if (counts == null) {
+        final Tile tile = tiles.get(key(tx, tz));
+        if (tile == null) {
             return 0;
         }
-        int sum = 0;
-        for (int i = 0; i < counts.length; i++) {
-            if (i != State.NONE.ordinal()) {
-                sum += counts[i];
-            }
+        synchronized (tile.lock) {
+            return tile.valid;
         }
-        return sum;
     }
 
     @Override

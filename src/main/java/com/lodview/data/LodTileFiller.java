@@ -159,14 +159,10 @@ public final class LodTileFiller {
                 heights[idx] = (short) view.height();
                 rgbs[idx] = view.rgb();
                 lights[idx] = (byte) (view.light() & 0xFF);
-                // 只有真正变化（来源升级或数值变化）才计入 written：同值重写不再当成功。
-                if (store.setColumn(wx, wz, view.height(), view.rgb(),
-                        view.light() & 0xFF, view.state())) {
-                    written++;
-                }
             }
         }
 
+        // U3：不再逐列 setColumn（每列一次加锁 + floorDiv/floorMod）。本地数组全部算完后再整块写入。
         // 补洞：每遍只根据上一遍结束时本地数组的状态判定，本遍候选统一在遍末写入
         for (int pass = 0; pass < interpPasses; pass++) {
             int pending = 0;
@@ -240,12 +236,11 @@ public final class LodTileFiller {
                 heights[idx] = (short) height;
                 rgbs[idx] = rgb;
                 lights[idx] = (byte) light;
-                if (store.setColumn(baseX + (idx % SIZE) * cell, baseZ + (idx / SIZE) * cell,
-                        height, rgb, light, State.INTERP)) {
-                    written++;
-                }
             }
         }
+
+        // 一次锁整块写回：只写 states != NONE 的列，返回真正变化的列数（与逐列语义一致）。
+        written = store.setTileColumns(tx, tz, heights, rgbs, lights, states);
 
         // 完成判定不能用 written：written 只统计“值发生变化”的列，部分填充也会 >0。
         // 只有真正铺满 1024 列才算完成；部分填充设长退避等新数据；一列都没有交给 fillSome 的退避。
