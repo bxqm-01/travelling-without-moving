@@ -353,3 +353,12 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 验证：新增 scratch/DirtyRangeCheck（边界/内圈/方形角/远处/上限/映射/移动中心）PASS（rel=1852 ≤ 2601）；uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
 - 部署：	ravelling_without_moving-1.5.41-beta.jar（153996 B，SHA256 F673BDA36904D9711E2F81F47A15A060272CAC3FCC4FA6693B9E79FAEE3C1E21），提交 16b66a7。
 - 待实机：站定 1–2 分钟 	iles 应稳定在 ≤ 约 1700–2600 且不单调涨；dirty 应回落到接近 0；之后按 docs/DESIGN-BATCH3.md 推进 V4→V2→V1→V3。
+
+## 1.5.42-beta — V4 层配置三合一（行为不变）
+
+- 层表唯一真值 LayerLayout.DECLARED；删除 LayerLayout.ACTIVE/active()（原来只含 L2 的第二套“启用层”口径），运行时 L2 改取 LayerLayout.byCell(1)。
+- LayerPlan.active(l3,l4) 改为按声明表顺序与 cell 属性挑层，不再在 LayerPlan 里重复区间/模块；adiusTiles 委托 Layer.tilesPerSide() 去重公式。
+- LayerSpec 删除 of(id,cell,start,end,share) 第二构造入口，改为 LayerSpec.from(LayerLayout.Layer, sharePercent)，运行时 spec 从层表派生。
+- OuterLayer 只算一次 LayerPlan.radiusTiles(layout)；LayerGapCheck/LayerLayoutCheck/LayerSpecCheck 同步更新（LayerSpecCheck 增 from-layer-table 用例）。
+- 验证：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/dac36a6… 不变。
+- 部署：	ravelling_without_moving-1.5.42-beta.jar（154076 B，SHA256 FD2977180F36AA4180848D364545AA5E9D425D8C76FF521296B5C30C1D142492），提交  d3a349。
