@@ -2,6 +2,7 @@ package com.lodview.render;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import com.lodview.LodView;
 import com.lodview.core.CompactPlan;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.Mesh;
+import com.lodview.core.MultiDrawPlan;
 import com.lodview.core.RenderBackend;
 import com.lodview.core.TileKey;
 import com.lodview.store.MapLodStore;
@@ -22,6 +24,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
@@ -87,6 +91,11 @@ public final class GlRenderBackend implements RenderBackend {
     private Occluder occluder;
     private int skippedTiles;
     private boolean warnedThread;
+    /** V1 合批开关：-Dlodview.nomultidraw=true 可退回逐 tile glDrawArrays（A/B 对照）。 */
+    public static volatile boolean MULTI_DRAW = !Boolean.getBoolean("lodview.nomultidraw");
+    private IntBuffer firstBuf;
+    private IntBuffer countBuf;
+    private boolean multiDrawErrorLogged;
 
     // ------------------------------------------------------------------ 上传
 
@@ -306,6 +315,13 @@ public final class GlRenderBackend implements RenderBackend {
             try {
                 // 每帧一次：atan/cos/sqrt 与相机位置都与 tile 无关，逐 tile 只剩点乘。
                 final RadialCull.Frame cull = RadialCull.frame(view, proj, camX, camY, camZ);
+                final boolean multi = MULTI_DRAW && GL.getCapabilities().glMultiDrawArrays != 0L;
+                int batch = 0;
+                if (multi) {
+                    ensureDrawBuffers(ranges.size());
+                    firstBuf.limit(firstBuf.capacity());
+                    countBuf.limit(countBuf.capacity());
+                }
                 for (Map.Entry<Long, int[]> entry : ranges.entrySet()) {
                     final long key = entry.getKey();
                     final int tx = TileKey.tx(key);
@@ -323,8 +339,34 @@ public final class GlRenderBackend implements RenderBackend {
                         continue;
                     }
                     final int[] range = entry.getValue();
-                    GL11.glDrawArrays(GL11.GL_TRIANGLES, range[0] / VERTEX_BYTES, range[1]);
-                    drawnTiles++;
+                    final int first = MultiDrawPlan.first(range[0], VERTEX_BYTES);
+                    if (multi) {
+                        firstBuf.put(batch, first);
+                        countBuf.put(batch, range[1]);
+                        batch++;
+                    } else {
+                        GL11.glDrawArrays(GL11.GL_TRIANGLES, first, range[1]);
+                        drawnTiles++;
+                    }
+                }
+                if (multi && batch > 0) {
+                    // 注意：SIZE 是数组长度/remaining()；必须用 position/limit 精确裁剪到 batch。
+                    firstBuf.position(0).limit(batch);
+                    countBuf.position(0).limit(batch);
+                    try {
+                        GL14.glMultiDrawArrays(GL11.GL_TRIANGLES, firstBuf, countBuf);
+                        drawnTiles += batch;
+                    } catch (RuntimeException e) {
+                        MULTI_DRAW = false;
+                        if (!multiDrawErrorLogged) {
+                            multiDrawErrorLogged = true;
+                            LOG.error("[TWM] glMultiDrawArrays 失败，已切换回逐 tile 绘制", e);
+                        }
+                        throw e;
+                    } finally {
+                        firstBuf.limit(firstBuf.capacity());
+                        countBuf.limit(countBuf.capacity());
+                    }
                 }
             } finally {
                 GL30.glBindVertexArray(0);
@@ -335,6 +377,17 @@ public final class GlRenderBackend implements RenderBackend {
             RenderSystem.enableCull();
             RenderSystem.enableBlend();
         }
+    }
+
+    private void ensureDrawBuffers(int n) {
+        final int cap = MultiDrawPlan.capacity(firstBuf == null ? 0 : firstBuf.capacity(), n, 256);
+        if (firstBuf != null && firstBuf.capacity() >= n) {
+            return;
+        }
+        firstBuf = ByteBuffer.allocateDirect(cap * Integer.BYTES)
+                .order(ByteOrder.nativeOrder()).asIntBuffer();
+        countBuf = ByteBuffer.allocateDirect(cap * Integer.BYTES)
+                .order(ByteOrder.nativeOrder()).asIntBuffer();
     }
 
     /**
