@@ -379,3 +379,10 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：新增 scratch/MultiDrawCheck（first 映射/对齐异常、容量增长、IntBuffer limit 裁剪、一一对应、空集合、越界）；build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
 - 部署：travelling_without_moving-1.5.44-beta.jar（156672 B，SHA256 79ABD701AF50FBFDA4B922FFB52E2C68969A373B3359A4B960CAA81B35B833D3），提交 d37cd87。
 - 待实机：与 1.5.43 同机位对比无缺块/闪/黑、F3 draw=/tiles 计数不变、FPS 观察；Iris/多驱动风险；异常回滚 1.5.43-beta 或用 -Dlodview.nomultidraw=true 只关合批对照。
+## 1.5.45-beta — V3a 合成 scissor（只合成 LOD 实际覆盖的屏幕矩形）
+
+- 审计：`RenderSystem.enableScissor(int,int,int,int)` 为左下角像素坐标；必须保存/恢复原有 scissor 状态（`GL11.glIsEnabled(GL_SCISSOR_TEST)` + `GL_SCISSOR_BOX`）；`copyDepthFrom` 无区域参数且 blit 不受 scissor 影响 ⇒ 深度拷贝按区域留后续自调 `glBlitFramebuffer`；`fullscreen`/uniform 缓存已有。顺带修 `LodRuntime` 只按 L2 `drawnTiles>0` 调 `markDrew` 的缺陷（L2 为 0 而 L3/L4 有绘制会整帧跳过合成）。
+- 实现：新增 `render/LodScreenBounds`（纯 JOML：`reset/any/full/includeBox`，近平面边裁剪，NaN/退化回退全屏，`pixelRect(fbW,fbH,pad)` 换算并 clamp）；`LodRuntime.render()` 每帧 reset；`GlRenderBackend.draw` 每层一次 `vp=proj×view`，通过径向剔除与遮挡的 tile 在提交绘制前 `includeBox`；`LodRuntime.onRenderLevelStage` 用 `LodScreenBounds.any()` 调 `markDrew`；`LodCompositor` 用 `pixelRect(main.width,main.height,2)` 为空则跳过合成，全屏 pass 外套 scissor 并在 finally 恢复原状态，`-Dlodview.noscissor=true` 可关（等价 1.5.44）。
+- 离线：新增 `scratch/ScreenRectCheck`（37 项：正交/透视映射、跨近平面、背后相机、NaN/null 回退全屏、并集、离屏 null、pad/clamp、`proj×view` 顺序、reset）；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
+- 部署：`travelling_without_moving-1.5.45-beta.jar`（160596 B，SHA256 `E04173C64BE91BD8213242A4A3121452ACB11AE79CE0DF293C7ECD33A15AF8FC`）。
+- 待实机：地平线/屏边/高 FOV/近平面/窗口缩放/GUI scissor/Iris 下合成与 1.5.44 一致、无缺块闪黑、FPS 不降；异常回滚 1.5.44-beta 或 `-Dlodview.noscissor=true` 对照。

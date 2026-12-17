@@ -1,6 +1,6 @@
 # 批次 3 设计（V1–V4）与 U10 观察项
 
-状态：批次 2（U1–U9）已部署到 1.5.40-beta；V4 层配置三合一已完成（1.5.42-beta，提交 `0d3a349`）；V2 剔除清理已完成（1.5.43-beta，提交 `ee252bd`，实机验收通过）；V1 multiDraw 已完成（1.5.44-beta，待实机对照）；后续 V3。
+状态：批次 2（U1–U9）已部署到 1.5.40-beta；V4 层配置三合一已完成（1.5.42-beta，提交 `0d3a349`）；V2 剔除清理已完成（1.5.43-beta，提交 `ee252bd`，实机验收通过）；V1 multiDraw 已完成并实机验收通过（1.5.44-beta，提交 `d37cd87`）；V3 合成 scissor 已完成（1.5.45-beta，待实机验收）。
 批次 3 的 V1–V4 都是渲染/结构改动，按计划需要实机验证后才能推进；下面写清改哪里、为什么、怎么验收、坏了怎么回滚。
 
 ## U10 — 外层（L3/L4）邻居重排（观察项）
@@ -23,7 +23,7 @@
 - 风险：Iris/驱动对 multiDraw 的兼容、VAO 绑定状态、shader apply 时机；画面黑/缺块/顺序错。
 - 离线：只能证明编译与统计正确（可写纯 `MultiDrawPlan`/单测 first/count 数组与旧 range 一一对应）；画面必须实机。
 - 验收：画面与 1.5.43 一致（无缺/闪/黑），F3 `draw=` 与 `tiles` 关系不变，FPS ≥ 1.5.43；`VertDump`/`VertDumpL3` 不变；`-Dlodview.nomultidraw=true` 逐 tile 回退对照一致。
-- 回滚：换回 `travelling_without_moving-1.5.43-beta.jar`（commit `eb36afc`）；`-Dlodview.nomultidraw=true` 可只关合批。
+- 回滚：换回 `travelling_without_moving-1.5.43-beta.jar`（commit `ee252bd`）；`-Dlodview.nomultidraw=true` 可只关合批。
 
 ## V2 — 径向剔除去 `TILE_PROBE_Y`、预计算 + 遮挡去反三角
 
@@ -41,12 +41,20 @@
 ## V3 — `LodCompositor` 全屏深度拷贝/合成优化
 
 - 现状（`LodCompositor.onRenderLevelStage` 107–162）：每帧 `depthScratch.copyDepthFrom(main)`（全分辨率深度拷贝）→ 绑主 FB → 绑 3 张贴图 → 设 4 个 uniform → `fullscreen.drawWithShader(identity, identity, shader)`（全屏三角形覆盖整屏）。
-- 方案候选：
-  1. 根据本帧 LOD 实际绘制包围盒（绘制期累积屏幕/NDC 矩形）用 `glScissor` 限制合成 pass 的片元数，深度拷贝也尝试用 scissor 区域（需核对 `copyDepthFrom` 实现是否支持区域/必须整屏）。
-  2. 复用 `fullscreen` 与 uniform 查询结果；能避免的 `enableCull/enableDepthTest` 状态切换按帧开始/结束合并。
-  3. 不改合成公式（`vanNear=0.05`、`vanFar=max(64, rd×64)`、`lodFar=12000`、天空深度当无限远）和采样器绑定。
-- 风险：scissor 与世界坐标/投影不一致会裁掉可见合成区域、全屏 pass 漏像素；必须实机。
-- 验收：地平线/边缘合成结果与 1.5.40 一致，FPS 提升；`VertDump`/`VertDumpL3` 不变。
+- 审计结论（实施前只读核对）：
+  - `RenderSystem.enableScissor(int x, int y, int width, int height)` 是**左下角像素坐标**（直接 `glScissor`）；必须用 `GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)` + `GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, int[])` 保存/恢复原 scissor 状态，不能无条件 `disableScissor()`（会破坏 Iris/上层 scissor）。
+  - 屏幕包围盒必须用 `M = projection × view`（相机相对空间）计算；只对**通过视锥与遮挡剔除、真正提交绘制**的 tile 累积；角点齐次 w ≤ eps 的盒子要在近平面做边裁剪，出现 NaN/退化矩阵一律回退全屏；padding 2px，像素用 `main.width/main.height`（不是 guiScale）。
+  - `RenderTarget.copyDepthFrom` 写死整屏（无区域参数），且 `glBlitFramebuffer` 不受 scissor 影响 ⇒ 深度拷贝按区域做不了，若要做只能自调 `GL30.glBlitFramebuffer` 到局部矩形（未做、后续单独评估，收益小风险高）。
+  - `fullscreen`/uniform 查询结果已复用；状态切换已按 pass 合并，可再省的收益近零（V3c/V3d 不做）。
+  - 现有缺陷：`LodRuntime` 原先只查 L2 `backend.drawnTiles()>0` 才 `markDrew()`，当 L2 一张没画而 L3/L4 有绘制时会跳过合成 ⇒ 本版改为聚合全部层（`LodScreenBounds.any()`）。
+- 实现（1.5.45-beta）：
+  - 新增 `render/LodScreenBounds`：纯逻辑 NDC 包围盒累积（`reset/any/full/includeBox`，近平面裁剪、非有限回退全屏）+ `pixelRect(fbW,fbH,pad)` 换算并 clamp；每帧 `LodRuntime.render()` 开头 reset；`GlRenderBackend.draw` 每层算一次 `vp=proj×view`，每个通过剔除/遮挡的 tile 提交前 `includeBox`；`LodRuntime.onRenderLevelStage` 用 `LodScreenBounds.any()` 调 `markDrew`。
+  - `LodCompositor`：合成前取 `pixelRect(main.width, main.height, 2)`，为空直接跳过合成；全屏 pass 用 `RenderSystem.enableScissor` 套 scissor，`try/finally` 恢复原 scissor 状态（`GL11.glIsEnabled(GL_SCISSOR_TEST)` + `GL_SCISSOR_BOX`）；回退开关 `-Dlodview.noscissor=true`（等价 1.5.44 全屏合成）。
+  - 新增 `scratch/ScreenRectCheck`（37 项：正交/透视映射、近平面跨面裁剪、背后相机、NaN/null 回退全屏、并集、离屏返回 null、pad/clamp、`proj×view` 顺序、reset）。
+- 风险：scissor 与世界坐标/投影不一致会裁掉可见合成区域、全屏 pass 漏像素；Iris 自己设置 scissor 时必须恢复原状态。必须实机。
+- 离线门禁：`build.ps1 -Check` ALL CHECKS PASS（含 ScreenRectCheck）；`VertDump` 17346/`ec205625…`、`VertDumpL3` 17382/`adac36a6…` 不变。
+- 验收：地平线/边缘/高 FOV/近平面/窗口缩放/GUI scissor/Iris 下合成结果与 1.5.44 一致，无缺失/闪烁；FPS 不降；`-Dlodview.noscissor=true` 对照一致。
+- 回滚：换回 `travelling_without_moving-1.5.44-beta.jar`（commit `d37cd87`）；`-Dlodview.noscissor=true` 可只关 scissor。
 
 ## V4 — Layer 配置三合一（`LayerLayout` / `LayerPlan` / `LayerSpec` 去双源）
 
@@ -59,4 +67,4 @@
 
 ## 推荐推进顺序（获批后）
 
-1. V4（纯配置合并，离线门禁最硬）→ 2. V2（Minecraft 端渲染，先离线对拍遮挡检查）→ 3. V1（multiDraw，需实测 Iris/驱动）→ 4. V3（合成优化，需实测画质）。每步单独 commit/部署，门禁统一 `build.ps1 -Check` + `VertDump` 17346/`ec205625…` + `VertDumpL3` 17382/`adac36a6…`；任一画面异常回滚到 V1 前一版 `1.5.43-beta`（更早 1.5.40）。
+1. V4（纯配置合并，离线门禁最硬）→ 2. V2（Minecraft 端渲染，先离线对拍遮挡检查）→ 3. V1（multiDraw，需实测 Iris/驱动）→ 4. V3（合成优化，需实测画质）。每步单独 commit/部署，门禁统一 `build.ps1 -Check` + `VertDump` 17346/`ec205625…` + `VertDumpL3` 17382/`adac36a6…`；任一画面异常回滚到前一版（V3 回滚 1.5.44；更早 1.5.40）。
