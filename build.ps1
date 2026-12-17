@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$version = '1.5.47-beta'
+$version = '1.5.48-beta'
 
 function Find-Jdk {
     $cands = @()
@@ -91,7 +91,7 @@ if ($Check) {
         'RingWalkCheck', 'LodCacheCheck', 'LayerStackCheck', 'LayerGapCheck', 'PolicyCheck',
         'FogTableCheck', 'BudgetPolicyCheck', 'ReconcilerCheck', 'CullingCheck', 'GrowthCheck',
         'StoreCheck', 'LayerLayoutCheck', 'LayerSpecCheck', 'OcclusionCheck', 'BorderCheck', 'CompactPlanCheck', 'RecordOrphanCheck', 'EvictRingCheck', 'StoreBulkCheck', 'DirtyRangeCheck', 'MultiDrawCheck', 'ScreenRectCheck',
-        'BoundaryCheck2', 'BoundaryCheck3', 'CoverageCheck', 'CullCheck2', 'GreedyCheck', 'SkirtCheck', 'ThreadBuildCheck', 'V4Check', 'V6Check', 'CacheStateCheck', 'TileDomainCheck'
+        'BoundaryCheck2', 'BoundaryCheck3', 'CoverageCheck', 'CullCheck2', 'GreedyCheck', 'SkirtCheck', 'ThreadBuildCheck', 'V4Check', 'V6Check', 'CacheStateCheck', 'TileDomainCheck', 'HudWindowCheck', 'SwitchCheck'
     )
     # 单独说明为什么不进 -Check（避免“静默跳过 = 假绿”）
     $excluded = @(

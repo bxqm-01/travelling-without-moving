@@ -1,0 +1,47 @@
+package com.lodview.core;
+
+/**
+ * 每客户端 tick 的 fill 配额策略（B1）。
+ *
+ * <p>此前 {@code FILL_BUDGET_TILES + 4 = 10} 是硬编码的：L2 取 {@code 6-2=4}、
+ * 每个外层取 {@code drainDirty 1 + fillSome 2 = 3}，双外层时被分配满；
+ * 同时 L2 的 {@code drainDirtyTiles} 与 {@code refreshNearest} 根本没记账。
+ *
+ * <p>这里把口径集中到一处，按<b>实际外层数</b>计算总桶：
+ * <ul>
+ *   <li>L2：fill {@value #L2_FILL} + drain {@value #L2_DRAIN} + refresh {@value #L2_REFRESH}；</li>
+ *   <li>每个外层：drain {@value #OUTER_DRAIN} + fill {@value #OUTER_FILL}；</li>
+ *   <li>总数 = L2 份额 + 外层份额 × 外层数。</li>
+ * </ul>
+ * 只提供数字，不做运行时状态（纯函数，可离线验证）。
+ */
+public final class TickQuota {
+
+    public static final int L2_FILL = 4;
+    public static final int L2_DRAIN = 3;
+    public static final int L2_REFRESH = 1;
+    public static final int OUTER_FILL = 2;
+    public static final int OUTER_DRAIN = 1;
+    /** 定期复检周期（tick）：每次最多复检 {@value #REFRESH_PER_CALL} 个 tile，且每次复检计 1 个 fill 配额。 */
+    public static final int REFRESH_PERIOD = 10;
+    public static final int REFRESH_PER_CALL = 1;
+
+    private TickQuota() {
+    }
+
+    /** 本 tick 的 fill 总桶大小；{@code outerCount} 为外层数量（≥0）。 */
+    public static int fillTotal(int outerCount) {
+        final int outer = Math.max(0, outerCount);
+        return L2_FILL + L2_DRAIN + L2_REFRESH + outer * (OUTER_FILL + OUTER_DRAIN);
+    }
+
+    /** L2 本 tick 可用的 fill 配额（不包含外层份额）。 */
+    public static int l2Share() {
+        return L2_FILL + L2_DRAIN + L2_REFRESH;
+    }
+
+    /** 单个外层本 tick 可用的 fill 配额。 */
+    public static int outerShare() {
+        return OUTER_FILL + OUTER_DRAIN;
+    }
+}

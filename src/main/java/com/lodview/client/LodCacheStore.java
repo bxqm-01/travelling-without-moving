@@ -100,6 +100,11 @@ public final class LodCacheStore {
         EPOCH.incrementAndGet();
         TABLE.clear();
         LOADED.clear();
+        // D：观测计数按世界清零，避免跨存档累计的 cache= 读数误导。
+        REQUESTS.set(0);
+        HITS.set(0);
+        MISSES.set(0);
+        SAVES.set(0);
         dir = mc.gameDirectory.toPath().resolve("twm-cache")
                 .resolve(String.format(Locale.ROOT, "%016x", w));
         try {
@@ -218,11 +223,6 @@ public final class LodCacheStore {
                 LOG.debug("[TWM] 缓存写入失败 (c{}, {},{}): {}", cell, snap.tx(), snap.tz(), e.toString());
             }
         });
-    }
-
-    /** 读 tile 是否已经请求过（HUD 诊断用）。 */
-    public static int pendingLoads() {
-        return TABLE.requestedSize();
     }
 
     /** 换世界计数（0 表示还没进过世界）。 */

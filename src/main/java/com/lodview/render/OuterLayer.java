@@ -135,8 +135,8 @@ final class OuterLayer {
     }
 
     int filled() {
-        final java.util.Set<Long> s = layer.filler().trackedTiles();
-        return s == null ? -1 : s.size();
+        // D：fill= 的口径是“有数据的 tile 数”，不是追踪集大小（两者在事件丢失/部分填充时不一致）。
+        return layer.store().tilesWithData();
     }
 
     /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
@@ -341,10 +341,6 @@ final class OuterLayer {
             LOG.info("[TWM] l3 reconcile diff fill={} build={} evict={} (r={}, skip={})",
                     f, b, e, radiusTiles, skipTiles);
         }
-    }
-
-    int usedMb() {
-        return backend.usedBytes() / (1024 * 1024);
     }
 
     /** 每 tick：重读 1 个脏 tile、补至多 2 个 tile 数据、建至多 1 个 tile、隔 tick 淘汰。 */

@@ -73,6 +73,8 @@ public final class RegionSampler {
             });
     private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
     private static final Set<Long> MISSING = ConcurrentHashMap.newKeySet();
+    /** 读盘失败（IOException/NBT 损坏等，可重试）：key → 允许重试的时间戳(ns)。与 MISSING 分开。 */
+    private static final Map<Long, Long> READ_FAILED = new ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
@@ -80,6 +82,7 @@ public final class RegionSampler {
         CACHE.clear();
         PENDING.clear();
         MISSING.clear();
+        READ_FAILED.clear();
         // 关键：tried/regionDir 必须一起清。否则单机 A→B 换存档后 init 直接 return，
         // regionDir 仍指 A，会以 REGION 级读到旧世界的 mca 并压过 GEN。
         tried = false;
@@ -341,6 +344,13 @@ public final class RegionSampler {
         if (MISSING.contains(key)) {
             return null;
         }
+        final Long retryAt = READ_FAILED.get(key);
+        if (retryAt != null) {
+            if (System.nanoTime() < retryAt) {
+                return null;
+            }
+            READ_FAILED.remove(key);
+        }
         // 目录与代次都在主线程取快照：IO 途中 reset()/换世界不会把结果写回错的世界。
         final Path dir = regionDir;
         if (dir == null) {
@@ -356,6 +366,7 @@ public final class RegionSampler {
                     }
                     if (data != null) {
                         CACHE.put(key, data);
+                        READ_FAILED.remove(key);
                         // 读到真值必须通知：否则这一块永远停在 GEN/INTERP，直到玩家走近。
                         final var cb = onLoaded;
                         if (cb != null) {
@@ -363,6 +374,10 @@ public final class RegionSampler {
                         }
                     } else {
                         MISSING.add(key);
+                    }
+                } catch (ReadFailure ignored) {
+                    if (gen == GENERATION.get()) {
+                        READ_FAILED.put(key, System.nanoTime() + 2_000_000_000L);
                     }
                 } finally {
                     PENDING.remove(key);
@@ -467,7 +482,15 @@ public final class RegionSampler {
             }
             return out;
         } catch (Throwable ignored) {
-            return null;
+            // 区分“文件不存在（MISSING）”与“读盘/解码失败（可退避重试）”。
+            throw new ReadFailure();
+        }
+    }
+
+    /** 读盘失败信号：与“确认没有这个区块”分开，避免 expireMissing 把失败当缺失反复重读。 */
+    private static final class ReadFailure extends RuntimeException {
+        ReadFailure() {
+            super(null, null, false, false);
         }
     }
 

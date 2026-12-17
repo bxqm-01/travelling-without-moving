@@ -90,11 +90,15 @@ public final class LodRuntime {
 
     /** 把所有“隐藏开关”在一处打印出来：它们只可能来自 JVM 参数，出问题时至少要能在日志里看到。 */
     private static void logSwitches() {
-        LOG.info("[TWM] switches: l3off={} layers={} l4gen={} reconcile={}",
-                Boolean.getBoolean("lodview.l3off"),
-                System.getProperty("lodview.layers", ""),
-                Boolean.getBoolean("lodview.l4gen"),
-                RECONCILE_ACT);
+        final StringBuilder sb = new StringBuilder();
+        for (String p : com.lodview.core.SwitchTable.ALL) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(p.startsWith("lodview.") ? p.substring("lodview.".length()) : p)
+                    .append('=').append(Boolean.getBoolean(p));
+        }
+        LOG.info("[TWM] switches: {}", sb);
     }
 
     /** 对账动作开关（供外层读取）：默认 false，-Dlodview.reconcile=true 打开。 */
@@ -215,6 +219,8 @@ public final class LodRuntime {
     /** F3 面板文本缓存：2 Hz 刷新，onRenderGui 每帧只 draw；不缓存时每帧都要全表 stats + 拼 8 行字符串。 */
     private volatile String[] hudLines;
     private int hudTick;
+    /** F3 是否在上一采样时处于打开状态（D：重新打开时重置速率窗口，不把关闭期间的时间算进去）。 */
+    private boolean hudWasOpen;
     /** 单调 tick 计数：只用于“没数据/坏数据”的退避，不参与逻辑判定。 */
     private int nowTick;
     /** 已被原版覆盖、正在等待宽限的 tile → 首次发现它的 tick（宽度受 carve 环限制，量很小）。 */
@@ -226,7 +232,7 @@ public final class LodRuntime {
     /** 有列却拿不到 version 的 tile 数（5Hz 采样窗口内累计）；HUD 的 miss=。 */
     private volatile int missScan;
     /** 需求观测（PLAN-2.0 §11）：半径内还没有数据、也没有正在排队的 tile 数。 */
-    private volatile int demandNeed = -1;
+    private volatile int demandNeed;
     private int demandStatTick;
     /** P3-a 遮挡统计（只读）：每 60 tick 用高度场算 16 扇区地平线，统计“按此剔除会挡掉多少 tile”。 */
     private int occStatTick;
@@ -483,7 +489,7 @@ public final class LodRuntime {
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                 + "  draw=" + rt.backend.drawnTiles()
                 + "/" + (rt.backend.skippedTiles() + rt.backend.occludedTiles())
-                + "  need=" + (rt.demandNeed < 0 ? "?" : Integer.toString(rt.demandNeed))
+                + "  need=" + rt.demandNeed
                 + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
                 + "/" + mb(rt.backend.capacityBytes()) + "MB");
         if (rt.stack != null && !rt.stack.isEmpty()) {
@@ -546,6 +552,26 @@ public final class LodRuntime {
         occGridZ0 = Integer.MIN_VALUE;
         clearOccDirty();
         occTableDirty = true;
+        // D：窗口统计/诊断读数一并清零，避免传送后仍显示旧位置或旧窗口的速率。
+        demandNeed = 0;
+        demandStatTick = 0;
+        recFill = 0;
+        recBuild = 0;
+        recEvict = 0;
+        occScanned = 0;
+        occBlocked = 0;
+        occMaxTan = Float.NEGATIVE_INFINITY;
+        occDark = false;
+        hudStats = null;
+        hudLines = null;
+        hudTick = 0;
+        hudWasOpen = false;
+        buildRate = 0;
+        meshRateKb = 0;
+        lastMeshBytes = 0;
+        lastBuilds = 0;
+        missAcc = 0;
+        missScan = 0;
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -602,7 +628,7 @@ public final class LodRuntime {
         if (rgbRaw == 0) {
             return -1L;
         }
-        if (LIVE_DBG.getAndIncrement() < 10) {
+        if (debugHud() && LIVE_DBG.getAndIncrement() < 10) {
             LOG.info("[TWM] live column ({},{}) h={} state={} rgb={}",
                     x, z, surface, state, Integer.toHexString(rgbRaw));
         }
@@ -618,7 +644,7 @@ public final class LodRuntime {
                 mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos), emission, sky);
         final int rgb = rgbRaw;
         // 取证：region 与 live 对同一列的高度若差 1 格，就是"顶层草方块被剔掉"的来源。
-        if (DIFF_DBG.getAndIncrement() < 24) {
+        if (debugHud() && DIFF_DBG.getAndIncrement() < 24) {
             long rs = RegionSampler.sample(mc, x, z);
             if (rs > 0) {
                 int rh = com.lodview.core.Column.height(rs);
@@ -649,12 +675,16 @@ public final class LodRuntime {
      * <p>它回答的是：当前半径里，有多少 tile 是真缺数据（need）、有多少已经有数据（have）。
      * 如果 need 远小于我们每秒发出的请求量，说明现调度在做大量不必要的工作。
      */
-    private void demandStats(int ctx, int ctz, int radiusTiles) {
+    private void demandStats(int ctx, int ctz, int radiusTiles, int innerTiles) {
         int need = 0;
         int have = 0;
         for (int dz = -radiusTiles; dz <= radiusTiles; dz++) {
             for (int dx = -radiusTiles; dx <= radiusTiles; dx++) {
                 if ((long) dx * dx + (long) dz * dz > (long) radiusTiles * radiusTiles) {
+                    continue;
+                }
+                // D：与 Reconciler 同一期望域：内圈（交给原版）不计入 need。
+                if ((long) dx * dx + (long) dz * dz < (long) innerTiles * innerTiles) {
                     continue;
                 }
                 if (store.version(ctx + dx, ctz + dz) >= 0) {
@@ -886,9 +916,10 @@ public final class LodRuntime {
     }
 
     private void tick(Minecraft mc) {
-        // U1：每层要保留自己的 fill 名额（L2 取 4，每个外层取 1 个 drainDirty + 2 个 fillSome），
-        // 所以基准名额比 FILL_BUDGET_TILES 多 4：单外层时 4+3=7、双外层时 4+3+3=10。
-        budget = new WorkBudget(FILL_BUDGET_TILES + 4, spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
+        // B1：总 fill 桶按实际外层数计算；L2 的 fill/drain/refresh 与每层的 drain/fill 统一记到 WorkBudget。
+        final int outerCount = stack != null ? stack.size() : 0;
+        budget = new WorkBudget(com.lodview.core.TickQuota.fillTotal(outerCount),
+                spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -926,7 +957,7 @@ public final class LodRuntime {
         //     只打日志 + HUD，不改任何调度行为；用于判断「发出去的请求到底有多少是必要的」。
         if (debugHud() && (nowTick - demandStatTick) >= 600) {
             demandStatTick = nowTick;
-            demandStats(ctx, ctz, radiusTiles);
+            demandStats(ctx, ctz, radiusTiles, innerTiles);
         }
         // 0c) 遮挡统计（P3-a）：每 60 tick / 移动 >16 格 / 地形被改过时重建扇区表。
         //     地形改动只提前到 10 tick 之后重建（挖掘时事件很密，避免每 tick 重采 1681 列）。
@@ -957,15 +988,15 @@ public final class LodRuntime {
         final long fillT0 = System.nanoTime();
         // 给外层留足名额（U1：初始 +4，外层各需 1 个 drainDirty + 2 个 fillSome），
         // 否则 L2 先跑会把本 tick 的桶吃干（L3/L4 只有 2/tick，更怕饿）。
-        final int l2Fill = budget.takeFill(Math.max(1, spec.budget(FILL_BUDGET_TILES) - 2));
+        final int l2Fill = budget.takeFill(com.lodview.core.TickQuota.L2_FILL);
         filler.fillSome(ctx, ctz, radiusTiles, l2Fill, innerTiles, nowTick);
         com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
-        //    每 20 tick 重读最近的一圈，靠 store 版本变化触发重建 —— “只要有数据就渲染”。
-        if ((++refreshCounter % 5) == 0) {
-            refreshNearest(ctx, ctz, 4);
+        //    每 10 tick 复检 1 个缺列/无版本的 tile（计入 fill 配额），靠 store 版本变化触发重建。
+        if ((++refreshCounter % com.lodview.core.TickQuota.REFRESH_PERIOD) == 0) {
+            refreshNearest(ctx, ctz, com.lodview.core.TickQuota.REFRESH_PER_CALL, budget);
         }
-        drainDirtyTiles(ctx, ctz, radiusTiles, innerTiles, px, pz);
+        drainDirtyTiles(ctx, ctz, radiusTiles, innerTiles, px, pz, budget);
 
         // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
         int submitted = 0;
@@ -1095,15 +1126,23 @@ public final class LodRuntime {
             stack.tick(mc, budget);
         }
 
-        // 4) HUD 统计 2 Hz：每帧遍历两千多个 tile 的锁开销没有必要，攒到 500ms 一次。
-        if ((++hudTick % 10) == 0 && debugHud()) {
+        // 4) HUD 统计 5 Hz：只在 F3 打开时采样；关闭期间不积攒，重开时把速率基线重置。
+        final boolean hudOpen = debugHud();
+        if (!hudOpen) {
+            hudWasOpen = false;
+        } else if ((++hudTick % com.lodview.core.HudWindow.SAMPLE_TICKS) == 0) {
             hudStats = store.stats();
-            // 区间增量：采样窗口是 10 tick = 0.5 s，所以要乘 2 才是每秒；乘 5 会把读数放大 2.5 倍。
             final long meshBytes = ColumnPipeline.MESH_BYTES.get();
             final long builds = ColumnPipeline.BUILDS.get();
-            if (hudTick > 10) {
-                meshRateKb = (int) ((meshBytes - lastMeshBytes) / 1024L * 2L);
-                buildRate = (int) ((builds - lastBuilds) * 2L);
+            if (hudWasOpen) {
+                meshRateKb = com.lodview.core.HudWindow.kbPerSecond(meshBytes - lastMeshBytes,
+                        com.lodview.core.HudWindow.SAMPLE_TICKS);
+                buildRate = com.lodview.core.HudWindow.perSecond(builds - lastBuilds,
+                        com.lodview.core.HudWindow.SAMPLE_TICKS);
+            } else {
+                hudWasOpen = true;
+                meshRateKb = 0;
+                buildRate = 0;
             }
             lastMeshBytes = meshBytes;
             lastBuilds = builds;
@@ -1329,19 +1368,25 @@ public final class LodRuntime {
     }
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
-    private void drainDirtyTiles(int ctx, int ctz, int radius, int inner, int px, int pz) {
+    private void drainDirtyTiles(int ctx, int ctz, int radius, int inner, int px, int pz, WorkBudget budget) {
         final int tb = store.tileBlocks();
-        for (int n = 0; n < spec.budget(DRAIN_BUDGET_TILES); n++) {
-            final Long k = DIRTY_TILES.poll();
+        while (true) {
+            final Long k = DIRTY_TILES.peek();
             if (k == null) {
                 return;
             }
-            QUEUED.remove(k);
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (!com.lodview.core.TilePolicy.l2DirtyRelevant(tx, tz, ctx, ctz, radius, inner, tb, px, pz)) {
+                DIRTY_TILES.poll();
+                QUEUED.remove(k);
                 continue;
             }
+            if (budget.takeFill(1) <= 0) {
+                return;
+            }
+            DIRTY_TILES.poll();
+            QUEUED.remove(k);
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
@@ -1394,7 +1439,7 @@ public final class LodRuntime {
      * <p>早期 tile 可能在 region/活区块数据就绪前就建好了，留下永久空洞；
      * 这里靠 store 的版本号变化触发重建，做到“数据一到就渲染”。
      */
-    private void refreshNearest(int ctx, int ctz, int count) {
+    private void refreshNearest(int ctx, int ctz, int count, WorkBudget budget) {
         final int inner = Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance() / 2);
         final int span = Math.max(1, radiusTiles - inner + 1);
         // 游标：每轮从不同环开始，避免永远只复检最内圈那几块（旧实现固定从 inner 起）。
@@ -1409,6 +1454,12 @@ public final class LodRuntime {
                     }
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
+                    if (store.version(tx, tz) >= 0 && store.columnsWithData(tx, tz) >= 1024) {
+                        continue;
+                    }
+                    if (budget.takeFill(1) <= 0) {
+                        return;
+                    }
                     reloadTile(tx, tz);
                     done++;
                 }

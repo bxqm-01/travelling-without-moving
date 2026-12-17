@@ -4,12 +4,8 @@ package com.lodview.core;
  * 单一删除路径：所有“这个 tile 的网格/数据不要了”都从这里走，避免内圈挖空、
  * 覆盖让位、外侧淘汰、换世界各写一套、各漏一半。
  *
- * <p>三种强度：
- * <ul>
- *   <li>{@link #mesh}：只丢 VBO 与“已建”记忆，数据留着（内圈让位给原版，走回来还能用）；</li>
- *   <li>{@link #evict}：丢 VBO + 数据 + 填充位（飞远/换世界）；</li>
- *   <li>{@link #fill}：只清填充位（重读数据前用）。</li>
- * </ul>
+ * <p>当前唯一使用的强度是 {@link #evict}（丢 VBO + 数据 + 填充位，飞远/换世界/覆盖让位）。
+ * 旧的 {@code mesh}/{@code fill} 半强度没有调用点，已删除（D）。
  *
  * <p>纯接口编排，不碰 GL/线程；渲染层实现 {@link Sink}。
  */
@@ -33,22 +29,11 @@ public final class TileEvictor {
     private TileEvictor() {
     }
 
-    /** 内圈让位：只丢网格，数据保留。 */
-    public static void mesh(Sink sink, long key, int tx, int tz) {
-        sink.forgetRecord(key);
-        sink.disposeMesh(tx, tz);
-    }
-
     /** 完整淘汰：网格 + 数据 + 填充位。 */
     public static void evict(Sink sink, long key, int tx, int tz) {
         sink.forgetRecord(key);
         sink.disposeMesh(tx, tz);
         sink.dropData(tx, tz);
-        sink.forgetFill(tx, tz);
-    }
-
-    /** 重读前只清填充位。 */
-    public static void fill(Sink sink, int tx, int tz) {
         sink.forgetFill(tx, tz);
     }
 

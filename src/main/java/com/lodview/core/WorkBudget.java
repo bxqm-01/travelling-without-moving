@@ -46,29 +46,11 @@ public final class WorkBudget {
         return n;
     }
 
-    /** 退还 fill（例如 fillTile 实际没写任何列）。 */
-    public void refundFill(int n) {
-        if (n > 0) {
-            fillTiles += n;
-        }
-    }
-
     /** 退还 build（例如快照为空，未提交）。 */
     public void refundBuild(int n) {
         if (n > 0) {
             buildUnits += n;
         }
-    }
-
-    /** 退还 upload 字节（例如上传失败）。 */
-    public void refundUpload(long n) {
-        if (n > 0) {
-            uploadBytes += n;
-        }
-    }
-
-    public int fillRemaining() {
-        return fillTiles;
     }
 
     public int buildRemaining() {
@@ -77,13 +59,6 @@ public final class WorkBudget {
 
     public long uploadRemaining() {
         return uploadBytes;
-    }
-
-    /** 最远层预留：从当前 build 配额里划走 reserve，剩下的给普通层；配额不足时返回 0。 */
-    public int reserveBuild(int reserve) {
-        final int n = Math.min(Math.max(0, reserve), buildUnits);
-        buildUnits -= n;
-        return n;
     }
 
     @Override

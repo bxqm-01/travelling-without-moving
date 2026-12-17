@@ -318,6 +318,19 @@ public final class MapLodStore implements LodStore {
         return tiles.size();
     }
 
+    /** 有数据（至少一列有效）的 tile 数：HUD 的 fill= 口径（D）。 */
+    public int tilesWithData() {
+        int n = 0;
+        for (Tile tile : tiles.values()) {
+            synchronized (tile.lock) {
+                if (tile.valid > 0) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
     @Override
     public void removeTile(int tx, int tz) {
         tiles.remove(key(tx, tz));

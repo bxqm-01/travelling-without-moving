@@ -402,3 +402,12 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：`build.ps1 -Check` ALL CHECKS PASS；`VertDump`/`VertDumpL3` 不变。
 - 部署：`travelling_without_moving-1.5.47-beta.jar`（163289 B，SHA256 `F33FE0DA4E203D57045B8962CC8062A81FEFFDCC96E2982FC40B549A47896B45`）。
 - 待实机：multiDraw 异常时画面不消失/不连锁停模组；外层大面积重建时帧时间平稳；回滚 1.5.46-beta。
+
+## 1.5.48-beta — 批次4 Step 3（B 预算/调度小项 + D HUD/日志/死代码）
+
+- B1：新增 `core/TickQuota`（L2 fill 4 / drain 3 / refresh 1，外层 fill 2 + drain 1；`fillTotal(outerCount)`）。L2 `fillSome` 改固定取 4；`refreshNearest` 由每 5 tick 复检 4 个 tile 改为每 10 tick 复检 1 个「无版本或缺列」tile 且走 `budget.takeFill(1)`；`drainDirtyTiles` 改为先域过滤（`TilePolicy.l2DirtyRelevant`）再计费，队列为空/域外不耗预算。
+- B2：`RegionSampler` 新增 `READ_FAILED`（key→重试时间 ns，退避 2 秒），`readChunkData` 的 IO/解码异常抛私有 `ReadFailure`，不再与「文件不存在」共用 `MISSING`；`reset()` 清 `READ_FAILED`。`LodGenQueue.refill` 内带上限 `min(OUTER_BAND_BONUS_FROM-1, RADIUS_CHUNKS)`，RADIUS=24 时不再白生成 24..47 环。`TileEvictor` 删除零调用 `mesh()/fill()`。`LodCacheStore.ensureWorld` 换世界清零 `REQUESTS/HITS/MISSES/SAVES`，删除零调用 `pendingLoads()`。`OuterLayer` 删除零调用 `usedMb()`，`filled()` 改用 `MapLodStore.tilesWithData()`。`LayerStack` 删除零调用 `layers()`，外层 HUD `rec=` 改 `recStat=`。
+- D：新增 `core/HudWindow`（`SAMPLE_TICKS=10`、`perSecond`/`kbPerSecond`）与 `core/SwitchTable`（真实属性表：`lodview.l3off/l4off/nomultidraw/noscissor/reconcile`）；`LodRuntime.logSwitches()` 改为遍历该表；HUD 速率按 10 tick 窗口换算，关闭再打开时重置基线（`hudWasOpen`），不再显示放大倍数；`demandStats` 增加 `innerTiles` 参数并跳过内圈，`need` 初值 0 不再显示 `?`；`hardReset` 清零 demand/rec/occ/hud 窗口统计；`LIVE_DBG/DIFF_DBG` 加 `debugHud()` 门控。
+- 离线：新增 `scratch/HudWindowCheck`（19 项 PASS）、`scratch/SwitchCheck`（8 项 PASS）、更新 `BudgetPolicyCheck`；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
+- 部署：`travelling_without_moving-1.5.48-beta.jar`（165977 B，SHA256 `119391396E701328079F19CC1F6D81BE896F03A5E7A850478E2DC81B8A76BE6F`）。
+- 待实机：`build/s`、`prune`、`need/rec/drop/fill` 与 1.5.45/1.5.47 对比不恶化；F3 读数与窗口一致；回滚 1.5.47-beta。

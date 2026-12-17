@@ -380,7 +380,9 @@ public final class LodGenQueue {
         final int skip = skipChunks();
         // 两条带各自枚举、各自限额：此前共用一个 8192 的额度且从 ring 0 起扫，
         // rd=12 时环 12..47 就有 8k+ 个待办，外带（L3）一个都进不来 —— L2/L3 永远不同步的根因。
-        refillBand(center, 0, OUTER_BAND_BONUS_FROM - 1, PENDING, REFILL_CAP_INNER, skip);
+        // B2：内带上限不能超过 RADIUS_CHUNKS，否则 RADIUS=24 时会白生成 24..47 环（随即被 prune）。
+        final int innerTop = Math.min(OUTER_BAND_BONUS_FROM - 1, RADIUS_CHUNKS);
+        refillBand(center, 0, innerTop, PENDING, REFILL_CAP_INNER, skip);
         final int outer0 = Math.max(OUTER_BAND_BONUS_FROM, skip);
         final int outer1 = Math.max(outer0 - 1, RADIUS_CHUNKS);
         refillBand(center, outer0, outer1, OUTER, REFILL_CAP_OUTER, skip);

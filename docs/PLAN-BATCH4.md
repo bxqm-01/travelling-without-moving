@@ -1,12 +1,14 @@
 # 批次 4 修复计划（v2，经独立批判修订）
 
-状态：**已获用户批准，执行中（Step 0–2 完成）**。v1 经只读子代理 `plan4-critic` 对照源码批判，已按下文修订。
+状态：**已获用户批准，执行中（Step 0–3 完成）**。v1 经只读子代理 `plan4-critic` 对照源码批判，已按下文修订。
 基线：`release/1.4.0`，HEAD `54e7912`（1.5.45-beta，V3a 合成 scissor 已部署）。
 
 ## 执行记录
 
 - Step 0（完成）：`build.ps1` 门禁硬化——JDK 自动探测（JAVA_HOME/Zulu）、缺 java/检查器源码/编译失败显式失败、版本号单点常量、检查器清单补入 9 个可离线跑检查并显式列出不纳入项、`-Check` 内置 VertDump/VertDumpL3 哈希门禁（期望值硬编码比对）。`build.ps1 -Check` ALL CHECKS PASS（36 项检查 + 2 门禁），基线 1.5.45 行为零变化。
-- Step 2（完成，1.5.47-beta）：A4.1 multiDraw 异常局部降级重画（不抛、只记一次日志）；A4.3 render 异常只停渲染提交不连锁 `fail()`；A4.2 外层上传纳入 `WorkBudget` 且失败日志独立。`build.ps1 -Check` ALL CHECKS PASS，VertDump/VertDumpL3 不变。`n- Step 1（完成，1.5.46-beta）：A1 缓存请求状态机（`core/CacheRequestTable` + Entry epoch + apply 二次校验 + resetRequests）；A2 外层写/建/回灌域统一切比雪夫 `outerWriteDomain`、脏队列先取后计费/强制修复入队、淘汰域 `outerEvictDomain` + 周期全表兜底；A3 `Reconciler.scanBookSquare` 与 `fillSome` squareSkip（L2 不变）。新增 `CacheStateCheck`/`TileDomainCheck`，`build.ps1 -Check` ALL CHECKS PASS（26 项 + 2 门禁），VertDump/VertDumpL3 不变。
+- Step 1（完成，1.5.46-beta）：A1 缓存请求状态机（`core/CacheRequestTable` + Entry epoch + apply 二次校验 + resetRequests）；A2 外层写/建/回灌域统一切比雪夫 `outerWriteDomain`、脏队列先取后计费/强制修复入队、淘汰域 `outerEvictDomain` + 周期全表兜底；A3 `Reconciler.scanBookSquare` 与 `fillSome` squareSkip（L2 不变）。新增 `CacheStateCheck`/`TileDomainCheck`，`build.ps1 -Check` ALL CHECKS PASS（26 项 + 2 门禁），VertDump/VertDumpL3 不变。
+- Step 2（完成，1.5.47-beta）：A4.1 multiDraw 异常局部降级重画（不抛、只记一次日志）；A4.3 render 异常只停渲染提交不连锁 `fail()`；A4.2 外层上传纳入 `WorkBudget` 且失败日志独立。`build.ps1 -Check` ALL CHECKS PASS，VertDump/VertDumpL3 不变。
+- Step 3（完成，1.5.48-beta）：B1 配额重算（`core/TickQuota`：L2 fill 4 / drain 3 / refresh 1 / 外层 fill 2 + drain 1，`refreshNearest` 改为每 10 tick 1 个缺列/无版本 tile 并计费，`drainDirtyTiles` 先域过滤再计费，L2 fill 改固定 4）；B2 小项（`RegionSampler` 拆 `READ_FAILED` 退避 2s 与 `MISSING`；`LodGenQueue.refill` 内带不超过 `RADIUS_CHUNKS`；`TileEvictor` 删未用 `mesh/fill`；`LodCacheStore` 换世界清观测计数、删 `pendingLoads`；`OuterLayer` 删 `usedMb`、`filled()` 用 `tilesWithData()`）；D 诊断（`core/HudWindow`、`core/SwitchTable`、HUD 速率/窗口换算与丢帧重置、`demandStats` 扣内圈且 need 不再显示 `?`、`hardReset` 清统计、`LIVE_DBG/DIFF_DBG` 加 `debugHud()` 门控、外层 HUD `rec=`→`recStat=`）。新增 `HudWindowCheck`/`SwitchCheck` 并更新 `BudgetPolicyCheck`；`build.ps1 -Check` ALL CHECKS PASS，VertDump/VertDumpL3 不变。
 
 ## 0. 背景与原则
 

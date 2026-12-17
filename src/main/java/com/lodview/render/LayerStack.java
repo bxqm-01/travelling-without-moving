@@ -4,7 +4,6 @@ import com.lodview.core.FrustumInfo;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -27,10 +26,6 @@ final class LayerStack {
 
     int size() {
         return layers.size();
-    }
-
-    List<OuterLayer> layers() {
-        return Collections.unmodifiableList(layers);
     }
 
     void tick(net.minecraft.client.Minecraft mc, com.lodview.core.WorkBudget budget) {
@@ -116,7 +111,7 @@ final class LayerStack {
                     + " drop=" + l.dirtyDropped()
                     + " cut=" + l.occludedTiles()
                     + " r=" + l.radiusNow() + " cov=" + l.coverPct() + "%"
-                    + " rec=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
+                    + " recStat=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
         }
         return out;
     }
