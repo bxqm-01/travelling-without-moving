@@ -411,3 +411,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：新增 `scratch/HudWindowCheck`（19 项 PASS）、`scratch/SwitchCheck`（8 项 PASS）、更新 `BudgetPolicyCheck`；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
 - 部署：`travelling_without_moving-1.5.48-beta.jar`（165977 B，SHA256 `119391396E701328079F19CC1F6D81BE896F03A5E7A850478E2DC81B8A76BE6F`）。
 - 待实机：`build/s`、`prune`、`need/rec/drop/fill` 与 1.5.45/1.5.47 对比不恶化；F3 读数与窗口一致；回滚 1.5.47-beta。
+
+## 1.5.49-beta — 批次4 Step 4（C1 遮挡跨扇区保守 + C2 相机统一/线程安全）
+
+- C1：core/OcclusionPlan.blockedRect 重写——取矩形水平覆盖的全部扇区（跨 0° 环绕、边界各多扩一个扇区）的最小地平线 tan；任一扇区 -inf 则不剔；顶面最大仰角 tan 取四角与最近点的最大值（覆盖 topY≥eyeY 在最近点、topY<eyeY 在最远角）；相机在矩形内或张角 ≥135° 不剔；仍保留 minDist 保护。scratch/OcclusionCheck 增 10 组用例（中间扇区山谷不剔、全扇区高剔、跨 0° 环绕、-inf、远处无关扇区、俯视最远角、仰视最近点）。
+- C2：LodRuntime 新增 camX/camY/camZ/camValid（每帧 ender() 从 event camera 位置更新）；occlusionStats 与重建触发按上一帧相机位置（未取得回退玩家）；markOccDirty 改按相机位置过滤并用 occDirtyLock 保护脏 bbox 更新，occlusionStats 原子快照并清空；hardReset 清 camValid。
+- 离线：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、VertDumpL3 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
+- 部署：`travelling_without_moving-1.5.49-beta.jar`（167023 B，SHA256 `034A1E19838A245978D5B5E44708A9A810FF75ED6143E9B65D880E1AA04D3B8E`）。
+- 待实机：第三人称/山脊/高差下地平线剔除不误剔（少剔可接受）；切换视角/相机偏移时遮挡一致；回滚 1.5.48-beta。

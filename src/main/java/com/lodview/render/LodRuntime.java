@@ -247,6 +247,13 @@ public final class LodRuntime {
     private double occFrameY;
     private double occFrameZ;
     private volatile float[] occFrameTans;
+    /** C2：每帧由 render() 从 event.getCamera() 缓存的相机位置；tick 的遮挡表也用它，保持同源。 */
+    private volatile double camX;
+    private volatile double camY;
+    private volatile double camZ;
+    private volatile boolean camValid;
+    /** C2：markOccDirty 跨线程写脏 bbox 的锁（RegionSampler IO 线程 / 服务端线程也会进来）。 */
+    private final Object occDirtyLock = new Object();
     /** 地形被改过 / 区块到达：下一轮统计要把表重算（挖开一堵墙不该等满 60 tick）。 */
     private volatile boolean occTableDirty = true;
     /** U9：遮挡表复用的高度网格（41×41），以及上次网格原点与脏 bbox。 */
@@ -550,6 +557,7 @@ public final class LodRuntime {
         occTans = null;
         occGridX0 = Integer.MIN_VALUE;
         occGridZ0 = Integer.MIN_VALUE;
+        camValid = false;
         clearOccDirty();
         occTableDirty = true;
         // D：窗口统计/诊断读数一并清零，避免传送后仍显示旧位置或旧窗口的速率。
@@ -704,12 +712,16 @@ public final class LodRuntime {
      * 地平线正切，再用本层 tile 中心的高度判断“是否低于地平线”。只写计数，不改绘制/加载。
      */
     private void occlusionStats(Minecraft mc, int ctx, int ctz, int radiusTiles) {
-        final double eye = mc.player.getEyeY();
+        // C2：与 render() 同源——有帧缓存就用相机位置，没有时才回退玩家。
+        final double cx = camValid ? camX : mc.player.getX();
+        final double cy = camValid ? camY : mc.player.getEyeY();
+        final double cz = camValid ? camZ : mc.player.getZ();
+        final double eye = cy;
         // 地下/洞穴闸：眼高很低且没有天光时，四周表面都在头顶，地平线会把 160 格以外的 L2
         // 整片剔掉（从洞口看出去 192–768 出现硬缺口）。此处直接让表失效 = 不剔除（宁可不剔）。
         occDark = eye < 20.0 && mc.level != null
                 && mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,
-                        net.minecraft.core.BlockPos.containing(mc.player.getX(), eye, mc.player.getZ())) < 4;
+                        net.minecraft.core.BlockPos.containing(cx, eye, cz)) < 4;
         if (occDark) {
             occTans = null;
             occGridX0 = Integer.MIN_VALUE;
@@ -717,8 +729,8 @@ public final class LodRuntime {
             clearOccDirty();
             return;
         }
-        final double px = mc.player.getX();
-        final double pz = mc.player.getZ();
+        final double px = cx;
+        final double pz = cz;
         final int step = OCC_STEP;
         final int n = OCC_N;
         if (occHeights == null) {
@@ -728,16 +740,32 @@ public final class LodRuntime {
         final int x0 = (int) Math.floor(px) - (n / 2) * step;
         final int z0 = (int) Math.floor(pz) - (n / 2) * step;
         final boolean sameGrid = x0 == occGridX0 && z0 == occGridZ0;
-        final boolean partial = sameGrid && occDirtyMinX <= occDirtyMaxX && occDirtyMinZ <= occDirtyMaxZ;
+        // C2：脏 bbox 快照与清空放在锁内，跨线程 markOccDirty 不丢更新。
+        final int dMinX;
+        final int dMaxX;
+        final int dMinZ;
+        final int dMaxZ;
+        synchronized (occDirtyLock) {
+            dMinX = occDirtyMinX;
+            dMaxX = occDirtyMaxX;
+            dMinZ = occDirtyMinZ;
+            dMaxZ = occDirtyMaxZ;
+            occDirtyMinX = Integer.MAX_VALUE;
+            occDirtyMaxX = Integer.MIN_VALUE;
+            occDirtyMinZ = Integer.MAX_VALUE;
+            occDirtyMaxZ = Integer.MIN_VALUE;
+            occTableDirty = false;
+        }
+        final boolean partial = sameGrid && dMinX <= dMaxX && dMinZ <= dMaxZ;
         int ix0 = 0;
         int ix1 = n - 1;
         int iz0 = 0;
         int iz1 = n - 1;
         if (partial) {
-            ix0 = Math.max(0, Math.floorDiv(occDirtyMinX - x0, step) - 1);
-            ix1 = Math.min(n - 1, Math.floorDiv(occDirtyMaxX - x0, step) + 1);
-            iz0 = Math.max(0, Math.floorDiv(occDirtyMinZ - z0, step) - 1);
-            iz1 = Math.min(n - 1, Math.floorDiv(occDirtyMaxZ - z0, step) + 1);
+            ix0 = Math.max(0, Math.floorDiv(dMinX - x0, step) - 1);
+            ix1 = Math.min(n - 1, Math.floorDiv(dMaxX - x0, step) + 1);
+            iz0 = Math.max(0, Math.floorDiv(dMinZ - z0, step) - 1);
+            iz1 = Math.min(n - 1, Math.floorDiv(dMaxZ - z0, step) + 1);
         }
         for (int iz = iz0; iz <= iz1; iz++) {
             for (int ix = ix0; ix <= ix1; ix++) {
@@ -749,7 +777,6 @@ public final class LodRuntime {
         }
         occGridX0 = x0;
         occGridZ0 = z0;
-        clearOccDirty();
         float[] tans = occTans;
         if (tans == null) {
             tans = new float[com.lodview.core.OcclusionPlan.SECTORS];
@@ -820,12 +847,21 @@ public final class LodRuntime {
      * 范围外的事件不可能影响扇区地平线，直接忽略（NeighborNotify 这类高频事件因此被节流）。
      */
     private void markOccDirty(int wx0, int wz0, int wx1, int wz1) {
-        final Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null) {
-            return;
+        final double cx;
+        final double cz;
+        if (camValid) {
+            cx = camX;
+            cz = camZ;
+        } else {
+            final Minecraft mc = Minecraft.getInstance();
+            if (mc == null || !mc.isSameThread() || mc.player == null) {
+                return;
+            }
+            cx = mc.player.getX();
+            cz = mc.player.getZ();
         }
-        final int px = (int) Math.floor(mc.player.getX());
-        final int pz = (int) Math.floor(mc.player.getZ());
+        final int px = (int) Math.floor(cx);
+        final int pz = (int) Math.floor(cz);
         final int maxX = px + OCC_HALF_BLOCKS + OCC_STEP;
         final int minX = px - OCC_HALF_BLOCKS - OCC_STEP;
         final int maxZ = pz + OCC_HALF_BLOCKS + OCC_STEP;
@@ -833,18 +869,22 @@ public final class LodRuntime {
         if (wx1 < minX || wx0 > maxX || wz1 < minZ || wz0 > maxZ) {
             return;
         }
-        occDirtyMinX = Math.min(occDirtyMinX, Math.max(minX, wx0));
-        occDirtyMaxX = Math.max(occDirtyMaxX, Math.min(maxX, wx1));
-        occDirtyMinZ = Math.min(occDirtyMinZ, Math.max(minZ, wz0));
-        occDirtyMaxZ = Math.max(occDirtyMaxZ, Math.min(maxZ, wz1));
-        occTableDirty = true;
+        synchronized (occDirtyLock) {
+            occDirtyMinX = Math.min(occDirtyMinX, Math.max(minX, wx0));
+            occDirtyMaxX = Math.max(occDirtyMaxX, Math.min(maxX, wx1));
+            occDirtyMinZ = Math.min(occDirtyMinZ, Math.max(minZ, wz0));
+            occDirtyMaxZ = Math.max(occDirtyMaxZ, Math.min(maxZ, wz1));
+            occTableDirty = true;
+        }
     }
 
     private void clearOccDirty() {
-        occDirtyMinX = Integer.MAX_VALUE;
-        occDirtyMaxX = Integer.MIN_VALUE;
-        occDirtyMinZ = Integer.MAX_VALUE;
-        occDirtyMaxZ = Integer.MIN_VALUE;
+        synchronized (occDirtyLock) {
+            occDirtyMinX = Integer.MAX_VALUE;
+            occDirtyMaxX = Integer.MIN_VALUE;
+            occDirtyMinZ = Integer.MAX_VALUE;
+            occDirtyMaxZ = Integer.MIN_VALUE;
+        }
     }
 
     /**
@@ -961,8 +1001,10 @@ public final class LodRuntime {
         }
         // 0c) 遮挡统计（P3-a）：每 60 tick / 移动 >16 格 / 地形被改过时重建扇区表。
         //     地形改动只提前到 10 tick 之后重建（挖掘时事件很密，避免每 tick 重采 1681 列）。
-        final double occMovedX = mc.player.getX() - occStatX;
-        final double occMovedZ = mc.player.getZ() - occStatZ;
+        final double occPx = camValid ? camX : mc.player.getX();
+        final double occPz = camValid ? camZ : mc.player.getZ();
+        final double occMovedX = occPx - occStatX;
+        final double occMovedZ = occPz - occStatZ;
         // U9：最小 10 tick 间隔——高速移动时每 tick 重建一次表（1681 列加锁读）没有必要。
         final int occAge = nowTick - occStatTick;
         if (occAge >= OCC_MIN_REBUILD_TICKS
@@ -1563,17 +1605,14 @@ public final class LodRuntime {
     private void render(FrustumInfo frustum) {
         // V3a：每帧从这里开始累计所有层实际提交绘制的屏幕包围盒（合成 pass 用它做 scissor）。
         LodScreenBounds.reset();
-        // V2：每帧只取一次相机/遮挡参数；逐 tile 的 occluder 谓词只读这些字段。
-        final Minecraft frameMc = Minecraft.getInstance();
-        if (frameMc != null && frameMc.player != null) {
-            occFrameX = frameMc.player.getX();
-            occFrameY = frameMc.player.getEyeY();
-            occFrameZ = frameMc.player.getZ();
-        } else {
-            occFrameX = frustum.camX();
-            occFrameY = frustum.camY();
-            occFrameZ = frustum.camZ();
-        }
+        // V2/C2：每帧只取一次相机参数；遮挡表（tick）与逐 tile 谓词（render）同源用相机位置。
+        camX = frustum.camX();
+        camY = frustum.camY();
+        camZ = frustum.camZ();
+        camValid = true;
+        occFrameX = frustum.camX();
+        occFrameY = frustum.camY();
+        occFrameZ = frustum.camZ();
         occFrameTans = occDark ? null : occTans;
         backend.draw(frustum, 1.0f);
         if (stack != null && !stack.isEmpty()) {

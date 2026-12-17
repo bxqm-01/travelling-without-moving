@@ -176,6 +176,65 @@ public final class OcclusionCheck {
                         && OcclusionPlan.sectorOf(1, -1) == 56,
                 "45° 对角线扇区错误");
 
+        // 10) C1：跨扇区保守判定
+        final double camX = 0;
+        final double camZ = 0;
+        final double eye64 = 64;
+        // 10a) 中间扇区有山谷（四角扇区都够高）→ 不剔
+        final float[] valley = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(valley, 0.8f);
+        valley[OcclusionPlan.sectorOf(230, 30)] = -0.5f;   // 四角之间的中间扇区（1 号）
+        check("rect middle-sector valley not blocked",
+                !OcclusionPlan.blockedRect(valley, 200, 0, 64, camX, camZ, 63, eye64, 0.01, 160),
+                "中间扇区是谷口时不能整块剔除");
+        checks++;
+        // 10b) 所有覆盖扇区都够高 → 剔
+        final float[] allHigh = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(allHigh, 0.8f);
+        check("rect all-sectors high blocked",
+                OcclusionPlan.blockedRect(allHigh, 200, 0, 64, camX, camZ, 63, eye64, 0.01, 160),
+                "全部覆盖扇区都高于 tile 顶面应剔除");
+        checks++;
+        // 10c) 跨 0°：矩形跨 +X 轴，覆盖扇区包含 63/0/1…；使 63 号为 -inf 时不剔
+        final float[] wrap = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(wrap, 0.8f);
+        check("rect crossing 0 blocked",
+                OcclusionPlan.blockedRect(wrap, 200, -20, 40, camX, camZ, 63, eye64, 0.01, 160),
+                "跨 0° 且全部扇区够高应剔除");
+        wrap[OcclusionPlan.SECTORS - 1] = Float.NEGATIVE_INFINITY;
+        check("rect crossing 0 with -inf side not blocked",
+                !OcclusionPlan.blockedRect(wrap, 200, -20, 40, camX, camZ, 63, eye64, 0.01, 160),
+                "跨越 0° 时包含 63 号扇区，-inf 不应剔除");
+        checks += 2;
+        // 10d) 覆盖集合外的低扇区不影响判定
+        final float[] farLow = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(farLow, 0.8f);
+        farLow[OcclusionPlan.sectorOf(0, 1)] = -5.0f;      // +Z 方向，远离 +X 的矩形
+        farLow[OcclusionPlan.sectorOf(0, -1)] = Float.NEGATIVE_INFINITY;
+        check("rect unaffected by far-side sectors",
+                OcclusionPlan.blockedRect(farLow, 200, 0, 32, camX, camZ, 63, eye64, 0.01, 160),
+                "与矩形水平范围无关的扇区不应参与最小地平线");
+        checks++;
+        // 10e) 俯视（topY < eyeY）：最大仰角 tan 在最远角，用最远角而非最近点
+        final float[] down = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(down, -0.52f);
+        check("rect overhead worst-corner not blocked",
+                !OcclusionPlan.blockedRect(down, 160, 0, 32, camX, camZ, 100, 200, 0.01, 100),
+                "俯视时最大仰角在最远角，-0.52 高于 -0.514+margin，不应剔");
+        final float[] downHigh = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(downHigh, -0.45f);
+        check("rect overhead worst-corner blocked",
+                OcclusionPlan.blockedRect(downHigh, 160, 0, 32, camX, camZ, 100, 200, 0.01, 100),
+                "俯视时全扇区都高于最远角仰角应剔除");
+        checks += 2;
+        // 10f) 仰视（topY >= eyeY）：最大仰角在最近点；最近点已高于地平线则不剔
+        final float[] up = new float[OcclusionPlan.SECTORS];
+        java.util.Arrays.fill(up, 0.80f);
+        check("rect upward nearest-point blocks only if above worst",
+                !OcclusionPlan.blockedRect(up, 160, 0, 32, camX, camZ, 200, eye64, 0.01, 100),
+                "最近点 tan≈0.85 > 0.80+margin，不应剔");
+        checks++;
+
         System.out.println("OcclusionCheck: checks=" + checks + " PASS");
     }
 

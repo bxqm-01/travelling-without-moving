@@ -192,12 +192,14 @@ public final class OcclusionPlan {
     }
 
     /**
-     * tile 版判据（P3-b）：相机落在矩形内 / 最近点距离小于 minDist 时一律不判；
-     * 否则要求**四个角全部**落在同一扇区的遮挡之下才剔（保守，宁可不剔）。
+     * tile 版判据（P3-b；C1 重写为“跨扇区保守”）：相机落在矩形内 / 最近点距离小于 minDist 时一律不判；
+     * 否则取矩形水平覆盖的**全部扇区**（跨 0° 环绕、边界各多扩一个扇区），要求这些扇区都非 -inf，
+     * 且它们的**最小值**严格大于 tile 顶面可取得的最大仰角 + margin，才判被挡。
      *
-     * <p>只用“最近角”在 L3 上不保守：L3 的 tile 是 64 格（角宽约 4.8°），而扇区只有 5.625°，
-     * 近角被挡、远半截伸进相邻无遮挡扇区时整块仍会被剔掉，天际线出现缺口。
-     * 四角全挡只多 3 次查表（blocked() 内部仍是常数时间）。
+     * <p>旧实现只查四个角各自的扇区：角上的扇区被挡、角之间的谷口扇区没挡时也会整块剔掉，
+     * 山脊旁的天际线出现缺口。这里改为覆盖全部中间扇区并取最小地平线，宁可少剔也不误剔。
+     * tile 顶面最大仰角：{@code topY >= eyeY} 时在最近点取得，{@code topY < eyeY}（俯视）时在最远角
+     * 取得；实现上取四角与最近点 tan 的最大值，覆盖两种情况。
      */
     public static boolean blockedRect(float[] tans, int tileMinX, int tileMinZ, int tileBlocks,
                                       double camX, double camZ, double topY, double eyeY,
@@ -216,9 +218,75 @@ public final class OcclusionPlan {
         final double x1 = tileMinX + tileBlocks - camX;
         final double z0 = tileMinZ - camZ;
         final double z1 = tileMinZ + tileBlocks - camZ;
-        return blocked(tans, x0, z0, topY, eyeY, margin)
-                && blocked(tans, x1, z0, topY, eyeY, margin)
-                && blocked(tans, x0, z1, topY, eyeY, margin)
-                && blocked(tans, x1, z1, topY, eyeY, margin);
+        if ((x0 <= 0.0 && x1 >= 0.0 && z0 <= 0.0 && z1 >= 0.0)) {
+            return false;   // 相机在矩形水平范围内：不判
+        }
+        // 顶面可取得的最大仰角 tan（覆盖俯视/仰视两种情况）
+        double maxTileTan = Math.max(tanAt(x0, z0, topY, eyeY),
+                Math.max(tanAt(x1, z0, topY, eyeY),
+                        Math.max(tanAt(x0, z1, topY, eyeY), tanAt(x1, z1, topY, eyeY))));
+        final double ndd = Math.sqrt(ndx * ndx + ndz * ndz);
+        if (ndd > 1.0e-3) {
+            maxTileTan = Math.max(maxTileTan, (topY - eyeY) / ndd);
+        }
+        // 矩形水平方向覆盖的角度区间（四个角的方位角，取包含它们的最短圆弧）
+        final double[] angles = new double[4];
+        angles[0] = angleOf(x0, z0);
+        angles[1] = angleOf(x1, z0);
+        angles[2] = angleOf(x0, z1);
+        angles[3] = angleOf(x1, z1);
+        java.util.Arrays.sort(angles);
+        double largestGap = (angles[0] + Math.PI * 2.0) - angles[3];
+        int gapAfter = 3;
+        for (int i = 0; i < 3; i++) {
+            final double g = angles[i + 1] - angles[i];
+            if (g > largestGap) {
+                largestGap = g;
+                gapAfter = i;
+            }
+        }
+        final double start = angles[(gapAfter + 1) % 4];
+        double end = angles[gapAfter];
+        if (end < start) {
+            end += Math.PI * 2.0;
+        }
+        final double span = end - start;
+        if (span >= Math.PI * 0.75) {
+            return false;   // 矩形张角过大（几乎把相机围住）：保守不判
+        }
+        final double sectorWidth = (Math.PI * 2.0) / SECTORS;
+        final int s0 = (int) Math.floor(start / sectorWidth) - 1;
+        final int s1 = (int) Math.floor(end / sectorWidth) + 1;
+        float minSectorTan = Float.POSITIVE_INFINITY;
+        for (int s = s0; s <= s1; s++) {
+            int k = s % SECTORS;
+            if (k < 0) {
+                k += SECTORS;
+            }
+            final float t = tans[k];
+            if (t == Float.NEGATIVE_INFINITY) {
+                return false;   // 任一覆盖扇区无样本：不剔
+            }
+            if (t < minSectorTan) {
+                minSectorTan = t;
+            }
+        }
+        return (double) minSectorTan > maxTileTan + margin;
+    }
+
+    private static double angleOf(double dx, double dz) {
+        double a = Math.atan2(dz, dx);
+        if (a < 0.0) {
+            a += Math.PI * 2.0;
+        }
+        return a;
+    }
+
+    private static double tanAt(double dx, double dz, double topY, double eyeY) {
+        final double dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < 1.0e-3) {
+            return Double.NEGATIVE_INFINITY;
+        }
+        return (topY - eyeY) / dist;
     }
 }
