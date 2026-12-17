@@ -313,6 +313,11 @@ public final class MapLodStore implements LodStore {
         out.addAll(tiles.keySet());
     }
 
+    /** 当前 store 里的 tile 数（淘汰兜底判溢用）。 */
+    public int tileCount() {
+        return tiles.size();
+    }
+
     @Override
     public void removeTile(int tx, int tz) {
         tiles.remove(key(tx, tz));

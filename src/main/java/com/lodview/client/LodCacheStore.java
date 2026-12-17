@@ -44,16 +44,12 @@ public final class LodCacheStore {
         return t;
     });
 
-    /** 一个读回的 tile：带 cell（决定它属于哪一层）。 */
-    public record Entry(int cell, TileSnapshot snap) {
+    /** 一个读回的 tile：带 cell（决定它属于哪一层）与请求时的世界代次 epoch。 */
+    public record Entry(int cell, TileSnapshot snap, int epoch) {
     }
 
-    /** 已请求、尚未读回的 tile（避免重复排队）。key 含 cell。 */
-    private static final Set<Long> REQUESTED = ConcurrentHashMap.newKeySet();
-    /** 每个 tile 每个世界只尝试读一次。key 含 cell。 */
-    private static final Set<Long> TRIED = ConcurrentHashMap.newKeySet();
-    /** IO 异常计数：前 2 次允许重试，之后保留 TRIED 不再反复读同一个坏文件。 */
-    private static final java.util.Map<Long, Integer> IO_FAILS = new ConcurrentHashMap<>();
+    /** 请求状态机：在途去重、TRIED、请求代次、连续 IO 失败计数。key 含 cell。 */
+    private static final com.lodview.core.CacheRequestTable TABLE = new com.lodview.core.CacheRequestTable();
     /** 换世界计数：LodRuntime 用它重置“从近到远”的预热游标。 */
     private static final java.util.concurrent.atomic.AtomicInteger EPOCH =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -102,9 +98,7 @@ public final class LodCacheStore {
         }
         world = w;
         EPOCH.incrementAndGet();
-        REQUESTED.clear();
-        TRIED.clear();
-        IO_FAILS.clear();
+        TABLE.clear();
         LOADED.clear();
         dir = mc.gameDirectory.toPath().resolve("twm-cache")
                 .resolve(String.format(Locale.ROOT, "%016x", w));
@@ -123,44 +117,51 @@ public final class LodCacheStore {
             return;
         }
         final long k = key(cell, tx, tz);
-        if (!TRIED.add(k)) {
+        if (TABLE.isTried(k)) {
+            return;
+        }
+        final long gen = TABLE.begin(k);
+        if (gen == 0L) {
             return;
         }
         REQUESTS.incrementAndGet();
-        if (!REQUESTED.add(k)) {
-            return;
-        }
         // 请求时就把世界身份/代次固定下来：IO 回来时世界可能已经换了。
         final long w = world;
         final int epoch = EPOCH.get();
         IO.execute(() -> {
+            if (!TABLE.isCurrent(k, gen)) {
+                return; // 已被 release/reset 作废：不得改任何状态
+            }
             try {
                 final Path f = d.resolve(file(cell, tx, tz));
                 if (!Files.isRegularFile(f)) {
+                    if (!TABLE.finish(k, gen)) {
+                        return;
+                    }
                     MISSES.incrementAndGet();
                     return;
                 }
                 final byte[] data = Files.readAllBytes(f);
-                if (EPOCH.get() != epoch) {
+                if (EPOCH.get() != epoch || !TABLE.isCurrent(k, gen)) {
                     return; // 旧世界的结果直接丢弃，别灌进新世界
                 }
                 final TileSnapshot snap = LodCache.decode(data, w, cell);
                 if (snap == null) {
+                    if (!TABLE.finish(k, gen)) {
+                        return;
+                    }
                     MISSES.incrementAndGet(); // 旧格式/过期逻辑版本/坏文件：当作没有
-                    REQUESTED.remove(k);
                     // 坏文件保持 TRIED：不再本会话反复解码同一份坏数据；文件被重写时 submitSave 会撤销 TRIED。
                     return;
                 }
+                if (EPOCH.get() != epoch || !TABLE.finish(k, gen)) {
+                    return;
+                }
                 HITS.incrementAndGet();
-                IO_FAILS.remove(k);
-                LOADED.add(new Entry(cell, snap));
-                REQUESTED.remove(k);
+                LOADED.add(new Entry(cell, snap, epoch));
             } catch (IOException | RuntimeException e) {
-                REQUESTED.remove(k);
-                final int fails = IO_FAILS.merge(k, 1, Integer::sum);
-                if (fails < 2) {
-                    // 临时 IO 错误允许再试一次；连续 2 次失败则保留 TRIED，避免每 tick 重撞同一坏文件。
-                    TRIED.remove(k);
+                if (EPOCH.get() != epoch || !TABLE.fail(k, gen)) {
+                    return;
                 }
                 LOG.debug("[TWM] 缓存读取失败 (c{}, {},{}): {}", cell, tx, tz, e.toString());
             }
@@ -212,7 +213,7 @@ public final class LodCacheStore {
                 SAVES.incrementAndGet();
                 // 刚写出的文件允许被再读一次（例如写完后立刻传送回来），
                 // 否则 TRIED 会把它记成“这个会话已经试过了”。
-                TRIED.remove(key(cell, snap.tx(), snap.tz()));
+                TABLE.release(key(cell, snap.tx(), snap.tz()));
             } catch (IOException | RuntimeException e) {
                 LOG.debug("[TWM] 缓存写入失败 (c{}, {},{}): {}", cell, snap.tx(), snap.tz(), e.toString());
             }
@@ -221,7 +222,7 @@ public final class LodCacheStore {
 
     /** 读 tile 是否已经请求过（HUD 诊断用）。 */
     public static int pendingLoads() {
-        return REQUESTED.size();
+        return TABLE.requestedSize();
     }
 
     /** 换世界计数（0 表示还没进过世界）。 */
@@ -234,19 +235,29 @@ public final class LodCacheStore {
         return "cache=" + HITS.get() + "/" + REQUESTS.get() + " save=" + SAVES.get();
     }
 
-    public static void reset() {
+    /**
+     * 换世界/传送：清空请求状态并使在途 IO 作废（不清统计与目录）。
+     * 调用方无需自己动 REQUESTED/TRIED/LOADED。
+     */
+    public static void resetRequests() {
         EPOCH.incrementAndGet();
-        REQUESTED.clear();
-        TRIED.clear();
-        IO_FAILS.clear();
+        TABLE.clear();
         LOADED.clear();
+    }
+
+    public static void reset() {
+        resetRequests();
+        REQUESTS.set(0);
+        HITS.set(0);
+        MISSES.set(0);
+        SAVES.set(0);
         dir = null;
         world = 0;
     }
 
     /** tile 被淘汰：允许以后重新读盘。否则走回来时 TRIED 会永久挡住，形成空洞。 */
     public static void release(int cell, int tx, int tz) {
-        TRIED.remove(key(cell, tx, tz));
+        TABLE.release(key(cell, tx, tz));
     }
 
     /** 内存键：8 位 cell + 28 位 tx + 28 位 tz（±1.34 亿方块，远超任何视距）。 */

@@ -512,6 +512,7 @@ public final class LodRuntime {
         building.clear();
         meshResults.clear();
         uploadFailLogged.clear();
+        LodCacheStore.resetRequests();
         backend.disposeAll();
         store.clear();
         gate.clear();
@@ -1643,6 +1644,9 @@ public final class LodRuntime {
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads(int ctx, int ctz, int radius, int inner, int px, int pz) {
         for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(4)) {
+            if (e.epoch() != LodCacheStore.epoch()) {
+                continue; // 换世界后旧 IO 的迟到结果
+            }
             final TileSnapshot s = e.snap();
             if (e.cell() != store.cell()) {
                 // 别的层的缓存：交回它自己的层，绝不写进 L2 的 store（tile 尺寸不同）

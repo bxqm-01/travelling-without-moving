@@ -267,6 +267,15 @@ public final class LodTileFiller {
      * @return 实际填了的 tile 数（受 budget 与半径共同限制）
      */
     public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles, int skipRadiusTiles, int nowTick) {
+        return fillSome(centerTX, centerTZ, radiusTiles, budgetTiles, skipRadiusTiles, nowTick, false);
+    }
+
+    /**
+     * @param squareSkip true = 内圈按 Chebyshev 方形跳过（外层 L3+ 的带是方形环带）；
+     *                   false = 圆形跳过（L2 的圆形内圈由原版覆盖）
+     */
+    public int fillSome(int centerTX, int centerTZ, int radiusTiles, int budgetTiles, int skipRadiusTiles,
+                        int nowTick, boolean squareSkip) {
         if (radiusTiles < 0 || budgetTiles <= 0) {
             return 0;
         }
@@ -292,7 +301,9 @@ public final class LodTileFiller {
                     }
                     final int tx = centerTX + dx;
                     final int tz = centerTZ + dz;
-                    if (skip2 > 0 && (long) dx * dx + (long) dz * dz < skip2) {
+                    if (skip2 > 0 && (squareSkip
+                            ? Math.max(Math.abs(dx), Math.abs(dz)) < skipRadiusTiles
+                            : (long) dx * dx + (long) dz * dz < skip2)) {
                         // 内圈由原版自己画（圆形覆盖）：不采样、不建网格，省 fill 与内存。
                         continue;
                     }

@@ -72,6 +72,20 @@ public final class Reconciler {
     /** 按 {@link Book} 扫期望域；语义与 {@link #scan} 相同（先 EVICT、再 FILL、最后 BUILD）。 */
     public static List<Hit> scanBook(int ctx, int ctz, int radiusTiles, int skipTiles,
                                      int nowTick, Book book) {
+        return scanBookImpl(ctx, ctz, radiusTiles, skipTiles, nowTick, book, false);
+    }
+
+    /**
+     * 外层方形环带（Chebyshev）版本的对账：域为 skipTiles ≤ cheb ≤ radiusTiles。
+     * 与 {@code TilePolicy.outerWriteDomain} 同一把尺子。
+     */
+    public static List<Hit> scanBookSquare(int ctx, int ctz, int radiusTiles, int skipTiles,
+                                           int nowTick, Book book) {
+        return scanBookImpl(ctx, ctz, radiusTiles, skipTiles, nowTick, book, true);
+    }
+
+    private static List<Hit> scanBookImpl(int ctx, int ctz, int radiusTiles, int skipTiles,
+                                          int nowTick, Book book, boolean square) {
         final List<Hit> evict = new ArrayList<>();
         final List<Hit> fill = new ArrayList<>();
         final List<Hit> build = new ArrayList<>();
@@ -82,7 +96,12 @@ public final class Reconciler {
         for (int dz = -r; dz <= r; dz++) {
             for (int dx = -r; dx <= r; dx++) {
                 final long d2 = (long) dx * dx + (long) dz * dz;
-                if (d2 > r2 || d2 < skip2) {
+                if (square) {
+                    final int cheb = Math.max(Math.abs(dx), Math.abs(dz));
+                    if (cheb > r || cheb < skip) {
+                        continue;
+                    }
+                } else if (d2 > r2 || d2 < skip2) {
                     continue;
                 }
                 final int tx = ctx + dx;

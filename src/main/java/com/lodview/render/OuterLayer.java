@@ -63,7 +63,7 @@ final class OuterLayer {
     private final int tileBlocks;
     /** 外圈半径（tile 数）。 */
     private final int maxRadiusTiles;
-    private int radiusTiles;
+    private volatile int radiusTiles;
     private int nextGrowTick;
     private int coverPct;
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
@@ -193,8 +193,7 @@ final class OuterLayer {
     void onChunkLoaded(int cx, int cz) {
         final int tx = Math.floorDiv(cx * 16, tileBlocks);
         final int tz = Math.floorDiv(cz * 16, tileBlocks);
-        final int cheb = Math.max(Math.abs(tx - playerTileX), Math.abs(tz - playerTileZ));
-        if (cheb < skipTiles) {
+        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
             return;
         }
         enqueueDirty(tx, tz);
@@ -211,6 +210,7 @@ final class OuterLayer {
         if (dirtyDropped == 0) {
             return;
         }
+        dirtyDropped = 0;
         for (int ring = skipTiles; ring <= radiusTiles; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
                 for (int dx = -ring; dx <= ring; dx++) {
@@ -221,12 +221,11 @@ final class OuterLayer {
                     final int tz = playerTileZ + dz;
                     final int v = layer.store().version(tx, tz);
                     if (v >= 0 && gate.stale(TileKey.of(tx, tz), v)) {
-                        enqueueDirty(tx, tz);
+                        enqueueDirtyForced(tx, tz);
                     }
                 }
             }
         }
-        dirtyDropped = 0;
     }
 
     /** 传送/跨维度：旧位置的待重读 tile 全部作废（否则新位置先花几十 tick 处理旧脏块）。 */
@@ -238,18 +237,28 @@ final class OuterLayer {
 
     /** 每 tick 最多重读 1 个脏 tile（U1 起纳入 WorkBudget 记账；此前固定 4 个/层不计账）。 */
     private void drainDirty(com.lodview.core.WorkBudget budget) {
-        final int n = budget.takeFill(1);
-        for (int i = 0; i < n; i++) {
-            final Long key = dirty.poll();
+        for (int guard = 0; guard < 16; guard++) {
+            final Long key = dirty.peek();
             if (key == null) {
                 return;
             }
-            dirtySet.remove(key);
             final int tx = TileKey.tx(key);
             final int tz = TileKey.tz(key);
+            if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+                dirty.poll();
+                dirtySet.remove(key);
+                com.lodview.client.LodCacheStore.release(cell(), tx, tz);
+                continue;
+            }
+            if (budget.takeFill(1) <= 0) {
+                return;
+            }
+            dirty.poll();
+            dirtySet.remove(key);
             gate.forget(key);
             layer.filler().forget(tx, tz);
             layer.filler().fillTile(tx, tz, ticks);
+            return;
         }
     }
 
@@ -308,7 +317,7 @@ final class OuterLayer {
         int f = 0;
         int b = 0;
         int e = 0;
-        for (com.lodview.core.Reconciler.Hit h : com.lodview.core.Reconciler.scanBook(
+        for (com.lodview.core.Reconciler.Hit h : com.lodview.core.Reconciler.scanBookSquare(
                 playerTileX, playerTileZ, radiusTiles, skipTiles, ticks, book)) {
             switch (h.act()) {
                 case FILL -> {
@@ -369,7 +378,7 @@ final class OuterLayer {
         }
 
         final long ft0 = System.nanoTime();
-        layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks);
+        layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks, true);
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if (LodRuntime.debugHud() && (ticks % 200) == 0) {
             final int qx = px + 900;
@@ -407,11 +416,11 @@ final class OuterLayer {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                         continue;
                     }
-                    if ((long) dx * dx + (long) dz * dz < (long) skipTiles * skipTiles) {
-                        continue;
-                    }
                     final int tx = ctx + dx;
                     final int tz = ctz + dz;
+                    if (!TilePolicy.outerWriteDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
+                        continue;
+                    }
                     if (budget.buildRemaining() <= 0) {
                         break;
                     }
@@ -437,7 +446,10 @@ final class OuterLayer {
         final int limit = radiusTiles + 2;
         final int jump = evictCtx == Integer.MIN_VALUE ? Integer.MAX_VALUE
                 : Math.max(Math.abs(ctx - evictCtx), Math.abs(ctz - evictCtz));
-        if (evictCtx == Integer.MIN_VALUE || radiusTiles < evictRadius || jump > 8) {
+        final int expected = (2 * limit + 1) * (2 * limit + 1);
+        final boolean periodic = ticks > 0 && (ticks % 300) == 0;
+        if (evictCtx == Integer.MIN_VALUE || radiusTiles < evictRadius || jump > 8
+                || periodic || layer.store().tileCount() > expected) {
             fullEvictSweep(ctx, ctz, limit);
         } else if (jump > 0) {
             com.lodview.core.EvictRing.rings(ctx, ctz, limit + 1, limit + jump, (tx, tz) -> {
@@ -465,9 +477,7 @@ final class OuterLayer {
             it.remove();
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
-            final boolean far = TileEvictor.outside(tx, tz, ctx, ctz, radiusTiles + 2);
-            final boolean covered = TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles);
-            if (!far && !covered) {
+            if (!TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
                 continue;
             }
             if (!hasTile(k, tx, tz)) {
@@ -506,8 +516,7 @@ final class OuterLayer {
         for (long k : evictSort) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
-            if (TileEvictor.outside(tx, tz, ctx, ctz, limit)
-                    || TilePolicy.withinInner(tx, tz, ctx, ctz, skipTiles)) {
+            if (TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
                 evictPending.add(k);
             }
         }
@@ -615,6 +624,10 @@ final class OuterLayer {
         if (s == null) {
             return;
         }
+        if (!TilePolicy.outerWriteDomain(s.tx(), s.tz(), playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+            com.lodview.client.LodCacheStore.release(cell(), s.tx(), s.tz());
+            return;
+        }
         final int tb = tileBlocks;
         final int c = cell();
         final int baseX = s.tx() * tb;
@@ -648,8 +661,7 @@ final class OuterLayer {
     void onBlockChanged(int wx, int wz) {
         final int tx = Math.floorDiv(wx, tileBlocks);
         final int tz = Math.floorDiv(wz, tileBlocks);
-        final int cheb = Math.max(Math.abs(tx - playerTileX), Math.abs(tz - playerTileZ));
-        if (cheb < skipTiles) {
+        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
             return;
         }
         enqueueDirty(tx, tz);
@@ -662,6 +674,14 @@ final class OuterLayer {
             dirtyDropped++;
             return;
         }
+        if (dirtySet.add(key)) {
+            dirty.add(key);
+        }
+    }
+
+    /** 对账专用：修复键超过 DIRTY_CAP 时也强制入队（低频、数量受环带大小约束），保证修复能落队。 */
+    private void enqueueDirtyForced(int tx, int tz) {
+        final long key = com.lodview.core.TileKey.of(tx, tz);
         if (dirtySet.add(key)) {
             dirty.add(key);
         }

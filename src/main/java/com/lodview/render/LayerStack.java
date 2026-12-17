@@ -54,6 +54,10 @@ final class LayerStack {
                 return;
             }
         }
+        // 没有对应层（层被关闭/移除）：释放请求表里的占用，允许以后重新请求。
+        if (snap != null) {
+            com.lodview.client.LodCacheStore.release(cell, snap.tx(), snap.tz());
+        }
     }
 
     void onChunkLoaded(int cx, int cz) {

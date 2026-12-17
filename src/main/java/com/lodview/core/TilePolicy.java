@@ -94,4 +94,27 @@ public final class TilePolicy {
         }
         return !coveredByVanillaFully(tx, tz, tileBlocks, innerTiles, px, pz);
     }
+
+    /**
+     * 外层（L3 起）的写入域：方形环带，Chebyshev 距离在 [skipTiles, radiusTiles] 之内。
+     *
+     * <p>外层所有写入入口（脏回灌、方块变化、缓存回灌、填充、构建、对账）都必须用这
+     * 一条判据；1.5.45 及之前有的地方用圆、有的地方只判下界，导致角落 tile 反复被填
+     * 又按方形淘汰。
+     */
+    public static boolean outerWriteDomain(int tx, int tz, int ctx, int ctz,
+                                           int radiusTiles, int skipTiles) {
+        final int cheb = Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz));
+        return cheb >= skipTiles && cheb <= radiusTiles;
+    }
+
+    /**
+     * 外层的淘汰域：超出外侧 +2，或落进内圈 skipTiles 之内（被下一层/原版覆盖）。
+     * 与 {@link #outerWriteDomain} 共用同一把切比雪夫尺子，避免圆/方交界处抖振。
+     */
+    public static boolean outerEvictDomain(int tx, int tz, int ctx, int ctz,
+                                           int radiusTiles, int skipTiles) {
+        final int cheb = Math.max(Math.abs(tx - ctx), Math.abs(tz - ctz));
+        return cheb > radiusTiles + 2 || cheb < skipTiles;
+    }
 }

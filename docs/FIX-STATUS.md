@@ -386,3 +386,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：新增 `scratch/ScreenRectCheck`（37 项：正交/透视映射、跨近平面、背后相机、NaN/null 回退全屏、并集、离屏 null、pad/clamp、`proj×view` 顺序、reset）；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
 - 部署：`travelling_without_moving-1.5.45-beta.jar`（160596 B，SHA256 `E04173C64BE91BD8213242A4A3121452ACB11AE79CE0DF293C7ECD33A15AF8FC`）。
 - 待实机：地平线/屏边/高 FOV/近平面/窗口缩放/GUI scissor/Iris 下合成与 1.5.44 一致、无缺块闪黑、FPS 不降；异常回滚 1.5.44-beta 或 `-Dlodview.noscissor=true` 对照。
+## 1.5.46-beta — 批次4 Step 1（A1 缓存状态机 / A2 外层域与淘汰 / A3 方形域统一）
+
+- A1：新增 `core/CacheRequestTable`（在途去重：begin/isCurrent/finish/fail/release/clear，`release` 同时清 TRIED/REQUESTED 并作废在途 gen）；`LodCacheStore` 改为由该表管理请求状态（缺文件/坏文件/IO 失败/epoch 过期所有出口一致清理），`Entry` 增加 epoch，`applyCacheLoads` 应用前二次校验 `entry.epoch()==epoch`；`resetRequests()` 清 REQUESTED/TRIED/IO_FAILS/LOADED/REQUEST_GEN，`LodRuntime.hardReset/shutdown` 调用；越界/无对应层的缓存条目 release。
+- A2：`OuterLayer.onChunkLoaded/onBlockChanged/drainDirty/applyCache/build 扫描` 全部改用 `TilePolicy.outerWriteDomain`（skip≤cheb≤radiusTiles）；`drainDirty` 先取 key 再计预算，非域内条目丢弃并 release 缓存请求；`repairDirty` 清零前置、扫描内用强制入队路径（`enqueueDirtyForced`）保证修复落队；`evictBeyond` 改用 `outerEvictDomain`，并增加每 300 tick 或 store tile 数超过 `(2*(radius+2)+1)^2` 时的全表兜底清理（仍限流 256/tick、跨 tick 续扫）；`OuterLayer.radiusTiles` 改 volatile；新增 `MapLodStore.tileCount()`。
+- A3：`TilePolicy` 新增 `outerWriteDomain/outerEvictDomain`；`LodTileFiller.fillSome` 增 `squareSkip` 重载（外层传入 true，L2 保持圆形）；`Reconciler.scanBookSquare` 供外层方形对账；`OuterLayer` 构建循环改用写域谓词；`L2` 几何语义不变。
+- 离线：新增 `scratch/CacheStateCheck`（24 项）与 `scratch/TileDomainCheck`（写域/淘汰域边界、方形对账 560 项、圆/方差异）；`FillerCheck` 196、`ReconcilerCheck` 57、`LayerStackCheck` 37、`PolicyCheck` 5157224 全过；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
+- 部署：`travelling_without_moving-1.5.46-beta.jar`（162750 B，SHA256 `CA3DBC771EEEB03E94FEE54667982110B941546D7C6E2CFBDEBEC4222F28F7C8`）。
+- 待实机：L2 tiles 不再膨胀（回到约 2600 内）、L3/L4 角落不再抖振、边界环不丢、缓存命中/首屏与 1.5.45 一致；异常回滚 1.5.45-beta。

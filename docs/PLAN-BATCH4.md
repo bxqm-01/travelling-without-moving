@@ -1,11 +1,12 @@
 # 批次 4 修复计划（v2，经独立批判修订）
 
-状态：**已获用户批准，执行中（Step 0 完成）**。v1 经只读子代理 `plan4-critic` 对照源码批判，已按下文修订。
+状态：**已获用户批准，执行中（Step 0–1 完成）**。v1 经只读子代理 `plan4-critic` 对照源码批判，已按下文修订。
 基线：`release/1.4.0`，HEAD `54e7912`（1.5.45-beta，V3a 合成 scissor 已部署）。
 
 ## 执行记录
 
 - Step 0（完成）：`build.ps1` 门禁硬化——JDK 自动探测（JAVA_HOME/Zulu）、缺 java/检查器源码/编译失败显式失败、版本号单点常量、检查器清单补入 9 个可离线跑检查并显式列出不纳入项、`-Check` 内置 VertDump/VertDumpL3 哈希门禁（期望值硬编码比对）。`build.ps1 -Check` ALL CHECKS PASS（36 项检查 + 2 门禁），基线 1.5.45 行为零变化。
+- Step 1（完成，1.5.46-beta）：A1 缓存请求状态机（`core/CacheRequestTable` + Entry epoch + apply 二次校验 + resetRequests）；A2 外层写/建/回灌域统一切比雪夫 `outerWriteDomain`、脏队列先取后计费/强制修复入队、淘汰域 `outerEvictDomain` + 周期全表兜底；A3 `Reconciler.scanBookSquare` 与 `fillSome` squareSkip（L2 不变）。新增 `CacheStateCheck`/`TileDomainCheck`，`build.ps1 -Check` ALL CHECKS PASS（26 项 + 2 门禁），VertDump/VertDumpL3 不变。
 
 ## 0. 背景与原则
 
