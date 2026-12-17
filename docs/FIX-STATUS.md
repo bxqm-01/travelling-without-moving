@@ -371,3 +371,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 检查器：OcclusionCheck 新增等价的快速扇区对拍；CullingCheck 新增 sectionBox（高 tile 保留/背后剔除/近处保留）。
 - 验证：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/dac36a6… 不变。
 - 部署：	ravelling_without_moving-1.5.43-beta.jar（155045 B，SHA256 7A7348C0A94EB2B2DE4440CAEF1B132780BC1E1FA699352851C6AE3684AF8DC2）；提交 ee252bd。
+
+## 1.5.44-beta — V1 multiDraw 合批（每层一次 glMultiDrawArrays）
+
+- 审计结论：GL14.glMultiDrawArrays 是 GL 1.4 核心函数（lwjgl-opengl-3.3.3 核实；GL30 无此函数；GL43 的 glMultiDrawArraysIndirect 需 GL 4.3、macOS 4.1 不可用，不采用）；first/count 单位是顶点；int[] 重载以数组长度作 drawcount，不能用扩容后的复用数组，改直接 IntBuffer + limit(batch)。
+- 实现：core/MultiDrawPlan（字节偏移→顶点下标的多算与容量策略）；GlRenderBackend.draw 在现有剔除/遮挡循环中收集通过的 first/count 到每 backend 复用的直接 IntBuffer，循环结束 position(0).limit(batch) 调 GL14.glMultiDrawArrays，调用后恢复 limit，drawnTiles += batch，空批次不调用；加 GL.getCapabilities().glMultiDrawArrays != 0L 与 MULTI_DRAW（-Dlodview.nomultidraw=true 回退逐 tile），失败时置 MULTI_DRAW=false 记录后上抛，不在同帧重画。剔除谓词、统计（draw/skip/cut）、层序与 GL 状态全部不变。
+- 离线：新增 scratch/MultiDrawCheck（first 映射/对齐异常、容量增长、IntBuffer limit 裁剪、一一对应、空集合、越界）；build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
+- 部署：travelling_without_moving-1.5.44-beta.jar（156672 B，SHA256 79ABD701AF50FBFDA4B922FFB52E2C68969A373B3359A4B960CAA81B35B833D3），提交 d37cd87。
+- 待实机：与 1.5.43 同机位对比无缺块/闪/黑、F3 draw=/tiles 计数不变、FPS 观察；Iris/多驱动风险；异常回滚 1.5.43-beta 或用 -Dlodview.nomultidraw=true 只关合批对照。

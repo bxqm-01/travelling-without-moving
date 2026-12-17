@@ -1,6 +1,6 @@
 # 批次 3 设计（V1–V4）与 U10 观察项
 
-状态：批次 2（U1–U9）已部署到 1.5.40-beta；V4 层配置三合一已完成（1.5.42-beta，提交 `0d3a349`）；V2 剔除清理已完成（1.5.43-beta，提交 `ee252bd`，需实机对照）；后续 V1→V3。
+状态：批次 2（U1–U9）已部署到 1.5.40-beta；V4 层配置三合一已完成（1.5.42-beta，提交 `0d3a349`）；V2 剔除清理已完成（1.5.43-beta，提交 `ee252bd`，实机验收通过）；V1 multiDraw 已完成（1.5.44-beta，待实机对照）；后续 V3。
 批次 3 的 V1–V4 都是渲染/结构改动，按计划需要实机验证后才能推进；下面写清改哪里、为什么、怎么验收、坏了怎么回滚。
 
 ## U10 — 外层（L3/L4）邻居重排（观察项）
@@ -11,19 +11,19 @@
 
 ## V1 — 共享 GL 状态/uniform 一次 + `glMultiDrawArrays` 合批
 
-- 现状（`GlRenderBackend.draw` 265–337）：
+- 现状（`GlRenderBackend.draw` 263–338，V2 已落地）：
   - 每层一次：`enableDepthTest/depthMask/disableCull/disableBlend`、`turnOnLightLayer`、`setShader`、`shader.setDefaultUniforms(...)`、`DepthA/DepthB`、`shader.apply()`、`glBindVertexArray(vao)`。
-  - 逐 tile：`RadialCull.culls(...)` → `occluder.hidden(...)` → `GL11.glDrawArrays(GL_TRIANGLES, range[0]/16, range[1])`。
+  - 逐 tile：`RadialCull.cullsBox(...)` → `occluder.hidden(...)` → `GL11.glDrawArrays(GL_TRIANGLES, first, count)`。
   - 每帧每个外层（L3/L4）各做一遍状态，L2 也一遍；逐 tile 一个 draw call（约 1000 个/帧）。
 - 方案：
-  1. 在现有剔除循环里收集通过的 `first = range[0]/VERTEX_BYTES` 与 `count = range[1]` 到每 backend 复用的 `int[] firsts/counts`（容量不足才扩容），剔除/遮挡判定顺序不变。
-  2. 循环结束调用 `GL14.glMultiDrawArrays(GL11.GL_TRIANGLES, firsts, counts)`（已核对 `lwjgl-opengl-3.3.3.jar` 提供 `glMultiDrawArrays(int, int[], int[])` 与 `GL43.glMultiDrawArraysIndirect`；GL14 这版即可）。
-  3. `drawnTiles/occludedTiles/skippedTiles` 统计保持逐 tile 语义；空集合直接跳过 multiDraw。
-  4. 多个层仍各自调用 `backend.draw`（每层一个 VAO/一个 shader uniform），状态共享只在单次 `draw` 内做，不改变层间绘制顺序。
+  1. 在现有剔除循环里收集通过的 `first = MultiDrawPlan.first(range[0], 16)`（`first/count` 单位是**顶点**，不是字节；arena 槽位 16 字节对齐）与 `count = range[1]` 到每 backend 复用的**直接 `IntBuffer`**（容量不足才扩容），剔除/遮挡判定顺序不变。**不能用复用 `int[]` 直接传 `GL14.glMultiDrawArrays(int, int[], int[])`：数组长度就是 drawcount，会画出容量尾部的脏数据**。
+  2. `IntBuffer` 路径每帧 `position(0).limit(batch)` 精确裁剪，再调用 `GL14.glMultiDrawArrays(GL11.GL_TRIANGLES, firstBuf, countBuf)`（`glMultiDrawArrays` 是 GL 1.4 核心函数，`lwjgl-opengl-3.3.3.jar` 核实；GL30 无此函数；GL43 的 `glMultiDrawArraysIndirect` 需 GL 4.3，macOS 4.1 不可用，不采用）。调用后恢复 `limit(capacity)`；`batch == 0` 不调用。`IntBuffer` 重载以 `remaining()` 为 drawcount。
+  3. `drawnTiles/occludedTiles/skippedTiles` 统计保持逐 tile 语义（`drawnTiles += batch`）；能力检查 `GL.getCapabilities().glMultiDrawArrays != 0L`，并保留 `MULTI_DRAW` 开关（`-Dlodview.nomultidraw=true` 回退逐 tile）；调用失败时置 `MULTI_DRAW=false` 并向上一帧日志记录，不在同帧重画。
+  4. 多个层仍各自调用 `backend.draw`（共用同一 terrain shader，但各 backend 有独立 VAO/VBO；每层各自设 uniform），状态共享只在单次 `draw` 内做，不改变层间绘制顺序。
 - 风险：Iris/驱动对 multiDraw 的兼容、VAO 绑定状态、shader apply 时机；画面黑/缺块/顺序错。
 - 离线：只能证明编译与统计正确（可写纯 `MultiDrawPlan`/单测 first/count 数组与旧 range 一一对应）；画面必须实机。
-- 验收：画面与 1.5.40 一致（无缺/闪/黑），F3 `draw=` 与 `tiles` 关系不变，FPS ≥ 1.5.40（预期提升）；`VertDump`/`VertDumpL3` 不变。
-- 回滚：换回 `travelling_without_moving-1.5.40-beta.jar`。
+- 验收：画面与 1.5.43 一致（无缺/闪/黑），F3 `draw=` 与 `tiles` 关系不变，FPS ≥ 1.5.43；`VertDump`/`VertDumpL3` 不变；`-Dlodview.nomultidraw=true` 逐 tile 回退对照一致。
+- 回滚：换回 `travelling_without_moving-1.5.43-beta.jar`（commit `eb36afc`）；`-Dlodview.nomultidraw=true` 可只关合批。
 
 ## V2 — 径向剔除去 `TILE_PROBE_Y`、预计算 + 遮挡去反三角
 
@@ -59,4 +59,4 @@
 
 ## 推荐推进顺序（获批后）
 
-1. V4（纯配置合并，离线门禁最硬）→ 2. V2（Minecraft 端渲染，先离线对拍遮挡检查）→ 3. V1（multiDraw，需实测 Iris/驱动）→ 4. V3（合成优化，需实测画质）。每步单独 commit/部署，门禁统一 `build.ps1 -Check` + `VertDump` 17346/`ec205625…` + `VertDumpL3` 17382/`adac36a6…`；任一画面异常回滚 1.5.40。
+1. V4（纯配置合并，离线门禁最硬）→ 2. V2（Minecraft 端渲染，先离线对拍遮挡检查）→ 3. V1（multiDraw，需实测 Iris/驱动）→ 4. V3（合成优化，需实测画质）。每步单独 commit/部署，门禁统一 `build.ps1 -Check` + `VertDump` 17346/`ec205625…` + `VertDumpL3` 17382/`adac36a6…`；任一画面异常回滚到 V1 前一版 `1.5.43-beta`（更早 1.5.40）。
