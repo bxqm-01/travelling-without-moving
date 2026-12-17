@@ -364,12 +364,21 @@ public final class GlRenderBackend implements RenderBackend {
                         GL14.glMultiDrawArrays(GL11.GL_TRIANGLES, firstBuf, countBuf);
                         drawnTiles += batch;
                     } catch (RuntimeException e) {
+                        // A4：multiDraw 失败只在本帧降级为逐 tile 重画，绝不向上抛（否则会连锁 fail() 停掉整个模组）。
                         MULTI_DRAW = false;
                         if (!multiDrawErrorLogged) {
                             multiDrawErrorLogged = true;
                             LOG.error("[TWM] glMultiDrawArrays 失败，已切换回逐 tile 绘制", e);
                         }
-                        throw e;
+                        for (int i = 0; i < batch; i++) {
+                            try {
+                                GL11.glDrawArrays(GL11.GL_TRIANGLES, firstBuf.get(i), countBuf.get(i));
+                                drawnTiles++;
+                            } catch (RuntimeException ignored) {
+                                // 二次异常同样吞掉（只记一次日志），渲染失败不应连锁停掉数据/调度。
+                                break;
+                            }
+                        }
                     } finally {
                         firstBuf.limit(firstBuf.capacity());
                         countBuf.limit(countBuf.capacity());

@@ -132,6 +132,9 @@ public final class LodRuntime {
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
     public static boolean enabled = true;
+    /** A4：渲染异常只关渲染提交，不连锁停掉数据/同步/调度（换世界或硬重置可恢复）。 */
+    private boolean renderDisabled;
+    private boolean renderErrorLogged;
 
     /** 唯一的调试开关就是原版 F3 调试屏：HUD/诊断只在 F3 打开时跑（不再有自定义按键）。 */
     public static boolean debugHud() {
@@ -398,6 +401,9 @@ public final class LodRuntime {
         if (rt == null || !enabled) {
             return;
         }
+        if (rt.renderDisabled) {
+            return;
+        }
         final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
             return;
@@ -436,7 +442,11 @@ public final class LodRuntime {
                 }
             }
         } catch (Throwable t) {
-            fail("render", t);
+            rt.renderDisabled = true;
+            if (!rt.renderErrorLogged) {
+                rt.renderErrorLogged = true;
+                LOG.error("[TWM] render 失败：只停渲染提交，数据与同步继续", t);
+            }
         }
     }
 
@@ -506,6 +516,8 @@ public final class LodRuntime {
      */
     private void hardReset() {
         epoch++;
+        renderDisabled = false;
+        renderErrorLogged = false;
         DIRTY_TILES.clear();
         QUEUED.clear();
         carveSeen.clear();

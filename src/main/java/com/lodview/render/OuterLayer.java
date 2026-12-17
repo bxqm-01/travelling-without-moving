@@ -41,6 +41,8 @@ final class OuterLayer {
     private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** worker 抛异常/空网格时只记一次日志。 */
     private final java.util.Set<Long> buildFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 同样的 tile 上传失败只记一次日志（1.5.46 起外层也纳上传预算与失败日志）。 */
+    private final java.util.Set<Long> uploadFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.Queue<BuildResult> results = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** 整层重置时自增；旧结果回来直接丢弃（传送后不把旧地形传上去）。 */
     private int epoch;
@@ -359,7 +361,7 @@ final class OuterLayer {
         playerTileX = ctx;
         playerTileZ = ctz;
         drainDirty(budget);
-        drainResults();
+        drainResults(budget);
         if ((ticks % 20) == 0 && (LodRuntime.debugHud() || LodRuntime.reconcileAct())) {
             reconcileStats();
         }
@@ -580,19 +582,24 @@ final class OuterLayer {
     }
 
     /** 上传已完成构建的结果；过期版本/传送前的结果直接丢弃。 */
-    private void drainResults() {
+    private void drainResults(com.lodview.core.WorkBudget budget) {
+        boolean first = true;
         BuildResult r;
-        while ((r = results.poll()) != null) {
+        while ((r = results.peek()) != null) {
             // 先判代次：旧代的运行中 worker 回来时不能动新代的 building。
             if (r.epoch() != epoch) {
+                results.poll();
                 continue;
             }
-            building.remove(r.key());
             if (layer.store().version(r.tx(), r.tz()) != r.version()) {
+                results.poll();
+                building.remove(r.key());
                 continue;
             }
             final Mesh mesh = r.mesh();
             if (mesh == null) {
+                results.poll();
+                building.remove(r.key());
                 scanEmpty++;
                 if (buildFailLogged.add(r.key())) {
                     LOG.error("[TWM] l3 build({},{}) 失败，该版本不再重试", r.tx(), r.tz());
@@ -601,15 +608,29 @@ final class OuterLayer {
                 continue;
             }
             if (mesh.vertexCount() == 0) {
+                results.poll();
+                building.remove(r.key());
                 // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
                 scanEmpty++;
                 gate.markFailed(r.key(), r.version());
                 continue;
             }
+            // A4：外层上传也计入共享上传预算；队首允许超发一次（单 tile 可能大于 2MB 预算）。
+            final long bytes = mesh.data() == null ? 0 : mesh.data().remaining();
+            if (!first && budget.uploadRemaining() < bytes) {
+                break;
+            }
+            budget.takeUpload(bytes);
+            first = false;
+            results.poll();
+            building.remove(r.key());
             try {
                 backend.upload(r.tx(), r.tz(), mesh);
             } catch (RuntimeException e) {
                 scanUpFail++;
+                if (uploadFailLogged.add(r.key())) {
+                    LOG.error("[TWM] l3 upload({},{}) 失败，该版本不再重试：{}", r.tx(), r.tz(), e.toString());
+                }
                 gate.markFailed(r.key(), r.version());
                 continue;
             }
@@ -701,6 +722,7 @@ final class OuterLayer {
         epoch++;
         building.clear();
         buildFailLogged.clear();
+        uploadFailLogged.clear();
         results.clear();
         evictPending.clear();
         evictSort.clear();

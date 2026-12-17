@@ -394,3 +394,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：新增 `scratch/CacheStateCheck`（24 项）与 `scratch/TileDomainCheck`（写域/淘汰域边界、方形对账 560 项、圆/方差异）；`FillerCheck` 196、`ReconcilerCheck` 57、`LayerStackCheck` 37、`PolicyCheck` 5157224 全过；`build.ps1 -Check` ALL CHECKS PASS；`VertDump` 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、`VertDumpL3` 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
 - 部署：`travelling_without_moving-1.5.46-beta.jar`（162750 B，SHA256 `CA3DBC771EEEB03E94FEE54667982110B941546D7C6E2CFBDEBEC4222F28F7C8`）。
 - 待实机：L2 tiles 不再膨胀（回到约 2600 内）、L3/L4 角落不再抖振、边界环不丢、缓存命中/首屏与 1.5.45 一致；异常回滚 1.5.45-beta。
+## 1.5.47-beta — 批次4 Step 2（A4 失败路径：multiDraw 局部降级 / 渲染异常不连锁 / 外层上传预算）
+
+- multiDraw 失败（`GlRenderBackend.draw`）不再向上抛：置 `MULTI_DRAW=false`，用本帧已收集的 `first/count` 逐 tile `glDrawArrays` 重画（`drawnTiles` 只计一次），只记一次 ERROR；二次异常也吞掉。
+- `LodRuntime.onRenderLevelStage` 的 catch 不再调 `fail()/shutdown()`：只置 `renderDisabled=true`（仅停渲染提交，数据/同步/调度继续），记一次日志；`hardReset`/换世界恢复。`fail()` 留给 tick/数据初始化等致命路径。
+- `OuterLayer.drainResults(WorkBudget)`：外层上传也从共享 `WorkBudget.takeUpload` 取配额（队首允许超发一次，不足则留到下一 tick）；上传失败用独立 `uploadFailLogged` 每 tile 记一次 ERROR，并 `gate.markFailed`。
+- 离线：`build.ps1 -Check` ALL CHECKS PASS；`VertDump`/`VertDumpL3` 不变。
+- 部署：`travelling_without_moving-1.5.47-beta.jar`（163289 B，SHA256 `F33FE0DA4E203D57045B8962CC8062A81FEFFDCC96E2982FC40B549A47896B45`）。
+- 待实机：multiDraw 异常时画面不消失/不连锁停模组；外层大面积重建时帧时间平稳；回滚 1.5.46-beta。
