@@ -426,7 +426,8 @@ public final class LodRuntime {
                 setDepthRemap(12000.0f, 0.05f, 12000.0f, 0.05f);
                 matrixLog(mv, proj);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
-                if (pass && rt.backend.drawnTiles() > 0 && LodCompositor.isPassOpen()) {
+                // V3a：任一层（L2/L3/L4…）画过都要合成；不能用 L2 的 drawnTiles 判断。
+                if (pass && LodScreenBounds.any() && LodCompositor.isPassOpen()) {
                     LodCompositor.markDrew();
                 }
             } finally {
@@ -1496,6 +1497,8 @@ public final class LodRuntime {
     // ------------------------------------------------------------------ 每帧
 
     private void render(FrustumInfo frustum) {
+        // V3a：每帧从这里开始累计所有层实际提交绘制的屏幕包围盒（合成 pass 用它做 scissor）。
+        LodScreenBounds.reset();
         // V2：每帧只取一次相机/遮挡参数；逐 tile 的 occluder 谓词只读这些字段。
         final Minecraft frameMc = Minecraft.getInstance();
         if (frameMc != null && frameMc.player != null) {

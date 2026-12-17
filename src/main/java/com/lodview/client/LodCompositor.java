@@ -1,6 +1,7 @@
 package com.lodview.client;
 
 import com.lodview.LodView;
+import com.lodview.render.LodScreenBounds;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -16,6 +17,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 /**
  * B 方案合成器：
@@ -29,6 +31,8 @@ public final class LodCompositor {
 
     /** 关掉就回到旧路径：LOD 直接画主 framebuffer（深度会压盖地形，仅用于回退）。 */
     public static boolean enabled = true;
+    /** V3a 回退开关：关闭后合成 pass 仍整屏跑（等价 1.5.44）。 */
+    private static final boolean SCISSOR = !Boolean.getBoolean("lodview.noscissor");
 
     private static TextureTarget lodTarget;
     private static TextureTarget depthScratch;
@@ -121,6 +125,10 @@ public final class LodCompositor {
             return;
         }
         drew = false;
+        final LodScreenBounds.Rect rect = LodScreenBounds.pixelRect(main.width, main.height, 2);
+        if (rect == null) {
+            return;
+        }
 
         // 原版深度：拷到 scratch，避免在绑定主 FB 时采样自己的深度附件
         depthScratch.copyDepthFrom(main);
@@ -152,7 +160,27 @@ public final class LodCompositor {
         shader.safeGetUniform("VanFar").set(vanFar);
 
         fullscreen.bind();
-        fullscreen.drawWithShader(identity, identity, shader);
+        final boolean useScissor = SCISSOR;
+        final boolean scissorWas;
+        final int[] prevScissor = new int[4];
+        if (useScissor) {
+            scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevScissor);
+            RenderSystem.enableScissor(rect.x(), rect.y(), rect.w(), rect.h());
+        } else {
+            scissorWas = false;
+        }
+        try {
+            fullscreen.drawWithShader(identity, identity, shader);
+        } finally {
+            if (useScissor) {
+                if (scissorWas) {
+                    RenderSystem.enableScissor(prevScissor[0], prevScissor[1], prevScissor[2], prevScissor[3]);
+                } else {
+                    RenderSystem.disableScissor();
+                }
+            }
+        }
         VertexBuffer.unbind();
 
         RenderSystem.depthMask(true);

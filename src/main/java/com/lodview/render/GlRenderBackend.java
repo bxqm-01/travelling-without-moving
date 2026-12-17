@@ -286,6 +286,8 @@ public final class GlRenderBackend implements RenderBackend {
         }
         final Matrix4f view = frustum.view();
         final Matrix4f proj = frustum.projection();
+        // V3a：本帧的 projection×view，给合成 pass 的 scissor 包围盒用（每层算一次）。
+        final Matrix4f vp = new Matrix4f(proj).mul(view);
         final float camX = (float) frustum.camX();
         final float camY = (float) frustum.camY();
         final float camZ = (float) frustum.camZ();
@@ -338,6 +340,11 @@ public final class GlRenderBackend implements RenderBackend {
                         occludedTiles++;
                         continue;
                     }
+                    // V3a：只有真正要提交绘制的 tile 才计入屏幕包围盒（剔除掉的不算）。
+                    final float bx0 = tx * (float) tileBlocks;
+                    final float bz0 = tz * (float) tileBlocks;
+                    LodScreenBounds.includeBox(bx0, minY, bz0,
+                            bx0 + tileBlocks, maxY, bz0 + tileBlocks, vp);
                     final int[] range = entry.getValue();
                     final int first = MultiDrawPlan.first(range[0], VERTEX_BYTES);
                     if (multi) {
