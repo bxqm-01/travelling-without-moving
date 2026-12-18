@@ -28,6 +28,38 @@ final class LayerStack {
         return layers.size();
     }
 
+    /** 阶段 B：把 InkPolicy 算出的 cap 下发给各层（按层号取用）。 */
+    void setInk(boolean on, int l3CapTiles, int l4CapTiles) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).setInk(on, l3CapTiles, l4CapTiles);
+        }
+    }
+
+    /** 锚点失联：各层回到初始环（数据不删，只是停止扩/补）。 */
+    void resetInk() {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).resetInk();
+        }
+    }
+
+    boolean hasLayer(int index) {
+        for (int i = 0; i < layers.size(); i++) {
+            if (layers.get(i).index() == index) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean layerFull(int index) {
+        for (int i = 0; i < layers.size(); i++) {
+            if (layers.get(i).index() == index) {
+                return layers.get(i).isFull();
+            }
+        }
+        return true;
+    }
+
     void tick(net.minecraft.client.Minecraft mc, com.lodview.core.WorkBudget budget) {
         for (int i = 0; i < layers.size(); i++) {
             layers.get(i).tick(mc, budget);
@@ -110,7 +142,7 @@ final class LayerStack {
                     + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled()
                     + " drop=" + l.dirtyDropped()
                     + " cut=" + l.occludedTiles()
-                    + " r=" + l.radiusNow() + " cov=" + l.coverPct() + "%"
+                    + " r=" + l.radiusNow() + " cap=" + l.inkCapTiles() + " cov=" + l.coverPct() + "%"
                     + " recStat=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
         }
         return out;

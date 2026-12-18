@@ -49,7 +49,9 @@ public final class LodGenQueue {
         RADIUS_CHUNKS = Math.max(8, Math.min(chunks, 72));
     }
     private static double pruneRadius() {
-        return RADIUS_CHUNKS * 1.3;
+        // 下限 52 区块：墨水式把生成半径缩回 30 区块（冷态）时，别把 L3 环带已经生成的
+        // 52–68 区块数据清掉（锚点重置会频繁缩半径；清了就要重新生成）。
+        return Math.max(RADIUS_CHUNKS, 52) * 1.3;
     }
     private static final int REFILL_CAP = 8192;
     /** L3 环带起点（区块）：从这里开始的外环在排队时享受折扣，避免被内环饿死。 */

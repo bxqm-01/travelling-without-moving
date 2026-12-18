@@ -1,0 +1,109 @@
+package com.lodview.core;
+
+/**
+ * 墨水式加载（PLAN-3.0 P4 / 阶段 B）的全部纯计算。
+ *
+ * <p>两件事分开：
+ * <ul>
+ *   <li>L2 按“环数”走自己的曲线：基准环 {@code max(12, 2*innerTiles)}，上限 23；</li>
+ *   <li>L3/L4 按 768→2048 格的曲线给出 cap（tile 数），并且父层铺满才允许子层出现。</li>
+ * </ul>
+ * 这里只决定“允许扩到哪”，真正的硬上限仍由 TickQuota/WorkBudget 与各层 30s/环的覆盖闸门
+ * 决定。关闭开关（{@code -Dlodview.inkoff=true}）时全部返回 1.5.49 的常量。
+ */
+public final class InkPolicy {
+
+    public static final int L2_BASE_MIN_TILES = 12;
+    public static final int L2_MAX_TILES = 23;
+    public static final int L3_MAX_TILES = 16;
+    public static final int L4_MAX_TILES = 16;
+    public static final int GEN_MIN_CHUNKS = 8;
+    public static final int GEN_MAX_CHUNKS = 72;
+    public static final int GEN_ADVANCE_CHUNKS = 4;
+    public static final int ANCHOR_RADIUS_TILES = 4;
+    public static final int TELEPORT_JUMP_TILES = 32;
+
+    public static final int FAR_MIN_BLOCKS = 768;
+    public static final int FAR_MAX_BLOCKS = 2048;
+
+    private InkPolicy() {
+    }
+
+    /** 默认开启；{@code -Dlodview.inkoff=true} 回退到 1.5.49 的固定半径行为。 */
+    public static boolean enabled() {
+        return !Boolean.getBoolean(SwitchTable.INK_OFF);
+    }
+
+    /** L2 的起步环（tile 数）：视距越大，原版挖空的内圈越大，起步环也相应变大。 */
+    public static int l2BaseRing(int innerTiles) {
+        return Math.min(L2_MAX_TILES, Math.max(L2_BASE_MIN_TILES, 2 * Math.max(1, innerTiles)));
+    }
+
+    /** L2 当前需求半径（tile 数）；off 时恒为 23。 */
+    public static int l2DemandTiles(int innerTiles, long dwellTicks, boolean on) {
+        if (!on) {
+            return L2_MAX_TILES;
+        }
+        final int base = l2BaseRing(innerTiles);
+        return Math.min(L2_MAX_TILES, Math.max(base, SettleCurve.radiusAt(base, L2_MAX_TILES, dwellTicks)));
+    }
+
+    /** 外层块的曲线半径（768→2048 格）；L3/L4 共用同一个“驻留刻度”。 */
+    public static int farInkBlocks(long dwellTicks) {
+        return SettleCurve.radiusAt(FAR_MIN_BLOCKS, FAR_MAX_BLOCKS, dwellTicks);
+    }
+
+    /**
+     * L3 的 cap（tile 数）：L2 满（23 环）之前为 0；之后按 768→2048 曲线换算成 L3 tile
+     * （64 格/tile），clamp 到 [12, 16]。
+     */
+    public static int l3CapTiles(long dwellTicks, int l2DemandTiles, boolean on) {
+        if (!on) {
+            return L3_MAX_TILES;
+        }
+        if (l2DemandTiles < L2_MAX_TILES) {
+            return 0;
+        }
+        final int cap = farInkBlocks(dwellTicks) / 64;
+        return Math.min(L3_MAX_TILES, Math.max(12, cap));
+    }
+
+    /**
+     * L4 的 cap（tile 数）：L3 铺满之前为 0；曲线半径 <1024 格时也不给需求。
+     */
+    public static int l4CapTiles(long dwellTicks, int l3CapTiles, boolean l3Full, boolean on) {
+        if (!on) {
+            return L4_MAX_TILES;
+        }
+        if (!l3Full || l3CapTiles <= 0) {
+            return 0;
+        }
+        final int blocks = farInkBlocks(dwellTicks);
+        if (blocks < 1024) {
+            return 0;
+        }
+        final int cap = blocks / 128;
+        return Math.min(L4_MAX_TILES, Math.max(8, cap));
+    }
+
+    /** GEN 半径（区块）：当前需求最外沿 tile 的覆盖 + 4 区块提前量，clamp [8,72]。 */
+    public static int genChunks(int l2DemandTiles, int l3CapTiles, int advanceChunks) {
+        final int l2 = (Math.max(0, l2DemandTiles) + 1) * 2;
+        final int l3 = l3CapTiles <= 0 ? 0 : (l3CapTiles + 1) * 4;
+        final int edge = Math.max(l2, l3);
+        return Math.max(GEN_MIN_CHUNKS, Math.min(GEN_MAX_CHUNKS, edge + Math.max(0, advanceChunks)));
+    }
+
+    /**
+     * 驻留锚点是否失效：离开锚点超过 4 tile（128 格）或单 tick 位移超过 32 tile（传送/鞘翅）。
+     */
+    public static boolean anchorBroke(int ptx, int ptz, int anchorTx, int anchorTz,
+                                      int prevTx, int prevTz) {
+        final int anchorCheb = Math.max(Math.abs(ptx - anchorTx), Math.abs(ptz - anchorTz));
+        if (anchorCheb > ANCHOR_RADIUS_TILES) {
+            return true;
+        }
+        final int jump = Math.max(Math.abs(ptx - prevTx), Math.abs(ptz - prevTz));
+        return jump > TELEPORT_JUMP_TILES;
+    }
+}

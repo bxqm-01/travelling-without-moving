@@ -3,6 +3,7 @@ package com.lodview.render;
 import com.lodview.pipeline.BorderHeights;
 import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
+import com.lodview.core.InkPolicy;
 import com.lodview.core.LayerLayout;
 import com.lodview.core.LayerPlan;
 import com.lodview.core.Mesh;
@@ -66,6 +67,9 @@ final class OuterLayer {
     /** 外圈半径（tile 数）。 */
     private final int maxRadiusTiles;
     private volatile int radiusTiles;
+    /** 阶段 B：墨水式加载开/关与当前 cap（tile 半径）；关时 cap 恒为 maxRadiusTiles。 */
+    private boolean inkOn;
+    private int inkCapTiles;
     private int nextGrowTick;
     private int coverPct;
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
@@ -102,13 +106,16 @@ final class OuterLayer {
         this.layer = new LodLayer(layout, supplier, 3, maxRadius);
         this.tileBlocks = layout.tileBlocks();
         this.maxRadiusTiles = maxRadius;
+        this.skipTiles = Math.max(1, skipTiles);
+        this.inkOn = InkPolicy.enabled();
+        this.inkCapTiles = this.inkOn ? 0 : maxRadiusTiles;
         // P2“先窄后宽”：L3（有 GEN 数据源）先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
         // 一步到 1024 会让最外圈长时间半空，观感是“整片缺一块”；先连上再推远更接近“墨迹扩散”。
         // L4+ 只有 region 数据，未探索区本来为空，覆盖率不可能到 95%：直接从满半径起步，
         // 否则 1792–2048 这段即使 region 里有数据也永远不显示（1.5.29）。
-        this.radiusTiles = layout.cell() >= 4 ? maxRadiusTiles : Math.min(maxRadiusTiles, 14);
+        // 阶段 B（墨水式加载）：开了以后所有外层都从 skipTiles 起步，由 InkPolicy 的 cap 逐环放行。
+        this.radiusTiles = initialRadius();
         this.nextGrowTick = 600;
-        this.skipTiles = Math.max(1, skipTiles);
         this.backend = new GlRenderBackend(tileBlocks);
         this.gate = new RebuildGate(layer.records());
         this.supplier = supplier;
@@ -120,6 +127,58 @@ final class OuterLayer {
 
     int cell() {
         return layout.cell();
+    }
+
+    int maxRadiusTiles() {
+        return maxRadiusTiles;
+    }
+
+    int inkCapTiles() {
+        return inkCapTiles;
+    }
+
+    /** 是否已经长到本层最大半径（父层“铺满”判据用）。 */
+    boolean isFull() {
+        return radiusTiles >= maxRadiusTiles;
+    }
+
+    /** 阶段 B：每 tick 由 LodRuntime 按 InkPolicy 下发本层 cap；off 时恒为满半径。 */
+    void setInk(boolean on, int l3CapTiles, int l4CapTiles) {
+        this.inkOn = on;
+        int cap = maxRadiusTiles;
+        if (on) {
+            if (layout.index() == 3) {
+                cap = l3CapTiles;
+            } else if (layout.index() == 4) {
+                cap = l4CapTiles;
+            } else if (layout.cell() >= 4) {
+                cap = l4CapTiles;
+            }
+        }
+        this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
+    }
+
+    /** 锚点失联（久飞/传送）时回到初始环；数据由调用方按需清理。 */
+    void resetInk() {
+        radiusTiles = initialRadius();
+        inkCapTiles = inkOn ? 0 : maxRadiusTiles;
+        nextGrowTick = ticks + 600;
+        coverPct = 0;
+    }
+
+    private int initialRadius() {
+        if (inkOn) {
+            return Math.max(1, skipTiles);
+        }
+        return layout.cell() >= 4 ? maxRadiusTiles : Math.min(maxRadiusTiles, 14);
+    }
+
+    /** 当前“需求半径”：墨水式下不超过 cap；cap < skipTiles 表示本层暂不需要数据。 */
+    private int demandRadius() {
+        if (!inkOn) {
+            return radiusTiles;
+        }
+        return Math.min(radiusTiles, Math.max(0, inkCapTiles));
     }
 
     int startBlocks() {
@@ -143,9 +202,13 @@ final class OuterLayer {
      *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
     /** 当前半径环带里“完整列”的百分比（0–100）。按 tile 计数，不用 version（会漏半空 tile）。 */
     private int computeCoverage(int ctx, int ctz) {
+        final int dr = inkOn ? Math.min(radiusTiles, inkCapTiles) : radiusTiles;
+        if (dr < skipTiles) {
+            return 0;
+        }
         int total = 0;
         int full = 0;
-        for (int ring = skipTiles; ring <= radiusTiles; ring++) {
+        for (int ring = skipTiles; ring <= dr; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
                 for (int dx = -ring; dx <= ring; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
@@ -195,7 +258,7 @@ final class OuterLayer {
     void onChunkLoaded(int cx, int cz) {
         final int tx = Math.floorDiv(cx * 16, tileBlocks);
         final int tz = Math.floorDiv(cz * 16, tileBlocks);
-        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, demandRadius(), skipTiles)) {
             return;
         }
         enqueueDirty(tx, tz);
@@ -213,7 +276,8 @@ final class OuterLayer {
             return;
         }
         dirtyDropped = 0;
-        for (int ring = skipTiles; ring <= radiusTiles; ring++) {
+        final int dr = demandRadius();
+        for (int ring = skipTiles; ring <= dr; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
                 for (int dx = -ring; dx <= ring; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
@@ -246,7 +310,7 @@ final class OuterLayer {
             }
             final int tx = TileKey.tx(key);
             final int tz = TileKey.tz(key);
-            if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+            if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, demandRadius(), skipTiles)) {
                 dirty.poll();
                 dirtySet.remove(key);
                 com.lodview.client.LodCacheStore.release(cell(), tx, tz);
@@ -320,7 +384,7 @@ final class OuterLayer {
         int b = 0;
         int e = 0;
         for (com.lodview.core.Reconciler.Hit h : com.lodview.core.Reconciler.scanBookSquare(
-                playerTileX, playerTileZ, radiusTiles, skipTiles, ticks, book)) {
+                playerTileX, playerTileZ, demandRadius(), skipTiles, ticks, book)) {
             switch (h.act()) {
                 case FILL -> {
                     f++;
@@ -369,16 +433,20 @@ final class OuterLayer {
         }
         // P2 先窄后宽：当前半径内 95% 的 tile 都有完整 1024 列，才向外扩一格；
         // 每扩一格至少再等 600 tick（30s），避免“数据刚到就立刻扩、最外圈永远半成品”。
-        if (radiusTiles < maxRadiusTiles && ticks >= nextGrowTick && coverPct >= 95) {
+        if (radiusTiles < maxRadiusTiles && (!inkOn || radiusTiles < inkCapTiles)
+                && ticks >= nextGrowTick && coverPct >= 95) {
             radiusTiles++;
             nextGrowTick = ticks + 600;
-            LOG.info("[TWM] l3 radius {} -> {} (coverage ready)", radiusTiles - 1, radiusTiles);
+            LOG.info("[TWM] L{} radius {} -> {} (coverage ready)", index(), radiusTiles - 1, radiusTiles);
         }
 
         final long ft0 = System.nanoTime();
-        layer.filler().fillSome(ctx, ctz, radiusTiles, budget.takeFill(2), skipTiles, ticks, true);
+        final int dr = demandRadius();
+        if (dr >= skipTiles) {
+            layer.filler().fillSome(ctx, ctz, dr, budget.takeFill(2), skipTiles, ticks, true);
+        }
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
-        if (LodRuntime.debugHud() && (ticks % 200) == 0) {
+        if (LodRuntime.debugHud() && (ticks % 200) == 0 && dr >= skipTiles) {
             final int qx = px + 900;
             final long gen = com.lodview.client.LodGenQueue.dataAt(qx, pz);
             final com.lodview.core.ColumnView sample = supplier.column(qx, pz);
@@ -405,26 +473,28 @@ final class OuterLayer {
         int built = 0;
         // 扫描起点按 tick 轮转：固定从 skipTiles 环开始会让靠近 -x/-z 的那一圈永远先被看到，
         // 其余方向的有数据 tile 每 tick 都轮不到（与 1.4.10 修 L2 的同一类饥饿，只是这里预算为 1）。
-        final int ringSpan = radiusTiles - skipTiles + 1;
-        final int ringStart = skipTiles + (int) (ticks % ringSpan);
-        for (int ri = 0; ri < ringSpan && built < 1; ri++) {
-            final int ring = skipTiles + (int) ((ringStart - skipTiles + ri) % ringSpan);
-            for (int dz = -ring; dz <= ring && built < 1; dz++) {
-                for (int dx = -ring; dx <= ring && built < 1; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
-                        continue;
-                    }
-                    final int tx = ctx + dx;
-                    final int tz = ctz + dz;
-                    if (!TilePolicy.outerWriteDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
-                        continue;
-                    }
-                    if (budget.buildRemaining() <= 0) {
-                        break;
-                    }
-                    if (buildOne(tx, tz)) {
-                        budget.takeBuild(1);
-                        built++;
+        if (dr >= skipTiles) {
+            final int ringSpan = dr - skipTiles + 1;
+            final int ringStart = skipTiles + (int) (ticks % ringSpan);
+            for (int ri = 0; ri < ringSpan && built < 1; ri++) {
+                final int ring = skipTiles + (int) ((ringStart - skipTiles + ri) % ringSpan);
+                for (int dz = -ring; dz <= ring && built < 1; dz++) {
+                    for (int dx = -ring; dx <= ring && built < 1; dx++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                            continue;
+                        }
+                        final int tx = ctx + dx;
+                        final int tz = ctz + dz;
+                        if (!TilePolicy.outerWriteDomain(tx, tz, ctx, ctz, dr, skipTiles)) {
+                            continue;
+                        }
+                        if (budget.buildRemaining() <= 0) {
+                            break;
+                        }
+                        if (buildOne(tx, tz)) {
+                            budget.takeBuild(1);
+                            built++;
+                        }
                     }
                 }
             }
@@ -441,12 +511,15 @@ final class OuterLayer {
         if ((evictPhase++ & 1) != 0) {
             return;
         }
-        final int limit = radiusTiles + 2;
+        // 淘汰永远按“硬半径”跑：墨水式收缩需求半径只停止填/建，不卸载已经存在的远 tile
+        // （用户口径：不轻易卸载；需求变小只是暂时不补，不能一收缩就把数据删了）。
+        final int hardRadius = maxRadiusTiles;
+        final int limit = hardRadius + 2;
         final int jump = evictCtx == Integer.MIN_VALUE ? Integer.MAX_VALUE
                 : Math.max(Math.abs(ctx - evictCtx), Math.abs(ctz - evictCtz));
         final int expected = (2 * limit + 1) * (2 * limit + 1);
         final boolean periodic = ticks > 0 && (ticks % 300) == 0;
-        if (evictCtx == Integer.MIN_VALUE || radiusTiles < evictRadius || jump > 8
+        if (evictCtx == Integer.MIN_VALUE || evictRadius != hardRadius || jump > 8
                 || periodic || layer.store().tileCount() > expected) {
             fullEvictSweep(ctx, ctz, limit);
         } else if (jump > 0) {
@@ -467,7 +540,7 @@ final class OuterLayer {
         }
         evictCtx = ctx;
         evictCtz = ctz;
-        evictRadius = radiusTiles;
+        evictRadius = hardRadius;
         int n = 0;
         final java.util.Iterator<Long> it = evictPending.iterator();
         while (it.hasNext() && n < MAX_EVICT_PER_TICK) {
@@ -475,7 +548,7 @@ final class OuterLayer {
             it.remove();
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
-            if (!TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
+            if (!TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, hardRadius, skipTiles)) {
                 continue;
             }
             if (!hasTile(k, tx, tz)) {
@@ -514,7 +587,7 @@ final class OuterLayer {
         for (long k : evictSort) {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
-            if (TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, radiusTiles, skipTiles)) {
+            if (TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, maxRadiusTiles, skipTiles)) {
                 evictPending.add(k);
             }
         }
@@ -641,7 +714,7 @@ final class OuterLayer {
         if (s == null) {
             return;
         }
-        if (!TilePolicy.outerWriteDomain(s.tx(), s.tz(), playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+        if (!TilePolicy.outerWriteDomain(s.tx(), s.tz(), playerTileX, playerTileZ, maxRadiusTiles, skipTiles)) {
             com.lodview.client.LodCacheStore.release(cell(), s.tx(), s.tz());
             return;
         }
@@ -678,7 +751,7 @@ final class OuterLayer {
     void onBlockChanged(int wx, int wz) {
         final int tx = Math.floorDiv(wx, tileBlocks);
         final int tz = Math.floorDiv(wz, tileBlocks);
-        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, radiusTiles, skipTiles)) {
+        if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, demandRadius(), skipTiles)) {
             return;
         }
         enqueueDirty(tx, tz);
@@ -725,6 +798,7 @@ final class OuterLayer {
         evictCtx = Integer.MIN_VALUE;
         evictCtz = Integer.MIN_VALUE;
         evictRadius = -1;
+        resetInk();
         flush();
         backend.disposeAll();
         layer.store().clear();

@@ -13,6 +13,7 @@ import com.lodview.client.LodSystem;
 import com.lodview.client.RegionSampler;
 import com.lodview.core.ColumnView;
 import com.lodview.core.FrustumInfo;
+import com.lodview.core.InkPolicy;
 import com.lodview.core.LayerLayout;
 import com.lodview.core.LodStats;
 import com.lodview.core.WorkBudget;
@@ -275,6 +276,21 @@ public final class LodRuntime {
     private int missAcc;
     private long centerTile;
     private volatile int radiusTiles;
+    /** 阶段 B：墨水式加载开关、锚点驻留、当前需求半径与外层 cap / GEN 半径。 */
+    private final boolean inkOn = InkPolicy.enabled();
+    private boolean anchorValid;
+    private int anchorTx;
+    private int anchorTz;
+    private int prevPlayerTx = Integer.MIN_VALUE;
+    private int prevPlayerTz = Integer.MIN_VALUE;
+    private long inkDwellTicks;
+    private volatile int inkL2DemandTiles = MAX_RADIUS_TILES;
+    private volatile int inkL3Cap = 16;
+    private volatile int inkL4Cap = 16;
+    private volatile int inkGenChunks = 64;
+    private int inkGenApplied = 64;
+    private int inkTick;
+    private final com.lodview.core.HeatField heatField = new com.lodview.core.HeatField(24);
     private int refreshCounter;
     /** refreshNearest 的环游标：每轮换一圈，避免只复检最内圈。 */
     private int refreshRing;
@@ -353,7 +369,16 @@ public final class LodRuntime {
             this.stack.add(new com.lodview.render.OuterLayer(planLayer, skip, supplier));
         }
         if (!this.stack.isEmpty()) {
-            com.lodview.client.LodGenQueue.setGenRadius(64);
+            if (inkOn) {
+                final int rd0 = Math.max(2, mc.options.getEffectiveRenderDistance());
+                final int base = InkPolicy.l2BaseRing(Math.max(1, rd0 / 2));
+                inkL2DemandTiles = base;
+                inkGenChunks = InkPolicy.genChunks(base, 0, InkPolicy.GEN_ADVANCE_CHUNKS);
+                inkGenApplied = inkGenChunks;
+                com.lodview.client.LodGenQueue.setGenRadius(inkGenChunks);
+            } else {
+                com.lodview.client.LodGenQueue.setGenRadius(64);
+            }
             // P3-b/B2：同一张地平线表供所有层用（表是“玩家周围的高度场”，与层无关）。
             // 每层把自己的 tileBlocks 传进来，谓词里不再写死 32。
             this.stack.setOccluder(this::occHidden);
@@ -499,6 +524,12 @@ public final class LodRuntime {
                 + "  need=" + rt.demandNeed
                 + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
                 + "/" + mb(rt.backend.capacityBytes()) + "MB");
+        if (rt.inkOn) {
+            out.add("[ink] on  dwell=" + (rt.inkDwellTicks / 20) + "s  L2need=" + rt.inkL2DemandTiles
+                    + "  L3cap=" + rt.inkL3Cap + "  L4cap=" + rt.inkL4Cap
+                    + "  gen=" + rt.inkGenChunks
+                    + "  heat=" + rt.heatField.heat(0, 0) + "  warm=" + rt.heatField.warmTiles());
+        }
         if (rt.stack != null && !rt.stack.isEmpty()) {
             for (String s : rt.stack.hudLines()) {
                 out.add(s);
@@ -570,6 +601,13 @@ public final class LodRuntime {
         occBlocked = 0;
         occMaxTan = Float.NEGATIVE_INFINITY;
         occDark = false;
+        anchorValid = false;
+        inkDwellTicks = 0;
+        prevPlayerTx = Integer.MIN_VALUE;
+        prevPlayerTz = Integer.MIN_VALUE;
+        heatField.clear();
+        inkTick = 0;
+        inkGenApplied = 64;
         hudStats = null;
         hudLines = null;
         hudTick = 0;
@@ -596,6 +634,8 @@ public final class LodRuntime {
             rt.meshResults.clear();
             rt.evictPending.clear();
             rt.evictSort.clear();
+            rt.anchorValid = false;
+            rt.heatField.clear();
             rt.store.clear();
             DIRTY_TILES.clear();
             QUEUED.clear();
@@ -987,6 +1027,45 @@ public final class LodRuntime {
         // 原版方形视距内不建 LOD：靠深度让位只对“高度完全一致”成立，GEN 高度有误差时
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);
+        // 阶段 B：墨水式加载。锚点（当前驻留区）失联（走出 4 tile / 单 tick 跳 >32 tile）时
+        // 驻留时间清零、需求回到起步环；数据不删，只是停止扩/补。off 时全部等价于 1.5.49。
+        if (!anchorValid || InkPolicy.anchorBroke(ctx, ctz, anchorTx, anchorTz, prevPlayerTx, prevPlayerTz)) {
+            anchorTx = ctx;
+            anchorTz = ctz;
+            inkDwellTicks = 0;
+            anchorValid = true;
+            heatField.clear();
+            if (inkOn && stack != null && !stack.isEmpty()) {
+                stack.resetInk();
+            }
+        } else {
+            inkDwellTicks++;
+        }
+        prevPlayerTx = ctx;
+        prevPlayerTz = ctz;
+        if (inkOn) {
+            inkL2DemandTiles = InkPolicy.l2DemandTiles(innerTiles, inkDwellTicks, true);
+            inkL3Cap = InkPolicy.l3CapTiles(inkDwellTicks, inkL2DemandTiles, true);
+            final boolean l3Full = stack == null || stack.isEmpty()
+                    || !stack.hasLayer(3) || stack.layerFull(3);
+            inkL4Cap = InkPolicy.l4CapTiles(inkDwellTicks, inkL3Cap, l3Full, true);
+            if (stack != null && !stack.isEmpty()) {
+                stack.setInk(true, inkL3Cap, inkL4Cap);
+            }
+            inkGenChunks = InkPolicy.genChunks(inkL2DemandTiles, inkL3Cap, InkPolicy.GEN_ADVANCE_CHUNKS);
+            if (inkGenChunks != inkGenApplied) {
+                LodGenQueue.setGenRadius(inkGenChunks);
+                inkGenApplied = inkGenChunks;
+            }
+            if ((++inkTick % 20) == 0) {
+                heatField.tick(anchorTx, anchorTz, innerTiles);
+            }
+        } else {
+            inkL2DemandTiles = radiusTiles;
+            if (stack != null && !stack.isEmpty()) {
+                stack.setInk(false, 16, 16);
+            }
+        }
 
         // 0) 对账只统计（C3 第 2 步）：不改任何调度行为，只把差异打到 HUD。
         //    扫描仍照常跑，用它当 oracle；diff 恒 0 才允许下一步接动作。
@@ -997,7 +1076,7 @@ public final class LodRuntime {
         //     只打日志 + HUD，不改任何调度行为；用于判断「发出去的请求到底有多少是必要的」。
         if (debugHud() && (nowTick - demandStatTick) >= 600) {
             demandStatTick = nowTick;
-            demandStats(ctx, ctz, radiusTiles, innerTiles);
+            demandStats(ctx, ctz, inkL2DemandTiles, innerTiles);
         }
         // 0c) 遮挡统计（P3-a）：每 60 tick / 移动 >16 格 / 地形被改过时重建扇区表。
         //     地形改动只提前到 10 tick 之后重建（挖掘时事件很密，避免每 tick 重采 1681 列）。
@@ -1031,7 +1110,7 @@ public final class LodRuntime {
         // 给外层留足名额（U1：初始 +4，外层各需 1 个 drainDirty + 2 个 fillSome），
         // 否则 L2 先跑会把本 tick 的桶吃干（L3/L4 只有 2/tick，更怕饿）。
         final int l2Fill = budget.takeFill(com.lodview.core.TickQuota.L2_FILL);
-        filler.fillSome(ctx, ctz, radiusTiles, l2Fill, innerTiles, nowTick);
+        filler.fillSome(ctx, ctz, inkL2DemandTiles, l2Fill, innerTiles, nowTick);
         com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
         //    每 10 tick 复检 1 个缺列/无版本的 tile（计入 fill 配额），靠 store 版本变化触发重建。
@@ -1042,11 +1121,11 @@ public final class LodRuntime {
 
         // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
         int submitted = 0;
-        if (scanWalk == null || scanCtx != ctx || scanCtz != ctz || scanRadius != radiusTiles) {
-            scanWalk = new com.lodview.core.RingWalker(radiusTiles);
+        if (scanWalk == null || scanCtx != ctx || scanCtz != ctz || scanRadius != inkL2DemandTiles) {
+            scanWalk = new com.lodview.core.RingWalker(inkL2DemandTiles);
             scanCtx = ctx;
             scanCtz = ctz;
-            scanRadius = radiusTiles;
+            scanRadius = inkL2DemandTiles;
         }
         final int[] scanPos = new int[2];
         int scanned = 0;
@@ -1057,7 +1136,7 @@ public final class LodRuntime {
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
                 && budget.buildRemaining() > buildReserve) {
             if (!scanWalk.next(scanPos)) {
-                scanWalk = new com.lodview.core.RingWalker(radiusTiles);
+                scanWalk = new com.lodview.core.RingWalker(inkL2DemandTiles);
                 scanWalk.next(scanPos);
             }
             scanned++;

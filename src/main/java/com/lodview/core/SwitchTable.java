@@ -15,8 +15,9 @@ public final class SwitchTable {
     public static final String NO_MULTIDRAW = "lodview.nomultidraw";
     public static final String NO_SCISSOR = "lodview.noscissor";
     public static final String RECONCILE = "lodview.reconcile";
+    public static final String INK_OFF = "lodview.inkoff";
 
-    public static final String[] ALL = {L3_OFF, L4_OFF, NO_MULTIDRAW, NO_SCISSOR, RECONCILE};
+    public static final String[] ALL = {L3_OFF, L4_OFF, NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF};
 
     private SwitchTable() {
     }
