@@ -419,3 +419,15 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 离线：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/`ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7`、VertDumpL3 17382/`adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0` 不变。
 - 部署：`travelling_without_moving-1.5.49-beta.jar`（167023 B，SHA256 `034A1E19838A245978D5B5E44708A9A810FF75ED6143E9B65D880E1AA04D3B8E`）。
 - 待实机：第三人称/山脊/高差下地平线剔除不误剔（少剔可接受）；切换视角/相机偏移时遮挡一致；回滚 1.5.48-beta。
+## 1.5.50-beta — 阶段B 墨水式加载（InkPolicy，-Dlodview.inkoff 可回退）
+- core/InkPolicy：L2 需求半径 SettleCurve(12..23)、外层需求 far 768..2048、L3/L4 cap、GEN 半径 = 需求外沿+4 区块（8..72）；锚点（4 tile / 单tick>32 跳变）重置驻留 dwell/热场并 resetInk。
+- OuterLayer：ink cap 只作用于需求（fill/build/dirty/coverage）；淘汰/缓存/对账/绘制仍用硬半径；GEN prune 下限 52 区块。LayerStack setInk/resetInk/hasLayer/layerFull，LodRuntime 锚点/热场/HUD [ink]。
+- 门禁：VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6…、build.ps1 -Check ALL CHECKS PASS（新 InkCheck 41 项）。
+- 提交 940140e；未单独部署（并入 1.5.51 候选）。
+
+## 1.5.51-beta — 阶段C 大气消光/边缘雾 + 阶段D L5–L7 开关/动态 near-far/圆裁剪/region 护栏
+- C：core/FogCurve（T=exp(-(d/5120)^1.25)，边缘雾 far 最后 12% smoothstep）；lod_terrain shader 新增 TmxFogColor/TmxFogH/TmxFogFar，fog 色取 RenderSystem.getShaderFogColor()；far=当前最外层数据边界，-Dlodview.fogoff 可关；FogCurveCheck 17 项。
+- D：ViewRange（near 8、far max(12000, activeFar+512)），LodRuntime/Compositor 同步 near/far 并按同一组数线性化深度；L5/L6/L7 默认关，-Dlodview.l5/l6/l7=true 开启（region-only）；最外层圆裁剪（内层保持方形防缺角）；RegionSampler MISSING 改 60s 逐块 TTL、PENDING 上限 4096、READ_FAILED 过期清理；ViewRangeCheck 13 项。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
+- 提交 940140e（B）、13c3e6d（C+D）；jar traveling_without_moving-1.5.51-beta.jar（173629 B，SHA256 12053328A954E4F2553B4BF6DBDF6D8E91D4A144AD3C6F5C41111556D8917D13），已部署 mods。
+- 待实机：建筑/地形远处雾色与天空衔接、边缘雾是否藏住 2048 边界；近处 LOD 无被裁剪；墨水式 L2/L3/L4 按驻留逐环增长；回退 baseline-1.5.49（tag baseline-1.5.49 / baseline jar）或 -Dlodview.fogoff / -Dlodview.inkoff。
