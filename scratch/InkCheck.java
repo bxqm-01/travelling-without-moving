@@ -54,15 +54,15 @@ public final class InkCheck {
         eq("far-1min", 1034, InkPolicy.farInkBlocks(1200));
         eq("far-cap", 2048, InkPolicy.farInkBlocks(Long.MAX_VALUE / 4));
 
-        // L3 cap：独立曲线，不等待 L2 铺满；clamp [12,16]
-        eq("l3-no-wait-l2", 16, InkPolicy.l3CapTiles(99_999, 22, true));
-        eq("l3-t0", 12, InkPolicy.l3CapTiles(0, 12, true));
-        eq("l3-1min", 16, InkPolicy.l3CapTiles(1200, 12, true));
-        eq("l3-cap", 16, InkPolicy.l3CapTiles(Long.MAX_VALUE / 4, 12, true));
+        // L3 cap：L2 满 23 之前为 0；之后 clamp [12,16]
+        eq("l3-needs-l2", 0, InkPolicy.l3CapTiles(99_999, 22, true));
+        eq("l3-t0", 12, InkPolicy.l3CapTiles(0, 23, true));
+        eq("l3-1min", 16, InkPolicy.l3CapTiles(1200, 23, true));
+        eq("l3-cap", 16, InkPolicy.l3CapTiles(Long.MAX_VALUE / 4, 23, true));
 
-        // L4 cap：独立曲线，不等待 L3 铺满；曲线 >= 1024 格后 clamp [8,16]
-        eq("l4-no-wait-l3", 16, InkPolicy.l4CapTiles(99_999, 16, false, true));
-        eq("l4-no-wait-l3cap", 16, InkPolicy.l4CapTiles(99_999, 0, true, true));
+        // L4 cap：需要 L3 铺满且外层曲线 >= 1024 格
+        eq("l4-needs-l3", 0, InkPolicy.l4CapTiles(99_999, 16, false, true));
+        eq("l4-needs-l3cap", 0, InkPolicy.l4CapTiles(99_999, 0, true, true));
         eq("l4-t0", 0, InkPolicy.l4CapTiles(0, 16, true, true));
         eq("l4-1min", 8, InkPolicy.l4CapTiles(1200, 16, true, true));
         eq("l4-cap", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));

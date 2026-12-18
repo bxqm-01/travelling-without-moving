@@ -6,8 +6,7 @@ package com.lodview.core;
  * <p>两件事分开：
  * <ul>
  *   <li>L2 按“环数”走自己的曲线：基准环 {@code max(12, 2*innerTiles)}，上限 23；</li>
- *   <li>L3/L4 按 768→2048 格的曲线各自给出 cap（tile 数），不等待父层铺满——
- *       各层都从自己的内沿开始由内向外长，避免“先整圈 L2、再整圈 L3”的跳变。</li>
+ *   <li>L3/L4 按 768→2048 格的曲线给出 cap（tile 数），并且父层铺满才允许子层出现。</li>
  * </ul>
  * 这里只决定“允许扩到哪”，真正的硬上限仍由 TickQuota/WorkBudget 与各层 30s/环的覆盖闸门
  * 决定。关闭开关（{@code -Dlodview.inkoff=true}）时全部返回 1.5.49 的常量。
@@ -55,24 +54,29 @@ public final class InkPolicy {
     }
 
     /**
-     * L3 的 cap（tile 数）：按 768→2048 曲线独立换算成 L3 tile（64 格/tile），
-     * clamp 到 [12, 16]。不等待 L2 铺满（用户要求各层从各自内沿并行向外铺）。
+     * L3 的 cap（tile 数）：L2 满（23 环）之前为 0；之后按 768→2048 曲线换算成 L3 tile
+     * （64 格/tile），clamp 到 [12, 16]。
      */
     public static int l3CapTiles(long dwellTicks, int l2DemandTiles, boolean on) {
         if (!on) {
             return L3_MAX_TILES;
+        }
+        if (l2DemandTiles < L2_MAX_TILES) {
+            return 0;
         }
         final int cap = farInkBlocks(dwellTicks) / 64;
         return Math.min(L3_MAX_TILES, Math.max(12, cap));
     }
 
     /**
-     * L4 的 cap（tile 数）：曲线半径 <1024 格时不给需求；达到后从 8 环起独立长到 16，
-     * 不等待 L3 铺满。
+     * L4 的 cap（tile 数）：L3 铺满之前为 0；曲线半径 <1024 格时也不给需求。
      */
     public static int l4CapTiles(long dwellTicks, int l3CapTiles, boolean l3Full, boolean on) {
         if (!on) {
             return L4_MAX_TILES;
+        }
+        if (!l3Full || l3CapTiles <= 0) {
+            return 0;
         }
         final int blocks = farInkBlocks(dwellTicks);
         if (blocks < 1024) {
