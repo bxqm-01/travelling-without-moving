@@ -119,6 +119,27 @@ final class LayerStack {
         }
     }
 
+    /** 当前数据能覆盖到的最远块数（边缘雾的 far；L2 恒覆盖 0..768）。 */
+    int farBlocks() {
+        int far = 768;
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            if (l.endBlocks() > far) {
+                far = l.endBlocks();
+            }
+        }
+        return far;
+    }
+
+    /** 阶段 D：只对最外层做圆形边界裁剪（外沿方角在圆外，避免浪费绘制；内层保持方形防止层间缺角）。 */
+    void setCircleLimits() {
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            final boolean outermost = i == layers.size() - 1;
+            l.setCircleLimit(outermost ? l.endBlocks() : 0f);
+        }
+    }
+
     /** 切亮度/改网格选项：只作废网格版本，保留填充位。 */
     void clearBuilt() {
         for (int i = 0; i < layers.size(); i++) {

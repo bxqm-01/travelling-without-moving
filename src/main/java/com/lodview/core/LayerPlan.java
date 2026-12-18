@@ -22,12 +22,21 @@ public final class LayerPlan {
 
     /** 当前要激活的层（按近→远）。 */
     public static List<LayerLayout.Layer> active() {
-        return active(l3Enabled(), l4Enabled());
+        return build(l3Enabled(), l4Enabled(), l5Enabled(), l6Enabled(), l7Enabled());
     }
 
     /** 测试/诊断用：显式指定开关。 */
     public static List<LayerLayout.Layer> active(boolean l3, boolean l4) {
-        final List<LayerLayout.Layer> out = new ArrayList<>(3);
+        return build(l3, l4, false, false, false);
+    }
+
+    /** 阶段 D：L5–L7 默认关（region-only，最远 16384 格；显式 -Dlodview.l5=true 等开启）。 */
+    public static List<LayerLayout.Layer> active(boolean l3, boolean l4, boolean l5, boolean l6, boolean l7) {
+        return build(l3, l4, l5, l6, l7);
+    }
+
+    private static List<LayerLayout.Layer> build(boolean l3, boolean l4, boolean l5, boolean l6, boolean l7) {
+        final List<LayerLayout.Layer> out = new ArrayList<>(6);
         // 单一真值：按 LayerLayout.DECLARED 的顺序与属性挑层，不再在这里重复区间数字。
         for (final LayerLayout.Layer layer : LayerLayout.declared()) {
             if (layer.cell() == 1) {
@@ -39,6 +48,18 @@ public final class LayerPlan {
             } else if (layer.cell() == 4) {
                 if (l4) {
                     out.add(layer);                      // L4：region-only
+                }
+            } else if (layer.cell() == 8) {
+                if (l5) {
+                    out.add(layer);                      // L5：region-only（默认关）
+                }
+            } else if (layer.cell() == 16) {
+                if (l6) {
+                    out.add(layer);                      // L6：region-only（默认关）
+                }
+            } else if (layer.cell() == 32) {
+                if (l7) {
+                    out.add(layer);                      // L7：region-only（默认关）
                 }
             }
         }
@@ -58,6 +79,18 @@ public final class LayerPlan {
      */
     public static boolean l4Enabled() {
         return !Boolean.getBoolean("lodview.l4off");
+    }
+
+    public static boolean l5Enabled() {
+        return Boolean.getBoolean("lodview.l5");
+    }
+
+    public static boolean l6Enabled() {
+        return Boolean.getBoolean("lodview.l6");
+    }
+
+    public static boolean l7Enabled() {
+        return Boolean.getBoolean("lodview.l7");
     }
 
     /**

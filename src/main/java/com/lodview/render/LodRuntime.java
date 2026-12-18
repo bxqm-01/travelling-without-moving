@@ -368,6 +368,12 @@ public final class LodRuntime {
                     mc.options.renderDistance().get(), Math.max(1, mc.options.renderDistance().get() / 2));
             this.stack.add(new com.lodview.render.OuterLayer(planLayer, skip, supplier));
         }
+        if (this.stack.isEmpty()) {
+            this.backend.setCircleLimit(768.0f);
+        } else {
+            this.backend.setCircleLimit(0.0f);
+            this.stack.setCircleLimits();
+        }
         if (!this.stack.isEmpty()) {
             if (inkOn) {
                 final int rd0 = Math.max(2, mc.options.getEffectiveRenderDistance());
@@ -460,14 +466,19 @@ public final class LodRuntime {
                 // modelview is identity at this stage, so it must not be used here.
                 final Matrix4f mv = new Matrix4f(event.getModelViewMatrix());
                 mv.translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-                // 自建宽投影（far=12000），bob 乘在投影上，与原版 P×B 同构。
+                // 自建宽投影（far 随激活层动态，见 ViewRange），bob 乘在投影上，与原版 P×B 同构。
                 // 下面这行是恒等占位（源 far == 目标 far ⇒ depthA=1、depthB=0）：
                 // 保留是因为 shader 的 DepthA/DepthB uniform 与 backend 字段仍在用。
                 // 若将来真的要把 LOD 画进不同的深度范围，从这里传入即可。
                 final Matrix4f bob = viewBobbing(event);
-                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob));
+                final int farBlocks = (rt.stack != null && !rt.stack.isEmpty()) ? rt.stack.farBlocks() : 768;
+                final float viewFar = com.lodview.core.ViewRange.farFor(farBlocks);
+                final float viewNear = com.lodview.core.ViewRange.nearFor();
+                GlRenderBackend.viewNear = viewNear;
+                GlRenderBackend.viewFar = viewFar;
+                final Matrix4f proj = wideProjection(unbobbedProjection(event, bob), viewNear, viewFar);
                 proj.mul(bob);
-                setDepthRemap(12000.0f, 0.05f, 12000.0f, 0.05f);
+                setDepthRemap(viewFar, viewNear, viewFar, viewNear);
                 matrixLog(mv, proj);
                 rt.render(new FrustumInfo(mv, proj, cam.x, cam.y, cam.z));
                 // V3a：任一层（L2/L3/L4…）画过都要合成；不能用 L2 的 drawnTiles 判断。
@@ -1682,6 +1693,10 @@ public final class LodRuntime {
     // ------------------------------------------------------------------ 每帧
 
     private void render(FrustumInfo frustum) {
+        // 阶段 C：边缘雾 far 跟着当前最外层数据边界走；FOG_OFF 时传 0（shader 跳过边缘雾）。
+        GlRenderBackend.fogFar = com.lodview.core.FogCurve.enabled()
+                ? (stack != null && !stack.isEmpty() ? stack.farBlocks() : 768)
+                : 0.0f;
         // V3a：每帧从这里开始累计所有层实际提交绘制的屏幕包围盒（合成 pass 用它做 scissor）。
         LodScreenBounds.reset();
         // V2/C2：每帧只取一次相机参数；遮挡表（tick）与逐 tile 谓词（render）同源用相机位置。
@@ -1741,13 +1756,13 @@ public final class LodRuntime {
      * LOD 专用投影：沿用原版 fov/aspect，far 固定 12000（与合成器的 lodFar 必须一致）。
      * 原版 far 随视距走（8 视距约 512 格），远景会被投影面裁掉。
      */
-    private static Matrix4f wideProjection(Matrix4f base) {
+    private static Matrix4f wideProjection(Matrix4f base, float near, float far) {
         final float m00 = base.m00();
         final float m11 = base.m11();
         if (m11 > 1.0e-4f && Math.abs(m00) > 1.0e-6f) {
             final float fov = 2.0f * (float) Math.atan(1.0f / m11);
             final float aspect = m11 / m00;
-            return new Matrix4f().perspective(fov, aspect, 0.05f, 12000f);
+            return new Matrix4f().perspective(fov, aspect, near, far);
         }
         return new Matrix4f(base);
     }

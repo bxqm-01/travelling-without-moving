@@ -135,8 +135,8 @@ public final class LodCompositor {
         main.bindWrite(true);
 
         Matrix4f identity = new Matrix4f();
-        float lodNear = 0.05f;
-        float lodFar = 12000.0f;
+        float lodNear = com.lodview.render.GlRenderBackend.viewNear;
+        float lodFar = com.lodview.render.GlRenderBackend.viewFar;
         // 原版投影 far = rd(区块) × 64；直接用常量，避免从 P×B 反解（会被 bob 污染）。
         int rdChunks = Minecraft.getInstance().options.getEffectiveRenderDistance();
         float vanNear = 0.05f;

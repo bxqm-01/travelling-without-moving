@@ -72,7 +72,10 @@ public final class RegionSampler {
                 }
             });
     private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
-    private static final Set<Long> MISSING = ConcurrentHashMap.newKeySet();
+    /** 确认不存在的区块：key → 过期时间(ns)。按 TTL 逐块过期，不再每 10 秒整表清空造成重读风暴。 */
+    private static final Map<Long, Long> MISSING = new ConcurrentHashMap<>();
+    private static final int MAX_PENDING = 4096;
+    private static final long MISSING_TTL_NANOS = 60_000_000_000L;
     /** 读盘失败（IOException/NBT 损坏等，可重试）：key → 允许重试的时间戳(ns)。与 MISSING 分开。 */
     private static final Map<Long, Long> READ_FAILED = new ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
@@ -118,7 +121,9 @@ public final class RegionSampler {
 
     /** 定期放掉"缺失"标记：玩家刚跑过的区块可能这之后才写进 region 文件。 */
     public static void expireMissing() {
-        MISSING.clear();
+        final long now = System.nanoTime();
+        MISSING.entrySet().removeIf(e -> e.getValue() <= now);
+        READ_FAILED.entrySet().removeIf(e -> e.getValue() <= now);
     }
 
     static int cacheSize() {
@@ -148,7 +153,8 @@ public final class RegionSampler {
     static boolean isMissing(Minecraft mc, int x, int z) {
         init(mc);
         long key = ((long) (x >> 4) << 32) ^ ((z >> 4) & 0xFFFFFFFFL);
-        return MISSING.contains(key);
+        final Long until = MISSING.get(key);
+        return until != null && until > System.nanoTime();
     }
 
     private static void init(Minecraft mc) {
@@ -341,8 +347,12 @@ public final class RegionSampler {
         if (hit != null) {
             return hit;
         }
-        if (MISSING.contains(key)) {
-            return null;
+        final Long missingUntil = MISSING.get(key);
+        if (missingUntil != null) {
+            if (missingUntil > System.nanoTime()) {
+                return null;
+            }
+            MISSING.remove(key);
         }
         final Long retryAt = READ_FAILED.get(key);
         if (retryAt != null) {
@@ -357,6 +367,9 @@ public final class RegionSampler {
             return null;
         }
         final long gen = GENERATION.get();
+        if (PENDING.size() >= MAX_PENDING) {
+            return null;
+        }
         if (PENDING.add(key)) {
             IO.execute(() -> {
                 try {
@@ -373,7 +386,7 @@ public final class RegionSampler {
                             cb.accept(cx, cz);
                         }
                     } else {
-                        MISSING.add(key);
+                        MISSING.put(key, System.nanoTime() + MISSING_TTL_NANOS);
                     }
                 } catch (ReadFailure ignored) {
                     if (gen == GENERATION.get()) {

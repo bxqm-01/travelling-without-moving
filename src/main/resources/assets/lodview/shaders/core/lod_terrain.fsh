@@ -2,6 +2,9 @@
 
 uniform vec4 ColorModulator;
 uniform sampler2D Sampler2;
+uniform vec4 TmxFogColor;
+uniform float TmxFogH;
+uniform float TmxFogFar;
 
 in vec4 vertexColor;
 in float vertexDistance;
@@ -19,5 +22,18 @@ void main() {
     vec2 uv = (vec2(blockLight, skyLight) + 0.5) / 16.0;
     vec4 light = texture(Sampler2, uv);
 
-    fragColor = vec4(vertexColor.rgb * light.rgb * ColorModulator.rgb, 1.0);
+    vec3 col = vertexColor.rgb * light.rgb * ColorModulator.rgb;
+
+    // Stage C: atmospheric extinction + edge fog (same curve as core/FogCurve.java).
+    float d = max(vertexDistance, 0.0);
+    float haze = 1.0 - exp(-pow(d / max(TmxFogH, 1.0), 1.25));
+    if (TmxFogFar > 1.0) {
+        float start = TmxFogFar * 0.88;
+        float t = clamp((d - start) / max(TmxFogFar - start, 1.0), 0.0, 1.0);
+        float edge = 1.0 - (t * t * (3.0 - 2.0 * t));
+        haze = 1.0 - (1.0 - haze) * edge;
+    }
+    col = mix(col, TmxFogColor.rgb, clamp(haze, 0.0, 1.0));
+
+    fragColor = vec4(col, 1.0);
 }

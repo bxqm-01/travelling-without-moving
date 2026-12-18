@@ -11,6 +11,7 @@ import java.util.Map;
 
 import com.lodview.LodView;
 import com.lodview.core.CompactPlan;
+import com.lodview.core.FogCurve;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.Mesh;
 import com.lodview.core.MultiDrawPlan;
@@ -267,6 +268,17 @@ public final class GlRenderBackend implements RenderBackend {
     /** 合成器做深度重映射用的系数（LodRuntime 每帧写）。 */
     public static volatile float depthA = 1.0f;
     public static volatile float depthB = 0.0f;
+    /** 阶段 C：边缘雾 far（块）；不大于 1 表示关闭边缘雾。由 LodRuntime 每帧写。 */
+    public static volatile float fogFar = 0.0f;
+    /** 阶段 D：本帧 LOD 宽投影 near/far（合成器按同一组数值线性化深度）。 */
+    public static volatile float viewNear = com.lodview.core.ViewRange.NEAR;
+    public static volatile float viewFar = com.lodview.core.ViewRange.BASE_FAR;
+    /** 阶段 D：圆形绘制边界（块；0=关闭）。只对最外层设置。 */
+    private float circleLimit = 0.0f;
+
+    public void setCircleLimit(float blocks) {
+        this.circleLimit = blocks > 0.0f ? blocks : 0.0f;
+    }
 
     @Override
     public void draw(FrustumInfo frustum, float partialTick) {
@@ -311,6 +323,17 @@ public final class GlRenderBackend implements RenderBackend {
             if (shader.getUniform("DepthB") != null) {
                 shader.getUniform("DepthB").set(depthB);
             }
+            // 阶段 C：雾色取原版当前帧的 shader fog color（昼夜/天气/群系自动同步）。
+            if (shader.getUniform("TmxFogColor") != null) {
+                final float[] fc = RenderSystem.getShaderFogColor();
+                shader.getUniform("TmxFogColor").set(fc[0], fc[1], fc[2], 1.0f);
+            }
+            if (shader.getUniform("TmxFogH") != null) {
+                shader.getUniform("TmxFogH").set(fogFar > 1.0f ? FogCurve.H : 1.0e30f);
+            }
+            if (shader.getUniform("TmxFogFar") != null) {
+                shader.getUniform("TmxFogFar").set(fogFar > 1.0f ? fogFar : 0.0f);
+            }
             shader.apply();
 
             GL30.glBindVertexArray(vao);
@@ -335,6 +358,18 @@ public final class GlRenderBackend implements RenderBackend {
                             minY, maxY, tz * (float) tileBlocks + tileBlocks * 0.5f, tileBlocks)) {
                         skippedTiles++;
                         continue;
+                    }
+                    if (circleLimit > 1.0f) {
+                        final float bx0 = tx * (float) tileBlocks;
+                        final float bx1 = bx0 + tileBlocks;
+                        final float bz0 = tz * (float) tileBlocks;
+                        final float bz1 = bz0 + tileBlocks;
+                        final float dx = camX < bx0 ? bx0 - camX : (camX > bx1 ? camX - bx1 : 0.0f);
+                        final float dz = camZ < bz0 ? bz0 - camZ : (camZ > bz1 ? camZ - bz1 : 0.0f);
+                        if (dx * dx + dz * dz > circleLimit * circleLimit) {
+                            skippedTiles++;
+                            continue;
+                        }
                     }
                     if (occluder != null && bb != null && occluder.hidden(tx, tz, tileBlocks, bb[1])) {
                         occludedTiles++;

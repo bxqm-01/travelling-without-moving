@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$version = '1.5.50-beta'
+$version = '1.5.51-beta'
 
 function Find-Jdk {
     $cands = @()
@@ -89,7 +89,7 @@ if ($Check) {
     $checks = @(
         'ColumnCheck', 'RecipeCheck', 'StoreTierCheck', 'FillerCheck', 'RebuildGateCheck',
         'RingWalkCheck', 'LodCacheCheck', 'LayerStackCheck', 'LayerGapCheck', 'PolicyCheck',
-        'FogTableCheck', 'BudgetPolicyCheck', 'ReconcilerCheck', 'CullingCheck', 'GrowthCheck', 'InkCheck',
+        'FogTableCheck', 'FogCurveCheck', 'ViewRangeCheck', 'BudgetPolicyCheck', 'ReconcilerCheck', 'CullingCheck', 'GrowthCheck', 'InkCheck',
         'StoreCheck', 'LayerLayoutCheck', 'LayerSpecCheck', 'OcclusionCheck', 'BorderCheck', 'CompactPlanCheck', 'RecordOrphanCheck', 'EvictRingCheck', 'StoreBulkCheck', 'DirtyRangeCheck', 'MultiDrawCheck', 'ScreenRectCheck',
         'BoundaryCheck2', 'BoundaryCheck3', 'CoverageCheck', 'CullCheck2', 'GreedyCheck', 'SkirtCheck', 'ThreadBuildCheck', 'V4Check', 'V6Check', 'CacheStateCheck', 'TileDomainCheck', 'HudWindowCheck', 'SwitchCheck'
     )

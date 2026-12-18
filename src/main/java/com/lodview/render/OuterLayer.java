@@ -781,6 +781,11 @@ final class OuterLayer {
         backend.draw(frustum, 1.0f);
     }
 
+    /** 阶段 D：最外层圆形绘制边界（0=不裁）；只影响绘制，不影响数据留存。 */
+    void setCircleLimit(float blocks) {
+        backend.setCircleLimit(blocks);
+    }
+
     /** 传送/跨维度：整层丢弃（与 L2 的硬重置同口径），一次 disposeAll 代替逐 tile GL 删除。 */
     /** 切亮度：只作废网格版本，保留填充位（否则整层会被当未填过重扫）。 */
     void clearBuilt() {
