@@ -1,3 +1,25 @@
+# 基线：1.5.49（批次 4 完成，用户实测“性能明显要更好，加载得也更快”）
+
+- 版本：`travelling_without_moving-1.5.49-beta.jar`（167023 B）
+- commit：`e39af66`（代码 `4de2f8f`）
+- tag：`baseline-1.5.49`
+- jar SHA256：`034A1E19838A245978D5B5E44708A9A810FF75ED6143E9B65D880E1AA04D3B8E`
+- 备份副本：`baseline/travelling_without_moving-1.5.49-baseline.jar`
+- 部署位置：`D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+
+## 这一版包含什么
+
+- 批次 4 完成：缓存请求状态机（A1）、外层域统一 Chebyshev 与脏队列范围过滤（A2/A3）、multiDraw 失败降级/渲染异常隔离/外层上传预算（A4）、TickQuota 与 HudWindow/诊断开关（B/D）、遮挡 blockedRect 重写与相机统一（C1/C2）；
+- 层：L2 cell1 0–768、L3 cell2 768–1024、L4 cell4 1024–2048（region-only，可 `-Dlodview.l4off=true` 关）；
+- 渲染：multiDraw + scissor 合成 + 宽投影/深度合成；离线门禁 VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6…；
+- 实测：L2 tiles=1863、cols=1,905,260、draw=647/824、arena=230.9/183.3/232.9MB、build=+40/s、prune=2ms/0；用户认可“性能明显要更好，加载得也更快”。
+
+## 回滚方法
+
+把 `baseline/travelling_without_moving-1.5.49-baseline.jar` 复制回 mods，删掉其它 `travelling_without_moving*.jar` 即可。更早的回滚点见下方 1.2.45 段落。
+
+---
+
 # 基线：1.2.45（用户实测“非常稳定、效果非常优秀”）
 
 - 版本：`travelling_without_moving-1.2.45-beta.jar`
