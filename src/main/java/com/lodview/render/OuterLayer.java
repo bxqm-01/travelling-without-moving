@@ -152,9 +152,9 @@ final class OuterLayer {
             } else if (layout.index() == 4) {
                 cap = l4CapTiles;
             } else if (layout.index() >= 5) {
-                // L5–L7 是 region-only：未探索区本来就会缺，覆盖率 95% 的墨水闸门
-                // 对 region-only 层没有意义（会永远卡在起步环）。直接按本层满半径。
-                cap = maxRadiusTiles;
+                // L5–L7 是 region-only：没有覆盖率闸门，但要等父层（L3）解锁后才出现，
+                // 否则 L5 会先于 L3/L4 整圈弹出来。
+                cap = l4CapTiles > 0 ? maxRadiusTiles : 0;
             }
         }
         this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
@@ -163,15 +163,17 @@ final class OuterLayer {
     /** 锚点失联（久飞/传送）时回到初始环；数据由调用方按需清理。 */
     void resetInk() {
         radiusTiles = initialRadius();
-        inkCapTiles = inkOn && layout.index() < 5 ? 0 : maxRadiusTiles;
+        inkCapTiles = inkOn ? 0 : maxRadiusTiles;
         nextGrowTick = ticks + 600;
         coverPct = 0;
     }
 
     private int initialRadius() {
         if (inkOn) {
-            if (layout.index() >= 5) {
-                return maxRadiusTiles;   // region-only 远层：有数据就显示，不做 95% 覆盖率闸门
+            if (layout.cell() >= 4) {
+                // region-only 层（L4 起）数据覆盖率天然不足 95%，不参与 95% 生长闸门；
+                // 用满半径，由 inkCapTiles 控制何时开始显示/填充。
+                return maxRadiusTiles;
             }
             return Math.max(1, skipTiles);
         }
