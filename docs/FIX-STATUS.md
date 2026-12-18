@@ -431,3 +431,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
 - 提交 940140e（B）、13c3e6d（C+D）；jar traveling_without_moving-1.5.51-beta.jar（173629 B，SHA256 12053328A954E4F2553B4BF6DBDF6D8E91D4A144AD3C6F5C41111556D8917D13），已部署 mods。
 - 待实机：建筑/地形远处雾色与天空衔接、边缘雾是否藏住 2048 边界；近处 LOD 无被裁剪；墨水式 L2/L3/L4 按驻留逐环增长；回退 baseline-1.5.49（tag baseline-1.5.49 / baseline jar）或 -Dlodview.fogoff / -Dlodview.inkoff。
+## 1.5.52-beta — L5 默认开启（cell8 2048–4096，region-only）
+- LayerPlan.l5Enabled 改为默认开（-Dlodview.l5off=true 关）；SwitchTable 改 L5_OFF；ViewRangeCheck 默认层数改为 4（L2/L3/L4/L5）。
+- OuterLayer：L5+ region-only 远层在墨水式模式下不做 95% 覆盖率闸门，直接按本层满半径 16 起步（否则未探索区覆盖率低会永远卡在起步环）；L5 仍只读 region，不抬 GEN 半径。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（SwitchCheck 9、ViewRangeCheck 13），VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变；jar 173660 B SHA256 9A635D573582977480163CD23FA569479E248757DFB75CBAE5CAFC3F396BA040，已部署 mods（删 1.5.51）。
+- 回退：-Dlodview.l5off=true 或换回 baseline-1.5.49 jar。待实机：2048–4096 段是否出现、远景是否更接近天空、内存/读盘是否可接受；L6/L7 仍默认关（-Dlodview.l6=true/-Dlodview.l7=true）。
