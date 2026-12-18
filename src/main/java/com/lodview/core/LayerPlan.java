@@ -11,6 +11,7 @@ import java.util.List;
  *   <li>L2 永远在（它负责原版之外的第一圈）；</li>
  *   <li>L3 由 {@code -Dlodview.l3off=true} 关（默认开）；</li>
  *   <li>L4 默认开（region-only：不抬生成半径，未探索区留空）；{@code -Dlodview.l4off=true} 排障时关。</li>
+ *   <li>L5 默认开（cell=8，2048–4096，region-only）；{@code -Dlodview.l5off=true} 可关。</li>
  * </ul>
  *
  * <p>本类只决定“开哪几层”，不建 tile、不分配内存；真正的实例由 {@code LayerStack} 建。
@@ -30,7 +31,7 @@ public final class LayerPlan {
         return build(l3, l4, false, false, false);
     }
 
-    /** 阶段 D：L5–L7 默认关（region-only，最远 16384 格；显式 -Dlodview.l5=true 等开启）。 */
+    /** L6/L7 默认关（region-only，最远 16384 格；显式 -Dlodview.l6=true / -Dlodview.l7=true 开启）。 */
     public static List<LayerLayout.Layer> active(boolean l3, boolean l4, boolean l5, boolean l6, boolean l7) {
         return build(l3, l4, l5, l6, l7);
     }
@@ -82,7 +83,7 @@ public final class LayerPlan {
     }
 
     public static boolean l5Enabled() {
-        return Boolean.getBoolean("lodview.l5");
+        return !Boolean.getBoolean("lodview.l5off");
     }
 
     public static boolean l6Enabled() {

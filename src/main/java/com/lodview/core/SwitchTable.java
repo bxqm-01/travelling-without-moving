@@ -12,7 +12,7 @@ public final class SwitchTable {
 
     public static final String L3_OFF = "lodview.l3off";
     public static final String L4_OFF = "lodview.l4off";
-    public static final String L5_ON = "lodview.l5";
+    public static final String L5_OFF = "lodview.l5off";
     public static final String L6_ON = "lodview.l6";
     public static final String L7_ON = "lodview.l7";
     public static final String NO_MULTIDRAW = "lodview.nomultidraw";
@@ -21,7 +21,7 @@ public final class SwitchTable {
     public static final String INK_OFF = "lodview.inkoff";
     public static final String FOG_OFF = "lodview.fogoff";
 
-    public static final String[] ALL = {L3_OFF, L4_OFF, L5_ON, L6_ON, L7_ON,
+    public static final String[] ALL = {L3_OFF, L4_OFF, L5_OFF, L6_ON, L7_ON,
             NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF, FOG_OFF};
 
     private SwitchTable() {

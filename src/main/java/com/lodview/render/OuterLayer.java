@@ -108,7 +108,7 @@ final class OuterLayer {
         this.maxRadiusTiles = maxRadius;
         this.skipTiles = Math.max(1, skipTiles);
         this.inkOn = InkPolicy.enabled();
-        this.inkCapTiles = this.inkOn ? 0 : maxRadiusTiles;
+        this.inkCapTiles = this.inkOn && layout.index() < 5 ? 0 : maxRadiusTiles;
         // P2“先窄后宽”：L3（有 GEN 数据源）先只画到 896（14 tile），覆盖率达 95% 再扩到 1024。
         // 一步到 1024 会让最外圈长时间半空，观感是“整片缺一块”；先连上再推远更接近“墨迹扩散”。
         // L4+ 只有 region 数据，未探索区本来为空，覆盖率不可能到 95%：直接从满半径起步，
@@ -151,8 +151,10 @@ final class OuterLayer {
                 cap = l3CapTiles;
             } else if (layout.index() == 4) {
                 cap = l4CapTiles;
-            } else if (layout.cell() >= 4) {
-                cap = l4CapTiles;
+            } else if (layout.index() >= 5) {
+                // L5–L7 是 region-only：未探索区本来就会缺，覆盖率 95% 的墨水闸门
+                // 对 region-only 层没有意义（会永远卡在起步环）。直接按本层满半径。
+                cap = maxRadiusTiles;
             }
         }
         this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
@@ -161,13 +163,16 @@ final class OuterLayer {
     /** 锚点失联（久飞/传送）时回到初始环；数据由调用方按需清理。 */
     void resetInk() {
         radiusTiles = initialRadius();
-        inkCapTiles = inkOn ? 0 : maxRadiusTiles;
+        inkCapTiles = inkOn && layout.index() < 5 ? 0 : maxRadiusTiles;
         nextGrowTick = ticks + 600;
         coverPct = 0;
     }
 
     private int initialRadius() {
         if (inkOn) {
+            if (layout.index() >= 5) {
+                return maxRadiusTiles;   // region-only 远层：有数据就显示，不做 95% 覆盖率闸门
+            }
             return Math.max(1, skipTiles);
         }
         return layout.cell() >= 4 ? maxRadiusTiles : Math.min(maxRadiusTiles, 14);

@@ -3,7 +3,7 @@ import com.lodview.core.LayerPlan;
 import com.lodview.core.ViewRange;
 import java.util.List;
 
-/** 阶段 D 离线检查：动态 far/near 与 L5–L7 显式开关（默认仍只有 L2–L4）。 */
+/** 阶段 D 离线检查：动态 far/near 与远层开关（L5 默认开，L6/L7 默认关）。 */
 public final class ViewRangeCheck {
     private static int checks;
     private static int fails;
@@ -25,8 +25,8 @@ public final class ViewRangeCheck {
         ok("far-L7", ViewRange.farFor(16384) == 16896.0f);
         ok("far-monotone", ViewRange.farFor(16384) >= ViewRange.farFor(12000));
         final List<LayerLayout.Layer> def = LayerPlan.active();
-        ok("default-size", def.size() == 3 && def.get(0).cell() == 1 && def.get(1).cell() == 2
-                && def.get(2).cell() == 4);
+        ok("default-size", def.size() == 4 && def.get(0).cell() == 1 && def.get(1).cell() == 2
+                && def.get(2).cell() == 4 && def.get(3).cell() == 8);
         ok("two-arg-off", LayerPlan.active(false, false).size() == 1);
         final List<LayerLayout.Layer> all = LayerPlan.active(true, true, true, true, true);
         ok("all-size", all.size() == 6);

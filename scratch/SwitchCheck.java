@@ -7,7 +7,8 @@ public final class SwitchCheck {
         final String layerPlan = read(src + "/com/lodview/core/LayerPlan.java");
         check("LayerPlan reads l3off", layerPlan.contains("lodview.l3off"), "l3off 无读取点");
         check("LayerPlan reads l4off", layerPlan.contains("lodview.l4off"), "l4off 无读取点");
-        checks += 2;
+        check("LayerPlan reads l5off", layerPlan.contains("lodview.l5off"), "l5off 无读取点");
+        checks += 3;
         final String backend = read(src + "/com/lodview/render/GlRenderBackend.java");
         check("GlRenderBackend reads nomultidraw", backend.contains("lodview.nomultidraw"), "nomultidraw 无读取点");
         final String compositor = read(src + "/com/lodview/client/LodCompositor.java");
