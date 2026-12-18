@@ -321,7 +321,7 @@ final class OuterLayer {
                 com.lodview.client.LodCacheStore.release(cell(), tx, tz);
                 continue;
             }
-            if (budget.takeFill(1) <= 0) {
+            if (budget.takeFill(com.lodview.core.TickQuota.OUTER_DRAIN) <= 0) {
                 return;
             }
             dirty.poll();
@@ -448,7 +448,8 @@ final class OuterLayer {
         final long ft0 = System.nanoTime();
         final int dr = demandRadius();
         if (dr >= skipTiles) {
-            layer.filler().fillSome(ctx, ctz, dr, budget.takeFill(2), skipTiles, ticks, true);
+            layer.filler().fillSome(ctx, ctz, dr,
+                    budget.takeFill(com.lodview.core.TickQuota.OUTER_FILL), skipTiles, ticks, true);
         }
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if (LodRuntime.debugHud() && (ticks % 200) == 0 && dr >= skipTiles) {
@@ -476,14 +477,15 @@ final class OuterLayer {
         }
 
         int built = 0;
-        // 扫描起点按 tick 轮转：固定从 skipTiles 环开始会让靠近 -x/-z 的那一圈永远先被看到，
-        // 其余方向的有数据 tile 每 tick 都轮不到（与 1.4.10 修 L2 的同一类饥饿，只是这里预算为 1）。
+        // 从内圈到外圈固定推进（用户要求：先内后外）；环内按 tick 轮转起点防止固定方向饥饿。
         if (dr >= skipTiles) {
             final int ringSpan = dr - skipTiles + 1;
-            final int ringStart = skipTiles + (int) (ticks % ringSpan);
             for (int ri = 0; ri < ringSpan && built < 1; ri++) {
-                final int ring = skipTiles + (int) ((ringStart - skipTiles + ri) % ringSpan);
-                for (int dz = -ring; dz <= ring && built < 1; dz++) {
+                final int ring = skipTiles + ri;
+                final int side = 2 * ring + 1;
+                final int dzPhase = (int) Math.floorMod(ticks * 7L + ri * 13L, side);
+                for (int di = 0; di < side && built < 1; di++) {
+                    final int dz = -ring + (di + dzPhase) % side;
                     for (int dx = -ring; dx <= ring && built < 1; dx++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                             continue;
