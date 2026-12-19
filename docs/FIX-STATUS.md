@@ -436,3 +436,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - OuterLayer：L5+ region-only 远层在墨水式模式下不做 95% 覆盖率闸门，直接按本层满半径 16 起步（否则未探索区覆盖率低会永远卡在起步环）；L5 仍只读 region，不抬 GEN 半径。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（SwitchCheck 9、ViewRangeCheck 13），VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变；jar 173660 B SHA256 9A635D573582977480163CD23FA569479E248757DFB75CBAE5CAFC3F396BA040，已部署 mods（删 1.5.51）。
 - 回退：-Dlodview.l5off=true 或换回 baseline-1.5.49 jar。待实机：2048–4096 段是否出现、远景是否更接近天空、内存/读盘是否可接受；L6/L7 仍默认关（-Dlodview.l6=true/-Dlodview.l7=true）。
+## 1.5.55-beta — 墨水曲线放宽 + 加载提速 + 外层远层 region-only/独立门控
+- SettleCurve：REFERENCE_SECONDS 30、SLOPE 0.75（L2 12→23 约 72s；768→2048 约 4 分钟），保留墨水驻留锚点与热场语义；InkCheck/GrowthCheck 期望同步。
+- TickQuota 提速：L2_FILL=8、L2_DRAIN=4、L2_REFRESH=1、OUTER_FILL=4、OUTER_DRAIN=2；fillSome 改内圈→外圈固定环序（环内轮转）；OuterLayer drainDirty/fillSome 用配额；LodRuntime 缓存 drain 8/tick、preheat 24/tick 且背压阈值 512、applyCacheLoads 按 ink 需求半径批量 setTileColumns，save 8/tick。
+- 正确性：McColumnSupplier 新增 allowGen（of(mc,false) 供 cell>=4 外层，L4+ 真正 region-only 不再回退 GEN）；OuterLayer.isFull 区分 ink 模式；L5+ 由 l4Full 门控（同一次 setInk 传入）；未启用 L4 时 L5 不亮。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
+- jar：travelling_without_moving-1.5.55-beta.jar（174427 B，SHA256 DFB6F80103096F4548B0CB83A14DC80B4F9BF61B0E9FF46F3F771279D7AFFD8D），已部署 mods（删 1.5.54）。待实机：墨水驻留仍生效、加载/补块更快、L5 仅 L4 解锁后出现、外远层不再走 GEN。

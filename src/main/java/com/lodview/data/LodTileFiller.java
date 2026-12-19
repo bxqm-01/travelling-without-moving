@@ -286,11 +286,10 @@ public final class LodTileFiller {
         int attempts = 0;
         final int startRing = Math.min(Math.max(skipRadiusTiles, 0), radiusTiles);
         final int span = radiusTiles - startRing + 1;
-        // 起点随 tick 轮转：否则每 tick 都从同一条边的同一批 tile 开始，
-        // 它们退避到期后又占满预算，后面的 tile（可能有数据）永远轮不到 —— L3 就是这样被饿死的。
-        final int ringPhase = (int) Math.floorMod(nowTick, Math.max(1, span));
+        // 内圈→外圈固定顺序（用户要求近处先加载）；同一环内按 tick 轮转起始行，
+        // 避免固定方向的退避 tile 长期占满预算（1.4.10 的饥饿教训保留在环内轮转）。
         for (int ri = 0; ri < span && produced < budgetTiles; ri++) {
-            final int ring = startRing + (ri + ringPhase) % span;
+            final int ring = startRing + ri;
             final int side = 2 * ring + 1;
             final int dzPhase = (int) Math.floorMod(nowTick * 7L + ri * 13L, side);
             for (int di = 0; di < side && produced < budgetTiles; di++) {

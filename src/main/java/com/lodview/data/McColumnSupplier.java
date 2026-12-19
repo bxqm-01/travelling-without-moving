@@ -56,6 +56,8 @@ public final class McColumnSupplier implements ColumnSupplier {
     private final RawSource regionFetch;
     private final RawRowSource regionRow;
     private final RawSource genFetch;
+    /** L4+ 是 region-only 层：禁止回退到 GEN，否则粗采样外层会被 GEN 填入并盖住 region 真值。 */
+    private final boolean allowGen;
 
     public McColumnSupplier(Minecraft mc, RawSource regionFetch, RawSource genFetch) {
         this(mc, null, regionFetch, genFetch);
@@ -75,11 +77,17 @@ public final class McColumnSupplier implements ColumnSupplier {
      */
     public McColumnSupplier(Minecraft mc, RawSource liveFetch, RawSource regionFetch,
                             RawRowSource regionRow, RawSource genFetch) {
+        this(mc, liveFetch, regionFetch, regionRow, genFetch, true);
+    }
+
+    public McColumnSupplier(Minecraft mc, RawSource liveFetch, RawSource regionFetch,
+                            RawRowSource regionRow, RawSource genFetch, boolean allowGen) {
         this.mc = mc;
         this.liveFetch = liveFetch;
         this.regionFetch = Objects.requireNonNull(regionFetch, "regionFetch");
         this.regionRow = regionRow;
         this.genFetch = Objects.requireNonNull(genFetch, "genFetch");
+        this.allowGen = allowGen;
     }
 
     /**
@@ -87,11 +95,16 @@ public final class McColumnSupplier implements ColumnSupplier {
      * {@code LodGenQueue.dataAt}，两者都是纯方法引用，不需要反射。
      */
     public static McColumnSupplier of(Minecraft mc) {
+        return of(mc, true);
+    }
+
+    /** {@code allowGen=false}：L4+ region-only 层用，禁止回退到 GEN。 */
+    public static McColumnSupplier of(Minecraft mc, boolean allowGen) {
         Objects.requireNonNull(mc, "mc");
         return new McColumnSupplier(mc, null,
                 (wx, wz) -> RegionSampler.sample(mc, wx, wz),
                 (wx0, wz, step, count, need, out) -> RegionSampler.sampleRow(mc, wx0, wz, step, count, need, out),
-                LodGenQueue::dataAt);
+                LodGenQueue::dataAt, allowGen);
     }
 
     @Override
@@ -106,9 +119,11 @@ public final class McColumnSupplier implements ColumnSupplier {
         if (region >= 0L) {
             return unpack(region, State.REGION);
         }
-        final long gen = genFetch.columnRaw(wx, wz);
-        if (gen >= 0L) {
-            return unpack(gen, near(wx, wz) ? State.GEN2 : State.GEN);
+        if (allowGen) {
+            final long gen = genFetch.columnRaw(wx, wz);
+            if (gen >= 0L) {
+                return unpack(gen, near(wx, wz) ? State.GEN2 : State.GEN);
+            }
         }
         return ColumnView.NONE;
     }
@@ -160,6 +175,9 @@ public final class McColumnSupplier implements ColumnSupplier {
             if (missing == 0L) {
                 return;
             }
+        }
+        if (!allowGen) {
+            return;
         }
         for (int i = 0; i < count; i++) {
             if ((missing & (1L << i)) == 0L) {

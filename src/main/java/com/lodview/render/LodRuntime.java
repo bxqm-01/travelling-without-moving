@@ -353,11 +353,18 @@ public final class LodRuntime {
         logSwitches();
         // RegionSampler 读 .mca 文件、LodGenQueue 读运行期生成队列：两条都只是“候选数据”，
         // 状态机（REGION/GEN/GEN2/INTERP）由 McColumnSupplier 决定，store 只负责落库。
-        this.supplier = new McColumnSupplier(mc,
+        final McColumnSupplier baseSupplier = new McColumnSupplier(mc,
                 (x, z) -> liveColumn(mc, x, z),
                 (x, z) -> RegionSampler.sample(mc, x, z),
                 (x0, z, step, count, need, out) -> RegionSampler.sampleRow(mc, x0, z, step, count, need, out),
                 LodGenQueue::dataAt);
+        // L4+ 是 region-only：不允许回退到 GEN（否则粗采样外层会盖住/冒充 region 真值）。
+        final McColumnSupplier regionOnlySupplier = new McColumnSupplier(mc,
+                (x, z) -> liveColumn(mc, x, z),
+                (x, z) -> RegionSampler.sample(mc, x, z),
+                (x0, z, step, count, need, out) -> RegionSampler.sampleRow(mc, x0, z, step, count, need, out),
+                LodGenQueue::dataAt, false);
+        this.supplier = baseSupplier;
         this.layer = new LodLayer(LayerLayout.byCell(1), supplier, INTERP_PASSES, MAX_RADIUS_TILES);
         this.stack = new com.lodview.render.LayerStack();
         for (com.lodview.core.LayerLayout.Layer planLayer : com.lodview.core.LayerPlan.active()) {
@@ -366,7 +373,8 @@ public final class LodRuntime {
             }
             final int skip = com.lodview.core.LayerPlan.skipTiles(planLayer,
                     mc.options.renderDistance().get(), Math.max(1, mc.options.renderDistance().get() / 2));
-            this.stack.add(new com.lodview.render.OuterLayer(planLayer, skip, supplier));
+            this.stack.add(new com.lodview.render.OuterLayer(planLayer, skip,
+                    planLayer.cell() >= 4 ? regionOnlySupplier : baseSupplier));
         }
         if (this.stack.isEmpty()) {
             this.backend.setCircleLimit(768.0f);
@@ -374,17 +382,18 @@ public final class LodRuntime {
             this.backend.setCircleLimit(0.0f);
             this.stack.setCircleLimits();
         }
+        if (inkOn) {
+            final int rd0 = Math.max(2, mc.options.getEffectiveRenderDistance());
+            final int base = InkPolicy.l2BaseRing(Math.max(1, rd0 / 2));
+            inkL2DemandTiles = base;
+            inkGenChunks = InkPolicy.genChunks(base, 0, InkPolicy.GEN_ADVANCE_CHUNKS);
+            inkGenApplied = inkGenChunks;
+            com.lodview.client.LodGenQueue.setGenRadius(inkGenChunks);
+        } else {
+            inkL2DemandTiles = MAX_RADIUS_TILES;
+            com.lodview.client.LodGenQueue.setGenRadius(64);
+        }
         if (!this.stack.isEmpty()) {
-            if (inkOn) {
-                final int rd0 = Math.max(2, mc.options.getEffectiveRenderDistance());
-                final int base = InkPolicy.l2BaseRing(Math.max(1, rd0 / 2));
-                inkL2DemandTiles = base;
-                inkGenChunks = InkPolicy.genChunks(base, 0, InkPolicy.GEN_ADVANCE_CHUNKS);
-                inkGenApplied = inkGenChunks;
-                com.lodview.client.LodGenQueue.setGenRadius(inkGenChunks);
-            } else {
-                com.lodview.client.LodGenQueue.setGenRadius(64);
-            }
             // P3-b/B2：同一张地平线表供所有层用（表是“玩家周围的高度场”，与层无关）。
             // 每层把自己的 tileBlocks 传进来，谓词里不再写死 32。
             this.stack.setOccluder(this::occHidden);
@@ -1059,9 +1068,11 @@ public final class LodRuntime {
             inkL3Cap = InkPolicy.l3CapTiles(inkDwellTicks, inkL2DemandTiles, true);
             final boolean l3Full = stack == null || stack.isEmpty()
                     || !stack.hasLayer(3) || stack.layerFull(3);
+            final boolean l4Full = stack == null || stack.isEmpty()
+                    || !stack.hasLayer(4) || stack.layerFull(4);
             inkL4Cap = InkPolicy.l4CapTiles(inkDwellTicks, inkL3Cap, l3Full, true);
             if (stack != null && !stack.isEmpty()) {
-                stack.setInk(true, inkL3Cap, inkL4Cap);
+                stack.setInk(true, inkL3Cap, inkL4Cap, l4Full);
             }
             inkGenChunks = InkPolicy.genChunks(inkL2DemandTiles, inkL3Cap, InkPolicy.GEN_ADVANCE_CHUNKS);
             if (inkGenChunks != inkGenApplied) {
@@ -1074,7 +1085,7 @@ public final class LodRuntime {
         } else {
             inkL2DemandTiles = radiusTiles;
             if (stack != null && !stack.isEmpty()) {
-                stack.setInk(false, 16, 16);
+                stack.setInk(false, 16, 16, true);
             }
         }
 
@@ -1111,7 +1122,7 @@ public final class LodRuntime {
         drainMeshResults();
         // 0b) 磁盘缓存：换世界换目录；读回的 tile 按 GEN 灌进 store（真值仍可覆盖）
         LodCacheStore.ensureWorld(mc);
-        applyCacheLoads(ctx, ctz, radiusTiles, innerTiles, px, pz);
+        applyCacheLoads(ctx, ctz, inkL2DemandTiles, innerTiles, px, pz);
         preheatCache(px, pz, innerTiles);
 
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
@@ -1128,7 +1139,7 @@ public final class LodRuntime {
         if ((++refreshCounter % com.lodview.core.TickQuota.REFRESH_PERIOD) == 0) {
             refreshNearest(ctx, ctz, com.lodview.core.TickQuota.REFRESH_PER_CALL, budget);
         }
-        drainDirtyTiles(ctx, ctz, radiusTiles, innerTiles, px, pz, budget);
+        drainDirtyTiles(ctx, ctz, inkL2DemandTiles, innerTiles, px, pz, budget);
 
         // 2) 版本变了就提交构建：snapshot -> (worker) -> mesh -> 下一 tick 上传
         int submitted = 0;
@@ -1368,7 +1379,7 @@ public final class LodRuntime {
             gate.markBuilt(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
                 rebuiltAcc++;
-                if (savesThisTick < 4) {
+                if (savesThisTick < 8) {
                     if (r.snap() != null) {
                         LodCacheStore.submitSave(store.cell(), r.snap());
                         savesThisTick++;
@@ -1421,7 +1432,8 @@ public final class LodRuntime {
             // 只在 L2 自身范围内入队：GEN/region 会为远处（L3/L4）区块回调这里，
             // 不过滤会把远处 tile 写进 L2 store（1.5.40 实测 tiles 从 533 涨到 13404）。
             if (lctx == Integer.MIN_VALUE
-                    || !com.lodview.core.TileEvictor.outside(tx, tz, lctx, lctz, rt.radiusTiles + 2)) {
+                    || !com.lodview.core.TileEvictor.outside(tx, tz, lctx, lctz,
+                    Math.max(1, rt.inkL2DemandTiles) + 2)) {
                 enqueueTile(MapLodStore.key(tx, tz));
             }
             // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
@@ -1501,6 +1513,7 @@ public final class LodRuntime {
 
     /** 每 tick 最多重读 6 个脏 tile；重读后清掉闸门记忆，下一帧按新版本重建。 */
     private void drainDirtyTiles(int ctx, int ctz, int radius, int inner, int px, int pz, WorkBudget budget) {
+        int done = 0;
         final int tb = store.tileBlocks();
         while (true) {
             final Long k = DIRTY_TILES.peek();
@@ -1521,6 +1534,9 @@ public final class LodRuntime {
             QUEUED.remove(k);
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
+            if (++done >= com.lodview.core.TickQuota.L2_DRAIN) {
+                return;
+            }
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
             // 每 tick 都被 6 个无意义的 fill 占满，新区域反而永远轮不到（“不加载新 LOD”）。
         }
@@ -1573,7 +1589,8 @@ public final class LodRuntime {
      */
     private void refreshNearest(int ctx, int ctz, int count, WorkBudget budget) {
         final int inner = Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance() / 2);
-        final int span = Math.max(1, radiusTiles - inner + 1);
+        final int outer = Math.max(inner, inkL2DemandTiles);
+        final int span = Math.max(1, outer - inner + 1);
         // 游标：每轮从不同环开始，避免永远只复检最内圈那几块（旧实现固定从 inner 起）。
         final int ring0 = inner + Math.floorMod(refreshRing++, span);
         int done = 0;
@@ -1839,7 +1856,7 @@ public final class LodRuntime {
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads(int ctx, int ctz, int radius, int inner, int px, int pz) {
-        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(4)) {
+        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(8)) {
             if (e.epoch() != LodCacheStore.epoch()) {
                 continue; // 换世界后旧 IO 的迟到结果
             }
@@ -1859,7 +1876,12 @@ public final class LodRuntime {
             final int tb = store.tileBlocks();
             final int baseX = s.tx() * tb;
             final int baseZ = s.tz() * tb;
-            boolean wrote = false;
+            final int n = LodStore.TILE_SIZE * LodStore.TILE_SIZE;
+            final short[] heights = new short[n];
+            final int[] rgbs = new int[n];
+            final byte[] lights = new byte[n];
+            final byte[] states = new byte[n];
+            final byte gen = (byte) State.GEN.ordinal();
             for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
                 for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
                     if (!s.present(lx, lz)) {
@@ -1873,11 +1895,15 @@ public final class LodRuntime {
                     if (cur != null && cur.state().priority() >= State.GEN.priority()) {
                         continue;
                     }
-                    store.setColumn(wx, wz, s.heightAt(lx, lz),
-                            s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN);
-                    wrote = true;
+                    final int i = lz * LodStore.TILE_SIZE + lx;
+                    heights[i] = (short) s.heightAt(lx, lz);
+                    rgbs[i] = s.rgbAt(lx, lz);
+                    lights[i] = (byte) s.lightAt(lx, lz);
+                    states[i] = gen;
                 }
             }
+            final boolean wrote = store.setTileColumns(s.tx(), s.tz(),
+                    heights, rgbs, lights, states) > 0;
             // 一列都没写进去（全被真值占了）就别作废已建几何：否则每读回一次就白重建一次。
             if (wrote) {
                 gate.forget(MapLodStore.key(s.tx(), s.tz()));
@@ -1893,26 +1919,27 @@ public final class LodRuntime {
             return;
         }
         // 背压：读回是 4/tick，预取是 12/tick，不设上限时 LOADED 净增 8/tick（单世界~22MB）。
-        if (LodCacheStore.loadedSize() >= 256) {
+        if (LodCacheStore.loadedSize() >= 512) {
             return;
         }
+        final int demand = Math.max(1, inkL2DemandTiles);
         if (epoch != preheatEpoch || preheat == null) {
             preheatEpoch = epoch;
-            preheat = new RingWalker(radiusTiles);
+            preheat = new RingWalker(demand);
             preheatCtx = Integer.MIN_VALUE;
             preheatRadius = -1;
         }
         final int ctx = TileKey.tx(centerTile);
         final int ctz = TileKey.tz(centerTile);
         // 游标只在“世界/中心/半径”都没变时保留；否则调大视距后 maxRing 耗尽会永久停摆。
-        if (ctx != preheatCtx || ctz != preheatCtz || radiusTiles != preheatRadius) {
+        if (ctx != preheatCtx || ctz != preheatCtz || demand != preheatRadius) {
             preheatCtx = ctx;
             preheatCtz = ctz;
-            preheatRadius = radiusTiles;
-            preheat = new RingWalker(radiusTiles);
+            preheatRadius = demand;
+            preheat = new RingWalker(demand);
         }
         final int[] p = new int[2];
-        int budget = 12;
+        int budget = 24;
         while (budget > 0 && preheat.next(p)) {
             final int tx = ctx + p[0];
             final int tz = ctz + p[1];

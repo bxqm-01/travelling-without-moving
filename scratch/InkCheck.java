@@ -30,9 +30,10 @@ public final class InkCheck {
         eq("base-16", 23, InkPolicy.l2BaseRing(16));
         eq("base-1", 12, InkPolicy.l2BaseRing(1));
 
-        // L2 demand：rd12(inner6) 从 12 起步，约 5 分钟到 23
+        // L2 demand：rd12(inner6) 从 12 起步；新曲线约 72s 到 23
         eq("l2-t0", 12, InkPolicy.l2DemandTiles(6, 0, true));
-        eq("l2-t60s", 16, InkPolicy.l2DemandTiles(6, 1200, true));
+        eq("l2-t60s", 22, InkPolicy.l2DemandTiles(6, 1200, true));
+        eq("l2-t72s", 23, InkPolicy.l2DemandTiles(6, 1440, true));
         eq("l2-t5min", 23, InkPolicy.l2DemandTiles(6, 6300, true));
         eq("l2-cap", 23, InkPolicy.l2DemandTiles(6, Long.MAX_VALUE / 4, true));
         int prev = -1;
@@ -51,7 +52,7 @@ public final class InkCheck {
 
         // 外层曲线：768 -> 2048
         eq("far-0", 768, InkPolicy.farInkBlocks(0));
-        eq("far-1min", 1034, InkPolicy.farInkBlocks(1200));
+        eq("far-1min", 1401, InkPolicy.farInkBlocks(1200));
         eq("far-cap", 2048, InkPolicy.farInkBlocks(Long.MAX_VALUE / 4));
 
         // L3 cap：L2 满 23 之前为 0；之后 clamp [12,16]
@@ -64,7 +65,7 @@ public final class InkCheck {
         eq("l4-needs-l3", 0, InkPolicy.l4CapTiles(99_999, 16, false, true));
         eq("l4-needs-l3cap", 0, InkPolicy.l4CapTiles(99_999, 0, true, true));
         eq("l4-t0", 0, InkPolicy.l4CapTiles(0, 16, true, true));
-        eq("l4-1min", 8, InkPolicy.l4CapTiles(1200, 16, true, true));
+        eq("l4-1min", 10, InkPolicy.l4CapTiles(1200, 16, true, true));
         eq("l4-cap", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));
 
         // GEN 半径：需求最外沿 + advance，clamp [8,72]

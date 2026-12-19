@@ -23,16 +23,16 @@ public final class GrowthCheck {
         ok("monotonic", mono);
         eq("cap", 7680, SettleCurve.radiusAt(768, 7680, Long.MAX_VALUE / 4));
         int r60 = SettleCurve.radiusAt(768, 7680, 1200);
-        ok("1min", Math.abs(r60 - 1036) <= 2);
+        ok("1min", Math.abs(r60 - 1401) <= 3);
         int r10m = SettleCurve.radiusAt(768, 7680, 12000);
-        ok("10min", Math.abs(r10m - 1689) <= 5);
+        ok("10min", Math.abs(r10m - 2522) <= 5);
         int r1h = SettleCurve.radiusAt(768, 7680, 72000);
-        ok("1h", Math.abs(r1h - 2346) <= 10);
+        ok("1h", Math.abs(r1h - 3530) <= 10);
         // 前快后慢：前 10 分钟的增量应大于之后每一分钟的增量
         int d0 = SettleCurve.radiusAt(768, 7680, 600) - 768;
         int dLater = SettleCurve.radiusAt(768, 7680, 7200) - SettleCurve.radiusAt(768, 7680, 6600);
         ok("fast-early", d0 > dLater);
-        long t = SettleCurve.ticksToReach(768, 1036);
+        long t = SettleCurve.ticksToReach(768, r60);
         ok("inverse", Math.abs(t - 1200) <= 40);
         eq("reach-below", 0L, SettleCurve.ticksToReach(768, 700));
         eq("rmin-r0", 768, SettleCurve.radiusAt(768, 500, 9999));

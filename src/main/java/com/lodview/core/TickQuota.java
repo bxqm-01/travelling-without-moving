@@ -17,11 +17,11 @@ package com.lodview.core;
  */
 public final class TickQuota {
 
-    public static final int L2_FILL = 4;
-    public static final int L2_DRAIN = 3;
+    public static final int L2_FILL = 8;
+    public static final int L2_DRAIN = 4;
     public static final int L2_REFRESH = 1;
-    public static final int OUTER_FILL = 2;
-    public static final int OUTER_DRAIN = 1;
+    public static final int OUTER_FILL = 4;
+    public static final int OUTER_DRAIN = 2;
     /** 定期复检周期（tick）：每次最多复检 {@value #REFRESH_PER_CALL} 个 tile，且每次复检计 1 个 fill 配额。 */
     public static final int REFRESH_PERIOD = 10;
     public static final int REFRESH_PER_CALL = 1;

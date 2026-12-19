@@ -139,11 +139,11 @@ final class OuterLayer {
 
     /** 是否已经长到本层最大半径（父层“铺满”判据用）。 */
     boolean isFull() {
-        return radiusTiles >= maxRadiusTiles;
+        return inkOn ? inkCapTiles >= maxRadiusTiles : radiusTiles >= maxRadiusTiles;
     }
 
     /** 阶段 B：每 tick 由 LodRuntime 按 InkPolicy 下发本层 cap；off 时恒为满半径。 */
-    void setInk(boolean on, int l3CapTiles, int l4CapTiles) {
+    void setInk(boolean on, int l3CapTiles, int l4CapTiles, boolean l4Full) {
         this.inkOn = on;
         int cap = maxRadiusTiles;
         if (on) {
@@ -152,9 +152,9 @@ final class OuterLayer {
             } else if (layout.index() == 4) {
                 cap = l4CapTiles;
             } else if (layout.index() >= 5) {
-                // L5–L7 是 region-only：没有覆盖率闸门，但要等父层（L3）解锁后才出现，
-                // 否则 L5 会先于 L3/L4 整圈弹出来。
-                cap = l4CapTiles > 0 ? maxRadiusTiles : 0;
+                // L5–L7 是 region-only：没有覆盖率闸门，但要等父层（L4）解锁后才出现。
+                // 注意 L4 的 isFull 在墨水式下由 cap 决定，不能再用 radiusTiles（恒为满半径）。
+                cap = l4Full ? maxRadiusTiles : 0;
             }
         }
         this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
@@ -310,6 +310,7 @@ final class OuterLayer {
 
     /** 每 tick 最多重读 1 个脏 tile（U1 起纳入 WorkBudget 记账；此前固定 4 个/层不计账）。 */
     private void drainDirty(com.lodview.core.WorkBudget budget) {
+        int done = 0;
         for (int guard = 0; guard < 16; guard++) {
             final Long key = dirty.peek();
             if (key == null) {
@@ -331,7 +332,9 @@ final class OuterLayer {
             gate.forget(key);
             layer.filler().forget(tx, tz);
             layer.filler().fillTile(tx, tz, ticks);
-            return;
+            if (++done >= com.lodview.core.TickQuota.OUTER_DRAIN) {
+                return;
+            }
         }
     }
 
@@ -450,7 +453,8 @@ final class OuterLayer {
         final long ft0 = System.nanoTime();
         final int dr = demandRadius();
         if (dr >= skipTiles) {
-            layer.filler().fillSome(ctx, ctz, dr, budget.takeFill(2), skipTiles, ticks, true);
+            layer.filler().fillSome(ctx, ctz, dr,
+                    budget.takeFill(com.lodview.core.TickQuota.OUTER_FILL), skipTiles, ticks, true);
         }
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if (LodRuntime.debugHud() && (ticks % 200) == 0 && dr >= skipTiles) {
@@ -478,14 +482,16 @@ final class OuterLayer {
         }
 
         int built = 0;
-        // 扫描起点按 tick 轮转：固定从 skipTiles 环开始会让靠近 -x/-z 的那一圈永远先被看到，
-        // 其余方向的有数据 tile 每 tick 都轮不到（与 1.4.10 修 L2 的同一类饥饿，只是这里预算为 1）。
+        // 内圈→外圈固定顺序（用户要求近处先加载）；同一环内按 tick 轮转起始行，
+        // 避免固定 -x/-z 方向长期占先（与 1.4.10 修 L2 的同一类饥饿）。
         if (dr >= skipTiles) {
             final int ringSpan = dr - skipTiles + 1;
-            final int ringStart = skipTiles + (int) (ticks % ringSpan);
             for (int ri = 0; ri < ringSpan && built < 1; ri++) {
-                final int ring = skipTiles + (int) ((ringStart - skipTiles + ri) % ringSpan);
-                for (int dz = -ring; dz <= ring && built < 1; dz++) {
+                final int ring = skipTiles + ri;
+                final int side = 2 * ring + 1;
+                final int dzPhase = (int) Math.floorMod(ticks * 7L + ring * 13L, side);
+                for (int di = 0; di < side && built < 1; di++) {
+                    final int dz = -ring + (di + dzPhase) % side;
                     for (int dx = -ring; dx <= ring && built < 1; dx++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                             continue;
@@ -729,7 +735,11 @@ final class OuterLayer {
         final int c = cell();
         final int baseX = s.tx() * tb;
         final int baseZ = s.tz() * tb;
-        boolean wrote = false;
+        final short[] heights = new short[TileSnapshot.SIZE * TileSnapshot.SIZE];
+        final int[] rgbs = new int[heights.length];
+        final byte[] lights = new byte[heights.length];
+        final byte[] states = new byte[heights.length];
+        final byte gen = (byte) State.GEN.ordinal();
         for (int lz = 0; lz < TileSnapshot.SIZE; lz++) {
             for (int lx = 0; lx < TileSnapshot.SIZE; lx++) {
                 if (!s.present(lx, lz)) {
@@ -741,12 +751,15 @@ final class OuterLayer {
                 if (cur != null && cur.state().priority() >= State.GEN.priority()) {
                     continue;
                 }
-                if (layer.store().setColumn(wx, wz, s.heightAt(lx, lz),
-                        s.rgbAt(lx, lz), s.lightAt(lx, lz), State.GEN)) {
-                    wrote = true;
-                }
+                final int i = lz * TileSnapshot.SIZE + lx;
+                heights[i] = (short) s.heightAt(lx, lz);
+                rgbs[i] = s.rgbAt(lx, lz);
+                lights[i] = (byte) s.lightAt(lx, lz);
+                states[i] = gen;
             }
         }
+        final boolean wrote = layer.store().setTileColumns(s.tx(), s.tz(),
+                heights, rgbs, lights, states) > 0;
         if (wrote) {
             gate.forget(TileKey.of(s.tx(), s.tz()));
             // 事件化：让调度器知道“这块有数据了”，不再依赖每 tick 的全表扫描（M1-B/C1）。

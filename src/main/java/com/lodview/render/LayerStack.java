@@ -29,9 +29,9 @@ final class LayerStack {
     }
 
     /** 阶段 B：把 InkPolicy 算出的 cap 下发给各层（按层号取用）。 */
-    void setInk(boolean on, int l3CapTiles, int l4CapTiles) {
+    void setInk(boolean on, int l3CapTiles, int l4CapTiles, boolean l4Full) {
         for (int i = 0; i < layers.size(); i++) {
-            layers.get(i).setInk(on, l3CapTiles, l4CapTiles);
+            layers.get(i).setInk(on, l3CapTiles, l4CapTiles, l4Full);
         }
     }
 
