@@ -1,7 +1,6 @@
 package com.lodview.client;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -60,6 +59,8 @@ public final class LodGenQueue {
     private static final int MAX_INFLIGHT = 24;
     private static final long MIN_INTERVAL_MS = 5L;
     private static final float MSPT_PAUSE = 40.0f;
+    /** READY 抽取单 tick 的时间预算（纳秒）：READY 来自在途 FULL 请求，最多 24 条，单块抽取可能扫 256 列。 */
+    private static final long DRAIN_BUDGET_NS = 1_500_000L;
     private static final int SORT_EVERY = 128;
 
     private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
@@ -69,7 +70,8 @@ public final class LodGenQueue {
      * 否则单一距离队列会让内环几千块永远排在前面，L3 只能偶尔捡漏。
      */
     private static final ArrayList<ChunkPos> OUTER = new ArrayList<>();
-    private static final Set<Long> SEEN = new HashSet<>();
+    /** 跨线程：reset() 可能由客户端线程调用，onServerTick/完成回调在服务端线程访问。 */
+    private static final Set<Long> SEEN = ConcurrentHashMap.newKeySet();
     /** 每个区块上次抽数的步长（1/2/8）：玩家走近后据此重抽，避免 8 格旧值留在近景。 */
     private static final Map<Long, Integer> STEP = new ConcurrentHashMap<>();
     private static final AtomicInteger INFLIGHT = new AtomicInteger();
@@ -142,11 +144,18 @@ public final class LodGenQueue {
         long now = System.currentTimeMillis();
         if (now - lastLog >= 5000L) {
             lastLog = now;
-            LOG.info("[TWM] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} loaded={} mspt={}",
+            LOG.info("[TWM] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} holders={} mspt={}",
                     PENDING.size(), OUTER.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
                     level.getChunkSource().getLoadedChunksCount(),
                     String.format("%.1f", server.getCurrentSmoothedTickTime()));
+        }
+
+        // READY 抽取必须在阀门之前跑（否则在途票永远不还），但用计数/时间预算封顶。
+        final boolean slow = server.getCurrentSmoothedTickTime() > MSPT_PAUSE;
+        drainReady(level, slow ? 4 : 32);
+        if (slow) {
+            return;
         }
 
         ChunkPos center = player.chunkPosition();
@@ -165,10 +174,6 @@ public final class LodGenQueue {
             prune(center);
         }
 
-        drainReady(level);
-        if (server.getCurrentSmoothedTickTime() > MSPT_PAUSE) {
-            return;
-        }
         if (PENDING.size() < 64 || OUTER.size() < 64) {
             refill(center);
         }
@@ -210,8 +215,15 @@ public final class LodGenQueue {
             final ChunkPos target = pos;
             final ServerLevel genLevel = level;
             final long ep = EPOCH.get();
-            CompletableFuture<ChunkResult<ChunkAccess>> future =
-                    cache.getChunkFuture(target.x, target.z, ChunkStatus.FULL, true);
+            CompletableFuture<ChunkResult<ChunkAccess>> future;
+            try {
+                future = cache.getChunkFuture(target.x, target.z, ChunkStatus.FULL, true);
+            } catch (Throwable t) {
+                // getChunkFuture 可能先挂票再抛异常；异常出口也要还票，避免永久占住 holder。
+                failed++;
+                releaseTicket(genLevel, target);
+                break;
+            }
             INFLIGHT.incrementAndGet();
             future.whenComplete((result, error) -> {
                 // 旧代次的回调：计数与票据都只属于当时的队列/层，不能污染新世界。
@@ -242,8 +254,12 @@ public final class LodGenQueue {
     }
 
     /** 在服务器线程统一消费 READY：此时区块一定已挂到 chunk map，getChunkNow 才可靠。 */
-    private static void drainReady(ServerLevel level) {
-        for (int i = 0; i < 32; i++) {
+    private static void drainReady(ServerLevel level, int maxReady) {
+        final long start = System.nanoTime();
+        for (int i = 0; i < maxReady; i++) {
+            if (i > 0 && System.nanoTime() - start >= DRAIN_BUDGET_NS) {
+                return;
+            }
             Ready r = READY.poll();
             if (r == null) {
                 return;

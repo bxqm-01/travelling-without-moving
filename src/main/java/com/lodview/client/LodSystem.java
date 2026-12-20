@@ -47,12 +47,22 @@ public final class LodSystem {
             }
         });
         // 玩家改方块后 LOD 必须跟着改，否则远处的建筑/坑洞永远停在旧样子。
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) ->
-                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) ->
-                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) ->
-                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ()));
+        // 只处理客户端世界的事件：集成服务端线程也会触发这些事件，不能让它改客户端 LOD 状态。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
+            }
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
+            }
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
+            }
+        });
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener((RegisterClientReloadListenersEvent e) ->
                 e.registerReloadListener((ResourceManagerReloadListener) rm -> BlockColor.clearCaches()));
