@@ -468,3 +468,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - OuterLayer/LayerStack：新增 arenaUsedBytes/arenaLiveBytes/arenaCapacityBytes 访问器与求和；OuterLayer HUD 每层行尾加 arena=used/live/capMB；LodRuntime [sys] 行加总 arena=used/capMB，10s mem 日志加 arenaAll=used/capMB。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
 - jar：travelling_without_moving-1.5.62-beta.jar（178312 B，SHA256 BBDDE783A37458E66F9AEBDE69C21D2F3F1C8FE78EDCEEBB8300EDB2504D60B6），已部署 mods（删 1.5.61）。待实机：无光影下画面/帧数正常，HUD arena 读数与 [sys] 总 arena 正常，切分辨率/窗口缩放不崩（depth FBO 重建）。回退 1.5.58-beta（无光影稳定候选）。
+## 1.5.63-beta — 批2：无 LOD tile 时跳过整帧合成 pass + 合成器热路径去分配
+- LodRuntime.onRenderLevelStage：若 L2 backend 无已上传 tile 且外层 stack 任一层也无 tile（LayerStack.hasTiles() 新方法），直接返回，不再执行 LodCompositor.beginIfNeeded（省掉每帧全屏 LOD FBO 的 color+depth clear）、深度拷贝与合成 pass。
+- LodCompositor：合成用的 identity 矩阵改为静态常量 IDENTITY；scissor 保存数组改为静态复用（SCISSOR_BOX / DEPTH_SCISSOR_BOX），去掉每帧 new Matrix4f 与 new int[4]。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
+- jar：travelling_without_moving-1.5.63-beta.jar（178465 B，SHA256 892D894E1CD83280EE3BDAF7B473EB22D3A750C495C56E3472087312356844BE），已部署 mods（删 1.5.62）。

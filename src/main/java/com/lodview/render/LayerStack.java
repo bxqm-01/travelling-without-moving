@@ -24,6 +24,16 @@ final class LayerStack {
         return layers.isEmpty();
     }
 
+    /** 任一层是否已有已上传到显示后端的 tile（没有时可跳过整帧 LOD 合成 pass）。 */
+    boolean hasTiles() {
+        for (int i = 0; i < layers.size(); i++) {
+            if (layers.get(i).tiles() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     int size() {
         return layers.size();
     }

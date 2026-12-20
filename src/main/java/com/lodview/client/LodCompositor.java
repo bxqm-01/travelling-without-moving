@@ -48,6 +48,9 @@ public final class LodCompositor {
     private static boolean drew;
     private static int w = -1;
     private static int h = -1;
+    private static final Matrix4f IDENTITY = new Matrix4f();
+    private static final int[] SCISSOR_BOX = new int[4];
+    private static final int[] DEPTH_SCISSOR_BOX = new int[4];
 
     private LodCompositor() {
     }
@@ -140,7 +143,6 @@ public final class LodCompositor {
         copyDepthScissored(main, rect, w, h);
         main.bindWrite(true);
 
-        Matrix4f identity = new Matrix4f();
         float lodNear = com.lodview.render.GlRenderBackend.viewNear;
         float lodFar = com.lodview.render.GlRenderBackend.viewFar;
         // 原版投影 far = rd(区块) × 64；直接用常量，避免从 P×B 反解（会被 bob 污染）。
@@ -168,7 +170,7 @@ public final class LodCompositor {
         fullscreen.bind();
         final boolean useScissor = SCISSOR;
         final boolean scissorWas;
-        final int[] prevScissor = new int[4];
+        final int[] prevScissor = SCISSOR_BOX;
         if (useScissor) {
             scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
             GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevScissor);
@@ -177,7 +179,7 @@ public final class LodCompositor {
             scissorWas = false;
         }
         try {
-            fullscreen.drawWithShader(identity, identity, shader);
+            fullscreen.drawWithShader(IDENTITY, IDENTITY, shader);
         } finally {
             if (useScissor) {
                 if (scissorWas) {
@@ -242,7 +244,7 @@ public final class LodCompositor {
     /** 主 FB 深度 → depth scratch，只拷贝 scissor 区域（与合成 pass 同一矩形）。 */
     private static void copyDepthScissored(RenderTarget main, LodScreenBounds.Rect rect, int dstW, int dstH) {
         final boolean scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-        final int[] prev = new int[4];
+        final int[] prev = DEPTH_SCISSOR_BOX;
         GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prev);
         if (SCISSOR) {
             RenderSystem.enableScissor(rect.x(), rect.y(), rect.w(), rect.h());

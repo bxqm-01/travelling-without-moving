@@ -461,6 +461,10 @@ public final class LodRuntime {
         if (mc.level == null) {
             return;
         }
+        // 没有任何已上传的 LOD tile 时不必清 FBO / 拷深度 / 跑合成 pass。
+        if (rt.backend.tileCount() == 0 && (rt.stack == null || !rt.stack.hasTiles())) {
+            return;
+        }
         try {
             // 合成器关掉时不 early-return，而是直接画进主 framebuffer（旁路 FBO）。
             final boolean pass = LodCompositor.beginIfNeeded(mc);
