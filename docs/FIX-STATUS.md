@@ -473,3 +473,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - LodCompositor：合成用的 identity 矩阵改为静态常量 IDENTITY；scissor 保存数组改为静态复用（SCISSOR_BOX / DEPTH_SCISSOR_BOX），去掉每帧 new Matrix4f 与 new int[4]。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
 - jar：travelling_without_moving-1.5.63-beta.jar（178465 B，SHA256 892D894E1CD83280EE3BDAF7B473EB22D3A750C495C56E3472087312356844BE），已部署 mods（删 1.5.62）。
+## 1.5.64-beta — 批2：RegionSampler region 文件句柄 LRU 缓存
+- RegionSampler 新增 REGION_HANDLES（LinkedHashMap accessOrder，最多 8 个）与 RAF_LOCK；readChunk 不再每个区块 new RandomAccessFile/close，同一 region 内连续读数复用句柄；读失败或长度/压缩非法时 dropRegionHandleLocked 关闭并移除，reset()/换世界 init() 调 closeRegionHandles() 全部关闭。所有读写都在 RAF_LOCK 内，reset 与 IO 线程互斥。
+- 目的：L4/L5 大 tile 一次要读 16–256 个区块，单 IO 线程逐区块 open/close 的 syscall 开销大；句柄缓存后加载/补块更快。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
+- jar：travelling_without_moving-1.5.64-beta.jar（179265 B，SHA256 2CCBF4F7F17CA9CCF84993052585D3BD4D646B4FAF5EE1828F35C1C273085B5B），已部署 mods（删 1.5.63）。

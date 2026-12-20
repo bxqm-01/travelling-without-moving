@@ -84,6 +84,11 @@ public final class RegionSampler {
     /** 确认不存在的 region 文件（rx,rz）→ 过期时间(ns)：文件可能之后才被存盘创建。 */
     private static final Map<Long, Long> REGION_MISSING = new ConcurrentHashMap<>();
     private static final long REGION_MISSING_TTL_NANOS = 60_000_000_000L;
+    /** 最近读过的 region 文件句柄（LRU，仅 IO 线程使用；换世界 reset 时关闭）。 */
+    private static final int MAX_REGION_HANDLES = 8;
+    private static final Map<Long, RandomAccessFile> REGION_HANDLES =
+            new java.util.LinkedHashMap<>(16, 0.75f, true);
+    private static final Object RAF_LOCK = new Object();
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
@@ -94,6 +99,7 @@ public final class RegionSampler {
         READ_FAILED.clear();
         REGION_PRESENT.clear();
         REGION_MISSING.clear();
+        closeRegionHandles();
         // 关键：tried/regionDir 必须一起清。否则单机 A→B 换存档后 init 直接 return，
         // regionDir 仍指 A，会以 REGION 级读到旧世界的 mca 并压过 GEN。
         tried = false;
@@ -192,6 +198,7 @@ public final class RegionSampler {
                 READ_FAILED.clear();
                 REGION_PRESENT.clear();
                 REGION_MISSING.clear();
+                closeRegionHandles();
                 GENERATION.incrementAndGet();
                 worldKey = key;
             }
@@ -549,36 +556,95 @@ public final class RegionSampler {
                 REGION_PRESENT.add(rkey);
             }
             int index = (cx & 31) + (cz & 31) * 32;
-            try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
-                raf.seek(index * 4L);
-                int b0 = raf.readUnsignedByte();
-                int b1 = raf.readUnsignedByte();
-                int b2 = raf.readUnsignedByte();
-                int sectors = raf.readUnsignedByte();
-                if (sectors == 0) {
-                    return null;
+            final byte[] data;
+            final int compression;
+            synchronized (RAF_LOCK) {
+                RandomAccessFile raf = REGION_HANDLES.get(rkey);
+                if (raf == null) {
+                    raf = new RandomAccessFile(file.toFile(), "r");
+                    REGION_HANDLES.put(rkey, raf);
+                    trimRegionHandles();
                 }
-                long offset = ((long) (b0 << 16 | b1 << 8 | b2)) * 4096L;
-                raf.seek(offset);
-                int length = raf.readInt();
-                int compression = raf.readUnsignedByte();
-                if (length <= 1 || length > (1 << 24)) {
-                    throw new ReadFailure();
+                try {
+                    raf.seek(index * 4L);
+                    int b0 = raf.readUnsignedByte();
+                    int b1 = raf.readUnsignedByte();
+                    int b2 = raf.readUnsignedByte();
+                    int sectors = raf.readUnsignedByte();
+                    if (sectors == 0) {
+                        return null;
+                    }
+                    long offset = ((long) (b0 << 16 | b1 << 8 | b2)) * 4096L;
+                    raf.seek(offset);
+                    int length = raf.readInt();
+                    compression = raf.readUnsignedByte();
+                    if (length <= 1 || length > (1 << 24)) {
+                        throw new ReadFailure();
+                    }
+                    data = new byte[length - 1];
+                    raf.readFully(data);
+                } catch (Throwable t) {
+                    dropRegionHandleLocked(rkey);
+                    throw t;
                 }
-                byte[] data = new byte[length - 1];
-                raf.readFully(data);
-                CompoundTag tag = readTag(data, compression);
-                if (tag == null) {
-                    throw new ReadFailure();
-                }
-                return tag;
             }
+            CompoundTag tag = readTag(data, compression);
+            if (tag == null) {
+                throw new ReadFailure();
+            }
+            return tag;
         } catch (ReadFailure rf) {
             REGION_PRESENT.remove(rkey);
+            dropRegionHandle(rkey);
             throw rf;
         } catch (Throwable ignored) {
             REGION_PRESENT.remove(rkey);
+            dropRegionHandle(rkey);
             throw new ReadFailure();
+        }
+    }
+
+    /** 调用方已持有 RAF_LOCK（或单线程 reset）。 */
+    private static void trimRegionHandles() {
+        while (REGION_HANDLES.size() > MAX_REGION_HANDLES) {
+            java.util.Iterator<Map.Entry<Long, RandomAccessFile>> it = REGION_HANDLES.entrySet().iterator();
+            if (!it.hasNext()) {
+                return;
+            }
+            Map.Entry<Long, RandomAccessFile> eldest = it.next();
+            it.remove();
+            try {
+                eldest.getValue().close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void dropRegionHandleLocked(long rkey) {
+        RandomAccessFile raf = REGION_HANDLES.remove(rkey);
+        if (raf != null) {
+            try {
+                raf.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void dropRegionHandle(long rkey) {
+        synchronized (RAF_LOCK) {
+            dropRegionHandleLocked(rkey);
+        }
+    }
+
+    private static void closeRegionHandles() {
+        synchronized (RAF_LOCK) {
+            for (RandomAccessFile raf : REGION_HANDLES.values()) {
+                try {
+                    raf.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            REGION_HANDLES.clear();
         }
     }
 
