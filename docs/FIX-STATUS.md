@@ -499,3 +499,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - RegionSampler IO 线程解码批量化：SectionView 在 readSections 时把 palette 一次性摊平成按 palette 下标索引的数组（stateIds / emissions / snow / water），逐列扫描不再重复调用 getLightEmission()/getFluidState()/Block.getId()/stateAt；stateAt 改为纯下标 paletteIndex，语义（越界回退 0、null 方块输出 0、雪层按 WORLD_SURFACE）与 1.5.65 一致。
 - 只影响 IO 线程的区块解码 CPU，不改缓存格式/线程模型/渲染；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变。
 - jar len=180422 sha256=328F5EE4E5321F2A193CC2BE3D2040D32A20BEF096C9AC97239FE464AAEAC92F。
+
+## 1.5.69-beta（2026-12-20）
+- RegionSampler 读盘并行化：IO 从单线程扩为固定 2 线程（TWM-region-io-1/2），整包约束仍只加 2 个（整合包友好）；NBT 解压/解码在 RAF_LOCK 之外并发，文件句柄/区块头位图仍由 RAF_LOCK 串行保护。
+- 修多线程下的一条竞态：每个 IO 任务启动前快照 minY 并传入 readChunkData（原先 IO 线程读静态 minY，切维度/重置时可能与 init 改值相撞）。
+- 不改缓存格式/数量上限/渲染；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变；jar len=180502 sha256=5AFFB41DC636D5FCA7F7824EDECFE90CFAAFF15E26FABF2487F9BBFCBEC7B34C。

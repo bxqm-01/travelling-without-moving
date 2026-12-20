@@ -58,9 +58,16 @@ public final class RegionSampler {
     /** 读盘完成回调（区块坐标）：让 LOD 把该区块覆盖的 tile 重新读一遍。 */
     private static volatile java.util.function.BiConsumer<Integer, Integer> onLoaded;
 
-    // 主线程绝不能读盘：异步单线程读，主线程只取已完成的结果
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TWM-region-io");
+    /**
+     * 主线程绝不能读盘：异步读盘，主线程只取已完成的结果。
+     * 固定 2 线程：NBT 解压/解码在 RAF_LOCK 之外并发；文件句柄/区块头位图仍由 RAF_LOCK
+     * 串行保护。只加到 2 是为了整合包友好（不跟区块生成/GC 抢太多线程），不按核数放大。
+     */
+    private static final int IO_THREADS = 2;
+    private static final java.util.concurrent.atomic.AtomicInteger IO_THREAD_COUNTER =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final ExecutorService IO = Executors.newFixedThreadPool(IO_THREADS, r -> {
+        Thread t = new Thread(r, "TWM-region-io-" + IO_THREAD_COUNTER.incrementAndGet());
         t.setDaemon(true);
         return t;
     });
@@ -413,9 +420,10 @@ public final class RegionSampler {
             return null;
         }
         if (PENDING.add(key)) {
+            final int taskMinY = minY;
             IO.execute(() -> {
                 try {
-                    long[] data = readChunkData(dir, cx, cz);
+                    long[] data = readChunkData(dir, cx, cz, taskMinY);
                     if (gen != GENERATION.get()) {
                         return; // 旧世界/旧维度的结果：丢弃，不写缓存也不写 MISSING
                     }
@@ -443,7 +451,7 @@ public final class RegionSampler {
     }
 
     /** 在 IO 线程把整个区块压成 256 列，主线程只做颜色查表。 */
-    private static long[] readChunkData(Path dir, int cx, int cz) {
+    private static long[] readChunkData(Path dir, int cx, int cz, int levelMinY) {
         try {
             CompoundTag tag = readChunk(dir, cx, cz);
             if (tag == null) {
@@ -465,8 +473,8 @@ public final class RegionSampler {
                 int lx = i & 15;
                 int lz = i >> 4;
                 // 地表方块按原版高度图取，自己不再下探：MOTION_BLOCKING 已经跳过花草/雪层/水。
-                int yMotion = motion.length > 0 ? minY + heightAt(motion, i, perLong) - 1 : minY;
-                int yWorld = hm.length > 0 ? minY + heightAt(hm, i, perLong) - 1 : yMotion;
+                int yMotion = motion.length > 0 ? levelMinY + heightAt(motion, i, perLong) - 1 : levelMinY;
+                int yWorld = hm.length > 0 ? levelMinY + heightAt(hm, i, perLong) - 1 : yMotion;
                 int stateY = yMotion;
                 final SectionView topSection = sections.get(Math.floorDiv(yWorld, 16));
                 if (topSection != null) {
@@ -495,7 +503,7 @@ public final class RegionSampler {
                 }
                 boolean water = section.water()[pi];
                 int depth = 1;
-                int relOut = stateY + 1 - minY;
+                int relOut = stateY + 1 - levelMinY;
                 if (water && floorHm.length > 0) {
                     int frel = (int) ((floorHm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
                     depth = Math.max(1, relOut - frel);
