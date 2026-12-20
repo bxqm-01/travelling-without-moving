@@ -130,7 +130,7 @@ public final class LodGenQueue {
 
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
-        if (!ENABLED || server.getPlayerList().getPlayers().isEmpty()) {
+        if (!ENABLED || server.isDedicatedServer() || server.getPlayerList().getPlayers().isEmpty()) {
             return;
         }
         // 必须跟随玩家所在维度：写死 OVERWORLD 会让下界/末地的 LOD 用主世界地形。
