@@ -22,6 +22,8 @@ public final class TickQuota {
     public static final int L2_REFRESH = 1;
     public static final int OUTER_FILL = 4;
     public static final int OUTER_DRAIN = 2;
+    /** 单个外层每 tick 最多提交的网格构建数（build 总桶额外为其 +1，L2 份额不变）。 */
+    public static final int OUTER_BUILD = 2;
     /** 定期复检周期（tick）：每次最多复检 {@value #REFRESH_PER_CALL} 个 tile，且每次复检计 1 个 fill 配额。 */
     public static final int REFRESH_PERIOD = 10;
     public static final int REFRESH_PER_CALL = 1;

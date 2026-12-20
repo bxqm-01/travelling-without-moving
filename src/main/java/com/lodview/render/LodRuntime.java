@@ -1025,7 +1025,7 @@ public final class LodRuntime {
         // B1：总 fill 桶按实际外层数计算；L2 的 fill/drain/refresh 与每层的 drain/fill 统一记到 WorkBudget。
         final int outerCount = stack != null ? stack.size() : 0;
         budget = new WorkBudget(com.lodview.core.TickQuota.fillTotal(outerCount),
-                spec.budget(REBUILD_SUBMIT_BUDGET), UPLOAD_BUDGET_BYTES);
+                spec.budget(REBUILD_SUBMIT_BUDGET) + outerCount, UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -1161,7 +1161,9 @@ public final class LodRuntime {
         int scanned = 0;
         final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
         // 给外层（L3+）每层留 1 个 build 名额：L2 先到先得会把它吃干；固定留 1 个时 L4 又会被 L3 饿死。
-        final int buildReserve = stack != null ? stack.size() : 0;
+        // 每层留 OUTER_BUILD 个名额（build 总桶同步 +outerCount，L2 份额仍为 8-outerCount）。
+        final int buildReserve = stack != null
+                ? stack.size() * com.lodview.core.TickQuota.OUTER_BUILD : 0;
         final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
                 && budget.buildRemaining() > buildReserve) {

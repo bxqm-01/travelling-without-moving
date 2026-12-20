@@ -504,13 +504,13 @@ final class OuterLayer {
         // 避免固定 -x/-z 方向长期占先（与 1.4.10 修 L2 的同一类饥饿）。
         if (dr >= skipTiles) {
             final int ringSpan = dr - skipTiles + 1;
-            for (int ri = 0; ri < ringSpan && built < 1; ri++) {
+            for (int ri = 0; ri < ringSpan && built < com.lodview.core.TickQuota.OUTER_BUILD; ri++) {
                 final int ring = skipTiles + ri;
                 final int side = 2 * ring + 1;
                 final int dzPhase = (int) Math.floorMod(ticks * 7L + ring * 13L, side);
-                for (int di = 0; di < side && built < 1; di++) {
+                for (int di = 0; di < side && built < com.lodview.core.TickQuota.OUTER_BUILD; di++) {
                     final int dz = -ring + (di + dzPhase) % side;
-                    for (int dx = -ring; dx <= ring && built < 1; dx++) {
+                    for (int dx = -ring; dx <= ring && built < com.lodview.core.TickQuota.OUTER_BUILD; dx++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                             continue;
                         }
@@ -644,6 +644,11 @@ final class OuterLayer {
     private boolean buildOne(int tx, int tz) {
         final long key = com.lodview.core.TileKey.of(tx, tz);
         final int version = layer.store().version(tx, tz);
+        if (layer.store().columnsWithData(tx, tz) < TileSnapshot.SIZE * TileSnapshot.SIZE) {
+            // 外层按需读盘（TRIED 每 tile 每世界只发一次请求）：
+            // region-only 区域常有部分 tile 缺区块，缓存到货后 applyCache 会 mergeGenTile 补齐并重建。
+            com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
+        }
         if (version < 0) {
             scanNoVer++;
             // 没有数据：先问磁盘缓存（每 tile 每世界只问一次，TRIED 里记着）。

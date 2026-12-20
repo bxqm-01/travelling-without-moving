@@ -504,3 +504,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - RegionSampler 读盘并行化：IO 从单线程扩为固定 2 线程（TWM-region-io-1/2），整包约束仍只加 2 个（整合包友好）；NBT 解压/解码在 RAF_LOCK 之外并发，文件句柄/区块头位图仍由 RAF_LOCK 串行保护。
 - 修多线程下的一条竞态：每个 IO 任务启动前快照 minY 并传入 readChunkData（原先 IO 线程读静态 minY，切维度/重置时可能与 init 改值相撞）。
 - 不改缓存格式/数量上限/渲染；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变；jar len=180502 sha256=5AFFB41DC636D5FCA7F7824EDECFE90CFAAFF15E26FABF2487F9BBFCBEC7B34C。
+
+## 1.5.70-beta（2026-12-20）
+- 外层构建提速：TickQuota.OUTER_BUILD=2；LodRuntime.tick 的 build 总桶 = spec.budget(REBUILD_SUBMIT_BUDGET)+outerCount，uildReserve=outerCount*2（L2 份额仍 8-outerCount）；OuterLayer 扫描每层每 tick 最多提交 2 个构建。
+- 外层缓存补齐：OuterLayer.buildOne 对 columnsWithData < 1024 的 tile 也调用 LodCacheStore.requestLoad（TRIED 去重；部分填充 tile 可由磁盘缓存 mergeGenTile 补齐并重建）。
+- 门禁：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180539 B sha256 900F5A831D64FF91AF09CFFAFF80D8C9AEDB9389A4159BFFD1368B86C88148B1；已部署 1.5.70。
