@@ -478,3 +478,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 目的：L4/L5 大 tile 一次要读 16–256 个区块，单 IO 线程逐区块 open/close 的 syscall 开销大；句柄缓存后加载/补块更快。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
 - jar：travelling_without_moving-1.5.64-beta.jar（179265 B，SHA256 2CCBF4F7F17CA9CCF84993052585D3BD4D646B4FAF5EE1828F35C1C273085B5B），已部署 mods（删 1.5.63）。
+
+## 1.5.65-beta（2026-12-20）
+- RegionSampler：新增 region 头占用位图缓存（每 region 一次读 4KB 头，1024 位，LRU 最多 64 个，TTL 2s / 文件长度变化即重读）。缺失区块不再每个都 seek+读 4 字节头；region 存在但大量未生成区块的探索边缘读盘成本显著下降。
+- 缓存随 reset/init 换世界清空；读写异常时丢弃对应 region 缓冲与句柄。
+- build.ps1 -Check 全过；VertDump/VertDumpL3 门禁未变；jar len=180553 sha256=A2B4EEF25EC1EFF5FBA4C6E6D2145DD8970B728A43B929848803B7B0B464BCE3。

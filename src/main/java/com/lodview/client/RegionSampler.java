@@ -89,6 +89,28 @@ public final class RegionSampler {
     private static final Map<Long, RandomAccessFile> REGION_HANDLES =
             new java.util.LinkedHashMap<>(16, 0.75f, true);
     private static final Object RAF_LOCK = new Object();
+    /**
+     * region 文件 4KB 头的占用位图（每 region 1024 位）。很多 region 文件存在、但里面大量区块
+     * 未生成（未探索区）；没有位图时每个缺失区块都要 seek+读一次 4 字节头。这里一次读 4KB，
+     * 之后 1024 个区块的存在性判断都在内存里完成；文件长度变化或 TTL 到期会重读。
+     */
+    private static final int MAX_REGION_HEADERS = 64;
+    private static final long REGION_HEADER_TTL_NANOS = 2_000_000_000L;
+    private static final Map<Long, RegionHeader> REGION_HEADERS =
+            new java.util.LinkedHashMap<>(32, 0.75f, true);
+    private static final class RegionHeader {
+        final long length;
+        final long[] occupied;
+        final long loadedAt;
+        RegionHeader(long length, long[] occupied, long loadedAt) {
+            this.length = length;
+            this.occupied = occupied;
+            this.loadedAt = loadedAt;
+        }
+        boolean present(int index) {
+            return (occupied[index >>> 6] & (1L << (index & 63))) != 0L;
+        }
+    }
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
@@ -566,6 +588,9 @@ public final class RegionSampler {
                     trimRegionHandles();
                 }
                 try {
+                    if (!headerPresentLocked(raf, rkey, index)) {
+                        return null;
+                    }
                     raf.seek(index * 4L);
                     int b0 = raf.readUnsignedByte();
                     int b1 = raf.readUnsignedByte();
@@ -604,6 +629,47 @@ public final class RegionSampler {
         }
     }
 
+    /** 调用方已持有 RAF_LOCK。判断 region 头里该区块槽位是否被分配。 */
+    private static boolean headerPresentLocked(RandomAccessFile raf, long rkey, int index) throws java.io.IOException {
+        final long now = System.nanoTime();
+        final long len = raf.length();
+        RegionHeader hdr = REGION_HEADERS.get(rkey);
+        if (hdr == null || hdr.length != len || now - hdr.loadedAt > REGION_HEADER_TTL_NANOS) {
+            final byte[] head = new byte[4096];
+            raf.seek(0L);
+            final long avail = Math.min(len, 4096L);
+            int off = 0;
+            while (off < avail) {
+                int n = raf.read(head, off, (int) (avail - off));
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            long[] occupied = new long[16];
+            for (int i = 0; i < 1024; i++) {
+                int p = i * 4;
+                if (p + 3 >= head.length) {
+                    break;
+                }
+                if ((head[p] | head[p + 1] | head[p + 2] | head[p + 3]) != 0) {
+                    occupied[i >>> 6] |= 1L << (i & 63);
+                }
+            }
+            hdr = new RegionHeader(len, occupied, now);
+            REGION_HEADERS.put(rkey, hdr);
+            while (REGION_HEADERS.size() > MAX_REGION_HEADERS) {
+                java.util.Iterator<Map.Entry<Long, RegionHeader>> it = REGION_HEADERS.entrySet().iterator();
+                if (!it.hasNext()) {
+                    break;
+                }
+                it.next();
+                it.remove();
+            }
+        }
+        return hdr.present(index);
+    }
+
     /** 调用方已持有 RAF_LOCK（或单线程 reset）。 */
     private static void trimRegionHandles() {
         while (REGION_HANDLES.size() > MAX_REGION_HANDLES) {
@@ -621,6 +687,7 @@ public final class RegionSampler {
     }
 
     private static void dropRegionHandleLocked(long rkey) {
+        REGION_HEADERS.remove(rkey);
         RandomAccessFile raf = REGION_HANDLES.remove(rkey);
         if (raf != null) {
             try {
@@ -638,6 +705,7 @@ public final class RegionSampler {
 
     private static void closeRegionHandles() {
         synchronized (RAF_LOCK) {
+            REGION_HEADERS.clear();
             for (RandomAccessFile raf : REGION_HANDLES.values()) {
                 try {
                     raf.close();
