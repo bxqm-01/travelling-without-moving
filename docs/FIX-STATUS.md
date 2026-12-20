@@ -488,3 +488,9 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 配置收口：所有隐藏开关的系统属性读取集中到 core/SwitchTable（新增 typed 访问器 l3Enabled/l4Enabled/l5Enabled/l6Enabled/l7Enabled/multiDraw/scissor/reconcileAct/ink/fog 与 isOn）；LayerPlan、FogCurve、InkPolicy、LodCompositor、GlRenderBackend、LodRuntime 改为调用 SwitchTable，行为不变。
 - SwitchCheck 更新为校验开关表声明全部 key 且相关类不再直接 Boolean.getBoolean（checks=9→30）。
 - build.ps1 -Check 全过；VertDump/VertDumpL3 门禁未变；jar len=180578 sha256=323A4D45F15A65C8E702638DE632B698577F0FC3FFDB39646F6B5D0C634D6148。
+
+## 1.5.67-beta（2026-12-20）
+- 缓存回灌批量化：MapLodStore.mergeGenTile(TileSnapshot) 整块只锁一次 tile、不分配临时数组，只把快照中 present 且库内来源优先级严格低于 GEN 的列（NONE/INTERP）按 GEN 写入；已有 GEN/GEN2/REGION/LIVE 的列不动（避免上一局旧 GEN 顶掉本局新数据）。
+- LodRuntime.applyCacheLoads 与 OuterLayer.applyCache 改走 mergeGenTile，去掉每列 store.column 加锁与 4 个 1024 长度临时数组（加载/回灌期降锁次数与 GC）。
+- StoreBulkCheck 增加 mergeGenTile 用例（只写 INTERP/NONE、已有 GEN 不覆盖、再次合并 0 变化、全 NONE 不建 tile）；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变。
+- jar len=180237 sha256=2C1F94F722B5035306F24850739A1C38068E423CBAA2F1C14A4AA5FCB3C7457F。

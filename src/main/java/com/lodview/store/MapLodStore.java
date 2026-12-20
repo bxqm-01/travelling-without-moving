@@ -173,6 +173,52 @@ public final class MapLodStore implements LodStore {
         return n;
     }
 
+    /**
+     * 磁盘缓存回灌：整块只锁一次 tile，把快照中 present 且库内来源优先级严格低于 GEN 的列
+     * 按 GEN 写入（NONE/INTERP 会被填；已有 GEN/GEN2/REGION/LIVE 的列不动，避免上一局的
+     * 旧 GEN 顶掉本局新数据）。不分配临时数组，语义等价于逐列 setColumn(..., State.GEN)
+     * 但会跳过同优先级 GEN 的覆盖（调用方原先也是 priority &gt;= GEN 一律跳过）。
+     *
+     * @return 实际发生变化的列数
+     */
+    public int mergeGenTile(TileSnapshot snap) {
+        Objects.requireNonNull(snap, "snap");
+        final short[] sh = snap.heights();
+        final int[] srgb = snap.rgb();
+        final byte[] slight = snap.light();
+        final byte[] sstate = snap.state();
+        final byte none = (byte) State.NONE.ordinal();
+        boolean any = false;
+        for (int i = 0; i < COLUMNS; i++) {
+            if (sstate[i] != none) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return 0;
+        }
+        final Tile tile = tiles.computeIfAbsent(key(snap.tx(), snap.tz()), k -> new Tile());
+        final byte gen = (byte) State.GEN.ordinal();
+        final int genPriority = State.GEN.priority();
+        int changed = 0;
+        synchronized (tile.lock) {
+            for (int i = 0; i < COLUMNS; i++) {
+                if (sstate[i] == none) {
+                    continue;
+                }
+                final byte old = tile.state[i];
+                if (old != none && STATES[old].priority() >= genPriority) {
+                    continue;
+                }
+                if (apply(tile, i, sh[i], srgb[i], slight[i], gen)) {
+                    changed++;
+                }
+            }
+        }
+        return changed;
+    }
+
     /** 调用方必须持有 {@code tile.lock}。 */
     private static boolean apply(Tile tile, int idx, short h, int rgb, byte l, byte s) {
         final byte oldState = tile.state[idx];

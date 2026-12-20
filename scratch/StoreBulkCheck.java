@@ -1,4 +1,5 @@
 import com.lodview.core.State;
+import com.lodview.core.TileSnapshot;
 import com.lodview.store.MapLodStore;
 
 /** 离线检查：U3 整块批量写入与逐列 setColumn 完全等价（含等级守卫/版本/NONE 跳过/计数）。 */
@@ -11,10 +12,52 @@ public final class StoreBulkCheck {
         guardAndNoneSkip();
         countsAndVersion();
         fillerStillFills();
+        mergeGenTile();
         System.out.println(failed == 0 ? "StoreBulkCheck PASS" : "StoreBulkCheck FAIL " + failed);
         if (failed != 0) {
             System.exit(1);
         }
+    }
+
+    private static void mergeGenTile() {
+        MapLodStore s = new MapLodStore();
+        // idx0 LIVE、idx1 REGION、idx2 GEN2、idx3 GEN、idx4 INTERP、idx5 NONE
+        s.setColumn(0, 0, 64, 0x110000, State.LIVE);
+        s.setColumn(1, 0, 65, 0x110001, State.REGION);
+        s.setColumn(2, 0, 66, 0x110002, State.GEN2);
+        s.setColumn(3, 0, 67, 0x110003, State.GEN);
+        s.setColumn(4, 0, 68, 0x110004, State.INTERP);
+        short[] h = new short[1024];
+        int[] rgb = new int[1024];
+        byte[] light = new byte[1024];
+        byte[] st = new byte[1024];
+        java.util.Arrays.fill(light, (byte) 0x0F);
+        for (int i = 0; i < 1024; i++) {
+            h[i] = 70;
+            rgb[i] = 0x220000 + i;
+            if (i <= 5) {
+                st[i] = (byte) State.GEN.ordinal();
+            }
+        }
+        TileSnapshot snap = new TileSnapshot(0, 0, 0, 1024, h, rgb, light, st);
+        int changed = s.mergeGenTile(snap);
+        expect("mergeGenTile 只写 INTERP+NONE 2 列", 2, changed);
+        expect("LIVE 不动", 64, s.column(0, 0).height());
+        expect("REGION 不动", 65, s.column(1, 0).height());
+        expect("GEN2 不动", 66, s.column(2, 0).height());
+        expect("已有 GEN 不覆盖", 67, s.column(3, 0).height());
+        expect("INTERP 升为 GEN", 70, s.column(4, 0).height());
+        expect("INTERP 状态变 GEN", State.GEN.ordinal(), s.column(4, 0).state().ordinal());
+        expect("NONE 填入", 70, s.column(5, 0).height());
+        expect("NONE 状态变 GEN", State.GEN.ordinal(), s.column(5, 0).state().ordinal());
+        expect("再次 merge 同快照 0 变化", 0, s.mergeGenTile(snap));
+
+        MapLodStore empty = new MapLodStore();
+        byte[] allNone = new byte[1024];
+        TileSnapshot emptySnap = new TileSnapshot(0, 0, 0, 0,
+                new short[1024], new int[1024], new byte[1024], allNone);
+        expect("全 NONE 快照不创建 tile", 0, empty.mergeGenTile(emptySnap));
+        expect("全 NONE 后 version=-1", -1, empty.version(0, 0));
     }
 
     private static void batchMatchesPerColumn() {

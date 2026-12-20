@@ -1882,38 +1882,8 @@ public final class LodRuntime {
                 LodCacheStore.release(e.cell(), s.tx(), s.tz());
                 continue;
             }
-            final int cell = store.cell();
-            final int tb = store.tileBlocks();
-            final int baseX = s.tx() * tb;
-            final int baseZ = s.tz() * tb;
-            final int n = LodStore.TILE_SIZE * LodStore.TILE_SIZE;
-            final short[] heights = new short[n];
-            final int[] rgbs = new int[n];
-            final byte[] lights = new byte[n];
-            final byte[] states = new byte[n];
-            final byte gen = (byte) State.GEN.ordinal();
-            for (int lz = 0; lz < LodStore.TILE_SIZE; lz++) {
-                for (int lx = 0; lx < LodStore.TILE_SIZE; lx++) {
-                    if (!s.present(lx, lz)) {
-                        continue;
-                    }
-                    final int wx = baseX + lx * cell;
-                    final int wz = baseZ + lz * cell;
-                    // 只填“还没有数据”的列。缓存是上一局的 GEN，同优先级；
-                    // 若直接覆盖，会把本局刚抽到的新 GEN 顶回旧地形。
-                    final ColumnView cur = store.column(wx, wz);
-                    if (cur != null && cur.state().priority() >= State.GEN.priority()) {
-                        continue;
-                    }
-                    final int i = lz * LodStore.TILE_SIZE + lx;
-                    heights[i] = (short) s.heightAt(lx, lz);
-                    rgbs[i] = s.rgbAt(lx, lz);
-                    lights[i] = (byte) s.lightAt(lx, lz);
-                    states[i] = gen;
-                }
-            }
-            final boolean wrote = store.setTileColumns(s.tx(), s.tz(),
-                    heights, rgbs, lights, states) > 0;
+            // U：整块一次加锁合并，跳过已有 GEN 及更高来源的列，不分配 4 个临时数组。
+            final boolean wrote = store.mergeGenTile(s) > 0;
             // 一列都没写进去（全被真值占了）就别作废已建几何：否则每读回一次就白重建一次。
             if (wrote) {
                 gate.forget(MapLodStore.key(s.tx(), s.tz()));

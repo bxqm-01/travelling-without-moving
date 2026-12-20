@@ -749,35 +749,8 @@ final class OuterLayer {
             com.lodview.client.LodCacheStore.release(cell(), s.tx(), s.tz());
             return;
         }
-        final int tb = tileBlocks;
-        final int c = cell();
-        final int baseX = s.tx() * tb;
-        final int baseZ = s.tz() * tb;
-        final short[] heights = new short[TileSnapshot.SIZE * TileSnapshot.SIZE];
-        final int[] rgbs = new int[heights.length];
-        final byte[] lights = new byte[heights.length];
-        final byte[] states = new byte[heights.length];
-        final byte gen = (byte) State.GEN.ordinal();
-        for (int lz = 0; lz < TileSnapshot.SIZE; lz++) {
-            for (int lx = 0; lx < TileSnapshot.SIZE; lx++) {
-                if (!s.present(lx, lz)) {
-                    continue;
-                }
-                final int wx = baseX + lx * c;
-                final int wz = baseZ + lz * c;
-                final ColumnView cur = layer.store().column(wx, wz);
-                if (cur != null && cur.state().priority() >= State.GEN.priority()) {
-                    continue;
-                }
-                final int i = lz * TileSnapshot.SIZE + lx;
-                heights[i] = (short) s.heightAt(lx, lz);
-                rgbs[i] = s.rgbAt(lx, lz);
-                lights[i] = (byte) s.lightAt(lx, lz);
-                states[i] = gen;
-            }
-        }
-        final boolean wrote = layer.store().setTileColumns(s.tx(), s.tz(),
-                heights, rgbs, lights, states) > 0;
+        // U：整块一次加锁合并（只填 NONE/INTERP，已有 GEN 及更高来源不动）。
+        final boolean wrote = layer.store().mergeGenTile(s) > 0;
         if (wrote) {
             gate.forget(TileKey.of(s.tx(), s.tz()));
             // 事件化：让调度器知道“这块有数据了”，不再依赖每 tick 的全表扫描（M1-B/C1）。
