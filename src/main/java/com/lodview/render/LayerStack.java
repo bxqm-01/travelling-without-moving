@@ -164,6 +164,30 @@ final class LayerStack {
         }
     }
 
+    long arenaUsedBytes() {
+        long sum = 0;
+        for (int i = 0; i < layers.size(); i++) {
+            sum += layers.get(i).arenaUsedBytes();
+        }
+        return sum;
+    }
+
+    long arenaLiveBytes() {
+        long sum = 0;
+        for (int i = 0; i < layers.size(); i++) {
+            sum += layers.get(i).arenaLiveBytes();
+        }
+        return sum;
+    }
+
+    long arenaCapacityBytes() {
+        long sum = 0;
+        for (int i = 0; i < layers.size(); i++) {
+            sum += layers.get(i).arenaCapacityBytes();
+        }
+        return sum;
+    }
+
     /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充/剔除。 */
     String[] hudLines() {
         final String[] out = new String[layers.size()];
@@ -174,7 +198,9 @@ final class LayerStack {
                     + " drop=" + l.dirtyDropped()
                     + " cut=" + l.occludedTiles()
                     + " r=" + l.radiusNow() + " cap=" + l.inkCapTiles() + " cov=" + l.coverPct() + "%"
-                    + " recStat=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict();
+                    + " recStat=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict()
+                    + " arena=" + (l.arenaUsedBytes() >> 20) + "/" + (l.arenaLiveBytes() >> 20)
+                    + "/" + (l.arenaCapacityBytes() >> 20) + "MB";
         }
         return out;
     }

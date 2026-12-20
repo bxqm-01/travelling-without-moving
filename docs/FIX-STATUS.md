@@ -450,3 +450,21 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（INK CHECK 42 项 PASS）；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
 - jar：travelling_without_moving-1.5.58-beta.jar（174642 B，SHA256 13F0CC3DB4868901E5AB10ACD53DBC365F4CA787C478F7C636ABFE8320AE9218），已部署 mods（删 1.5.57）。
 - 待实机（不开光影）：首次进入时 gen queue 的 GENERATING 目标/outer/pending 是否按 L3 实际半径逐级增长而不是一上来 72；站定加载是否更快；mspt/帧率是否明显改善。回退：baseline-1.5.49 或 1.5.55 jar。
+## 1.5.59-beta — 批2：GEN 阀门/排空限时/还票 + 事件半径过滤
+- LodGenQueue：mspt 阀门（MSPT_PAUSE=40）前仍排空 READY；drainReady(level, maxReady) 每 tick ≤1.5ms（DRAIN_BUDGET_NS=1_500_000，慢时只 4 个）；onServerTick 在暂停前也执行 sort/prune/refill；getChunkFuture 抛异常时归还 UNKNOWN 票；日志用 holders= 表示 ServerChunkCache.getLoadedChunksCount()（ChunkHolder 数，非区块内存，旧 loaded= 曾误报泄漏）；SEEN 用 ConcurrentHashMap.newKeySet()。
+- LodSystem：BlockEvent.Break/EntityPlace/NeighborNotify 只在 ClientLevel 时转发（专用服务端不再无谓派发）。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。jar 174884 B SHA256 635FB7777FE0BF1A23B6B5C91D145390C04CA3448F94FCB1F5E9D3E4331C58F8，提交 10cd523，已部署。
+
+## 1.5.60-beta — 批2：RegionSampler region 预检/负缓存 + palette 一次解析
+- RegionSampler：新增 REGION_PRESENT/REGION_MISSING 两级缓存；readChunk 先按 region 文件存在性/负缓存（60s TTL）早退；IO 异常抛 ReadFailure 而非吞成 MISSING；readChunkData 用 SectionView 一次解析 section palette，readSections/stateAt 取代不断重复 blockAt；anyLamp=false 时跳过 7 格铺光循环。
+- 门禁：ALL CHECKS PASS；VertDump/VertDumpL3 不变。jar 176619 B SHA256 5CB9BC24F8302A721110EAB8B39D559668B24C7D6918C7C9361555BF4AF2247F，提交 38deb9f，已部署。
+
+## 1.5.61-beta — 专用服务端跳过 LOD 生成
+- LodGenQueue.onServerTick 开头：!ENABLED || server.isDedicatedServer() || server.getPlayerList().getPlayers().isEmpty() 直接返回；单人（集成服）与客户端逻辑不变。
+- 门禁：ALL CHECKS PASS；VertDump/VertDumpL3 不变。jar 176633 B SHA256 F3DF0DDF62F78BC64188E577F66AD5569F0DF4A76A980F2263FDF1652442AFAA，提交 b5da377，已部署。
+
+## 1.5.62-beta — 批2：LodCompositor 去全尺寸深度副本 + 逐层/总 arena 记账
+- LodCompositor：depthScratch(TextureTarget) 改为 depth-only FBO（depthFbo+depthTex，TextureUtil.generateTextureId/generateTextureId 与 GL_DEPTH_COMPONENT/GL_FLOAT，与主 target 深度格式一致，CHECK_FRAMEBUFFER_COMPLETE）；原 copyDepthFrom 全屏 blit 改为 copyDepthScissored，只在 LodScreenBounds 区域 glBlitFramebuffer(GL_DEPTH_BUFFER_BIT)，并保存/恢复 scissor 状态；保存/恢复 active texture 与绑定纹理，避免状态污染。
+- OuterLayer/LayerStack：新增 arenaUsedBytes/arenaLiveBytes/arenaCapacityBytes 访问器与求和；OuterLayer HUD 每层行尾加 arena=used/live/capMB；LodRuntime [sys] 行加总 arena=used/capMB，10s mem 日志加 arenaAll=used/capMB。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
+- jar：travelling_without_moving-1.5.62-beta.jar（178312 B，SHA256 BBDDE783A37458E66F9AEBDE69C21D2F3F1C8FE78EDCEEBB8300EDB2504D60B6），已部署 mods（删 1.5.61）。待实机：无光影下画面/帧数正常，HUD arena 读数与 [sys] 总 arena 正常，切分辨率/窗口缩放不崩（depth FBO 重建）。回退 1.5.58-beta（无光影稳定候选）。

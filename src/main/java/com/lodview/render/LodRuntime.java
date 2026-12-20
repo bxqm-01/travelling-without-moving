@@ -568,7 +568,9 @@ public final class LodRuntime {
                 + (rt.occDark ? " dark" : ""));
         out.add("[sys] heap=" + ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20)
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
-                + "  " + LodCacheStore.statsLine());
+                + "  arena=" + ((long) rt.backend.usedBytes() + (rt.stack != null ? rt.stack.arenaUsedBytes() : 0)) / 1048576
+                + "/" + ((long) rt.backend.capacityBytes() + (rt.stack != null ? rt.stack.arenaCapacityBytes() : 0)) / 1048576
+                + "MB  " + LodCacheStore.statsLine());
         return out.toArray(new String[0]);
     }
 
@@ -1318,9 +1320,11 @@ public final class LodRuntime {
         // 每 10 秒一行内存归因：站定不动时哪一项在涨，就是它。
         if ((++memTick % 200) == 0) {
             final Runtime r = Runtime.getRuntime();
-            LOG.info("[TWM] mem heap={}/{}MB direct={}MB arena={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
+            LOG.info("[TWM] mem heap={}/{}MB direct={}MB arena={}/{}MB arenaAll={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
                     (r.totalMemory() - r.freeMemory()) >> 20, r.maxMemory() >> 20, directMb(),
                     backend.usedBytes() >> 20, backend.capacityBytes() >> 20,
+                    ((long) backend.usedBytes() + (stack != null ? stack.arenaUsedBytes() : 0)) >> 20,
+                    ((long) backend.capacityBytes() + (stack != null ? stack.arenaCapacityBytes() : 0)) >> 20,
                     backend.copiesCount(), backend.copiesBytes() >> 20,
                     store.stats().tiles(), building.size(), meshResults.size(), DIRTY_TILES.size(),
                     LodCacheStore.loadedSize(),

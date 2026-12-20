@@ -2,6 +2,8 @@ package com.lodview.client;
 
 import com.lodview.LodView;
 import com.lodview.render.LodScreenBounds;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.platform.TextureUtil;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -16,8 +18,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
+import java.nio.IntBuffer;
+
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
 /**
  * B 方案合成器：
@@ -35,7 +41,8 @@ public final class LodCompositor {
     private static final boolean SCISSOR = !Boolean.getBoolean("lodview.noscissor");
 
     private static TextureTarget lodTarget;
-    private static TextureTarget depthScratch;
+    private static int depthFbo = -1;
+    private static int depthTex = -1;
     private static VertexBuffer fullscreen;
     private static boolean passOpen;
     private static boolean drew;
@@ -61,11 +68,9 @@ public final class LodCompositor {
             if (lodTarget != null) {
                 lodTarget.destroyBuffers();
             }
-            if (depthScratch != null) {
-                depthScratch.destroyBuffers();
-            }
+            destroyDepthTarget();
             lodTarget = new TextureTarget(main.width, main.height, true, true);
-            depthScratch = new TextureTarget(main.width, main.height, true, true);
+            createDepthTarget(main.width, main.height);
             w = main.width;
             h = main.height;
         }
@@ -112,7 +117,7 @@ public final class LodCompositor {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
             return;
         }
-        if (!enabled || !drew || lodTarget == null || depthScratch == null || passOpen) {
+        if (!enabled || !drew || lodTarget == null || depthFbo < 0 || depthTex < 0 || passOpen) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -130,8 +135,9 @@ public final class LodCompositor {
             return;
         }
 
-        // 原版深度：拷到 scratch，避免在绑定主 FB 时采样自己的深度附件
-        depthScratch.copyDepthFrom(main);
+        // 原版深度：只拷 LodScreenBounds 这一块到独立 depth-only FBO，
+        // 避免在绑定主 FB 时采样自己的深度附件（也省掉全屏深度带宽）。
+        copyDepthScissored(main, rect, w, h);
         main.bindWrite(true);
 
         Matrix4f identity = new Matrix4f();
@@ -153,7 +159,7 @@ public final class LodCompositor {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         RenderSystem.setShaderTexture(0, lodTarget.getColorTextureId());
         RenderSystem.setShaderTexture(1, lodTarget.getDepthTextureId());
-        RenderSystem.setShaderTexture(2, depthScratch.getDepthTextureId());
+        RenderSystem.setShaderTexture(2, depthTex);
         shader.safeGetUniform("LodNear").set(lodNear);
         shader.safeGetUniform("LodFar").set(lodFar);
         shader.safeGetUniform("VanNear").set(vanNear);
@@ -187,6 +193,74 @@ public final class LodCompositor {
         RenderSystem.enableDepthTest();
         RenderSystem.enableBlend();
         RenderSystem.enableCull();
+    }
+
+    /** 仅深度附件 FBO：不再为 depth scratch 分配一份无用的全尺寸颜色纹理。 */
+    private static void createDepthTarget(int width, int height) {
+        final int prevUnit = GlStateManager._getActiveTexture();
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        final int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        try {
+            depthTex = TextureUtil.generateTextureId();
+            GlStateManager._bindTexture(depthTex);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+            // 与 Minecraft RenderTarget 的主深度纹理格式一致（GL_DEPTH_COMPONENT + GL_FLOAT），
+            // glBlitFramebuffer 要求源/目标深度格式匹配。
+            GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_DEPTH_COMPONENT, width, height, 0,
+                    GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, (IntBuffer) null);
+            depthFbo = GlStateManager.glGenFramebuffers();
+            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, depthFbo);
+            GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                    GL11.GL_TEXTURE_2D, depthTex, 0);
+            GL11.glDrawBuffer(GL11.GL_NONE);
+            GL11.glReadBuffer(GL11.GL_NONE);
+            final int status = GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                destroyDepthTarget();
+                throw new IllegalStateException("TWM depth scratch FBO incomplete: 0x" + Integer.toHexString(status));
+            }
+        } finally {
+            GlStateManager._bindTexture(prevTex);
+            GlStateManager._activeTexture(prevUnit);
+        }
+    }
+
+    private static void destroyDepthTarget() {
+        if (depthFbo >= 0) {
+            GlStateManager._glDeleteFramebuffers(depthFbo);
+            depthFbo = -1;
+        }
+        if (depthTex >= 0) {
+            TextureUtil.releaseTextureId(depthTex);
+            depthTex = -1;
+        }
+    }
+
+    /** 主 FB 深度 → depth scratch，只拷贝 scissor 区域（与合成 pass 同一矩形）。 */
+    private static void copyDepthScissored(RenderTarget main, LodScreenBounds.Rect rect, int dstW, int dstH) {
+        final boolean scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        final int[] prev = new int[4];
+        GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prev);
+        if (SCISSOR) {
+            RenderSystem.enableScissor(rect.x(), rect.y(), rect.w(), rect.h());
+        } else {
+            RenderSystem.disableScissor();
+        }
+        try {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.frameBufferId);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, depthFbo);
+            GlStateManager._glBlitFrameBuffer(0, 0, main.width, main.height, 0, 0, dstW, dstH,
+                    GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+        } finally {
+            if (scissorWas) {
+                RenderSystem.enableScissor(prev[0], prev[1], prev[2], prev[3]);
+            } else {
+                RenderSystem.disableScissor();
+            }
+        }
     }
 
     private static VertexBuffer buildFullscreenTriangle() {

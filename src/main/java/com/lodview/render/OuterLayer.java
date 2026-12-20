@@ -348,6 +348,18 @@ final class OuterLayer {
         return backend.drawnTiles();
     }
 
+    int arenaUsedBytes() {
+        return backend.usedBytes();
+    }
+
+    long arenaLiveBytes() {
+        return backend.liveBytes();
+    }
+
+    int arenaCapacityBytes() {
+        return backend.capacityBytes();
+    }
+
     /** 上一次 draw 里被遮挡剔除掉的 tile 数（与 L2 的 drawCut 同口径，仅诊断）。 */
     int occludedTiles() {
         return backend.occludedTiles();
