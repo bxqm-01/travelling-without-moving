@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,6 +79,11 @@ public final class RegionSampler {
     private static final long MISSING_TTL_NANOS = 60_000_000_000L;
     /** 读盘失败（IOException/NBT 损坏等，可重试）：key → 允许重试的时间戳(ns)。与 MISSING 分开。 */
     private static final Map<Long, Long> READ_FAILED = new ConcurrentHashMap<>();
+    /** 读盘成功过的 region 文件（rx,rz）：避免同一 region 的每个区块都 Files.isRegularFile。 */
+    private static final Set<Long> REGION_PRESENT = ConcurrentHashMap.newKeySet();
+    /** 确认不存在的 region 文件（rx,rz）→ 过期时间(ns)：文件可能之后才被存盘创建。 */
+    private static final Map<Long, Long> REGION_MISSING = new ConcurrentHashMap<>();
+    private static final long REGION_MISSING_TTL_NANOS = 60_000_000_000L;
     private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
@@ -86,6 +92,8 @@ public final class RegionSampler {
         PENDING.clear();
         MISSING.clear();
         READ_FAILED.clear();
+        REGION_PRESENT.clear();
+        REGION_MISSING.clear();
         // 关键：tried/regionDir 必须一起清。否则单机 A→B 换存档后 init 直接 return，
         // regionDir 仍指 A，会以 REGION 级读到旧世界的 mca 并压过 GEN。
         tried = false;
@@ -124,6 +132,7 @@ public final class RegionSampler {
         final long now = System.nanoTime();
         MISSING.entrySet().removeIf(e -> e.getValue() <= now);
         READ_FAILED.entrySet().removeIf(e -> e.getValue() <= now);
+        REGION_MISSING.entrySet().removeIf(e -> e.getValue() <= now);
     }
 
     static int cacheSize() {
@@ -180,6 +189,9 @@ public final class RegionSampler {
                 CACHE.clear();
                 PENDING.clear();
                 MISSING.clear();
+                READ_FAILED.clear();
+                REGION_PRESENT.clear();
+                REGION_MISSING.clear();
                 GENERATION.incrementAndGet();
                 worldKey = key;
             }
@@ -417,6 +429,8 @@ public final class RegionSampler {
             int perLong = 64 / 9;
             long[] out = new long[256];
             int[] lamps = new int[256];
+            boolean anyLamp = false;
+            HashMap<Integer, SectionView> sections = readSections(tag);
             for (int i = 0; i < 256; i++) {
                 int lx = i & 15;
                 int lz = i >> 4;
@@ -424,11 +438,11 @@ public final class RegionSampler {
                 int yMotion = motion.length > 0 ? minY + heightAt(motion, i, perLong) - 1 : minY;
                 int yWorld = hm.length > 0 ? minY + heightAt(hm, i, perLong) - 1 : yMotion;
                 int stateY = yMotion;
-                BlockState topState = blockAt(tag, lx, yWorld, lz);
+                BlockState topState = stateAt(sections, lx, yWorld, lz);
                 if (topState != null && topState.is(net.minecraft.world.level.block.Blocks.SNOW)) {
                     stateY = yWorld;
                 }
-                BlockState state = blockAt(tag, lx, stateY, lz);
+                BlockState state = stateAt(sections, lx, stateY, lz);
                 if (state == null) {
                     out[i] = 0L;
                     continue;
@@ -437,6 +451,9 @@ public final class RegionSampler {
                 // 但夜里远处的灯光是玩家定位的重要线索，L3 会按这个标记自己铺一圈光
                 int emission = state.getLightEmission();
                 lamps[i] = emission;
+                if (emission > 0) {
+                    anyLamp = true;
+                }
                 boolean water = state.getFluidState().is(Fluids.WATER);
                 int depth = 1;
                 int relOut = stateY + 1 - minY;
@@ -460,6 +477,9 @@ public final class RegionSampler {
             }
             // 光源铺光：region 里没有光照引擎的结果，岩浆/萤石在夜里完全看不见。
             // 按本区块内的光源列做一次半径 7 的衰减（每格 -2 级），写进列的光照字节。
+            if (!anyLamp) {
+                return out;
+            }
             final int glow = 7;
             for (int i = 0; i < 256; i++) {
                 final int lx = i & 15;
@@ -494,6 +514,8 @@ public final class RegionSampler {
                 }
             }
             return out;
+        } catch (ReadFailure rf) {
+            throw rf;
         } catch (Throwable ignored) {
             // 区分“文件不存在（MISSING）”与“读盘/解码失败（可退避重试）”。
             throw new ReadFailure();
@@ -508,10 +530,23 @@ public final class RegionSampler {
     }
 
     private static CompoundTag readChunk(Path dir, int cx, int cz) {
-        try {
-            Path file = dir.resolve("r." + (cx >> 5) + "." + (cz >> 5) + ".mca");
-            if (!Files.isRegularFile(file)) {
+        final long rkey = ((long) (cx >> 5) << 32) ^ ((cz >> 5) & 0xFFFFFFFFL);
+        final long now = System.nanoTime();
+        final Long missingUntil = REGION_MISSING.get(rkey);
+        if (missingUntil != null) {
+            if (missingUntil > now) {
                 return null;
+            }
+            REGION_MISSING.remove(rkey);
+        }
+        final Path file = dir.resolve("r." + (cx >> 5) + "." + (cz >> 5) + ".mca");
+        try {
+            if (!REGION_PRESENT.contains(rkey)) {
+                if (!Files.isRegularFile(file)) {
+                    REGION_MISSING.put(rkey, now + REGION_MISSING_TTL_NANOS);
+                    return null;
+                }
+                REGION_PRESENT.add(rkey);
             }
             int index = (cx & 31) + (cz & 31) * 32;
             try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
@@ -528,14 +563,22 @@ public final class RegionSampler {
                 int length = raf.readInt();
                 int compression = raf.readUnsignedByte();
                 if (length <= 1 || length > (1 << 24)) {
-                    return null;
+                    throw new ReadFailure();
                 }
                 byte[] data = new byte[length - 1];
                 raf.readFully(data);
-                return readTag(data, compression);
+                CompoundTag tag = readTag(data, compression);
+                if (tag == null) {
+                    throw new ReadFailure();
+                }
+                return tag;
             }
+        } catch (ReadFailure rf) {
+            REGION_PRESENT.remove(rkey);
+            throw rf;
         } catch (Throwable ignored) {
-            return null;
+            REGION_PRESENT.remove(rkey);
+            throw new ReadFailure();
         }
     }
 
@@ -560,41 +603,55 @@ public final class RegionSampler {
         return (int) ((hm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
     }
 
-    private static BlockState blockAt(CompoundTag tag, int lx, int y, int lz) {
-        int sy = Math.floorDiv(y, 16);
-        ListTag sections = tag.getList("sections", 10);
-        for (int i = 0; i < sections.size(); i++) {
-            CompoundTag section = sections.getCompound(i);
-            if (section.getInt("Y") != sy) {
-                continue;
-            }
+    /** 一个 section 的解码数据：palette 只解析一次，256 列地表格子查询不再重复扫 NBT/注册表。 */
+    private record SectionView(long[] data, int bits, int perLong, int size, BlockState[] palette) {}
+
+    private static HashMap<Integer, SectionView> readSections(CompoundTag tag) {
+        ListTag list = tag.getList("sections", 10);
+        HashMap<Integer, SectionView> out = new HashMap<>(list.size() * 2);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag section = list.getCompound(i);
+            int sy = section.getInt("Y");
             CompoundTag bs = section.getCompound("block_states");
             ListTag palette = bs.getList("palette", 10);
-            if (palette.isEmpty()) {
-                return null;
+            int size = palette.size();
+            if (size == 0) {
+                continue;
+            }
+            BlockState[] states = new BlockState[size];
+            for (int j = 0; j < size; j++) {
+                String name = palette.getCompound(j).getString("Name");
+                ResourceLocation id = ResourceLocation.tryParse(name);
+                if (id == null) {
+                    states[j] = null;
+                    continue;
+                }
+                Block block = BuiltInRegistries.BLOCK.get(id);
+                states[j] = block == null ? null : block.defaultBlockState();
             }
             long[] data = bs.getLongArray("data");
-            int ly = Math.floorMod(y, 16);
-            int idx = (ly * 16 + lz) * 16 + lx;
-            int size = palette.size();
             int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(size - 1));
             int perLong = 64 / bits;
-            int pi = 0;
-            if (data.length > 0) {
-                long word = data[idx / perLong];
-                pi = (int) ((word >> ((idx % perLong) * bits)) & ((1L << bits) - 1L));
-            }
-            if (pi < 0 || pi >= size) {
-                pi = 0;
-            }
-            String name = palette.getCompound(pi).getString("Name");
-            ResourceLocation id = ResourceLocation.tryParse(name);
-            if (id == null) {
-                return null;
-            }
-            Block block = BuiltInRegistries.BLOCK.get(id);
-            return block == null ? null : block.defaultBlockState();
+            out.put(sy, new SectionView(data, bits, perLong, size, states));
         }
-        return null;
+        return out;
+    }
+
+    private static BlockState stateAt(HashMap<Integer, SectionView> sections, int lx, int y, int lz) {
+        SectionView sec = sections.get(Math.floorDiv(y, 16));
+        if (sec == null) {
+            return null;
+        }
+        int ly = Math.floorMod(y, 16);
+        int idx = (ly * 16 + lz) * 16 + lx;
+        int pi = 0;
+        if (sec.data().length > 0) {
+            long word = sec.data()[idx / sec.perLong()];
+            pi = (int) ((word >> ((idx % sec.perLong()) * sec.bits())) & ((1L << sec.bits()) - 1L));
+        }
+        if (pi < 0 || pi >= sec.size()) {
+            pi = 0;
+        }
+        return sec.palette()[pi];
     }
 }
