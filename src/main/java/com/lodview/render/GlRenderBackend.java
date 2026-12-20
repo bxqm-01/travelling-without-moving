@@ -19,6 +19,7 @@ import com.lodview.core.RenderBackend;
 import com.lodview.core.TileKey;
 import com.lodview.store.MapLodStore;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Minecraft;
@@ -97,6 +98,15 @@ public final class GlRenderBackend implements RenderBackend {
     private IntBuffer firstBuf;
     private IntBuffer countBuf;
     private boolean multiDrawErrorLogged;
+    /** 复用 projection×view，避免每层每帧 new 一个 Matrix4f。 */
+    private final Matrix4f vpScratch = new Matrix4f();
+    /** 按 ShaderInstance 身份缓存 uniform 对象，避免每帧按名字查找 5 次。 */
+    private ShaderInstance uniformShader;
+    private Uniform depthAUniform;
+    private Uniform depthBUniform;
+    private Uniform fogColorUniform;
+    private Uniform fogHUniform;
+    private Uniform fogFarUniform;
 
     // ------------------------------------------------------------------ 上传
 
@@ -299,7 +309,7 @@ public final class GlRenderBackend implements RenderBackend {
         final Matrix4f view = frustum.view();
         final Matrix4f proj = frustum.projection();
         // V3a：本帧的 projection×view，给合成 pass 的 scissor 包围盒用（每层算一次）。
-        final Matrix4f vp = new Matrix4f(proj).mul(view);
+        final Matrix4f vp = vpScratch.set(proj).mul(view);
         final float camX = (float) frustum.camX();
         final float camY = (float) frustum.camY();
         final float camZ = (float) frustum.camZ();
@@ -317,22 +327,30 @@ public final class GlRenderBackend implements RenderBackend {
             // RenderSystem.getShaderTexture(i)（lightmap 在 unit 2）。只手动设 ModelViewMat/ProjMat
             // 会让 Sampler2 停在默认 0，光照查错纹理 ⇒ 整片远景发黑（1.2.41–43 的黑屏根因）。
             shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, view, proj, mc.getWindow());
-            if (shader.getUniform("DepthA") != null) {
-                shader.getUniform("DepthA").set(depthA);
+            if (uniformShader != shader) {
+                uniformShader = shader;
+                depthAUniform = shader.getUniform("DepthA");
+                depthBUniform = shader.getUniform("DepthB");
+                fogColorUniform = shader.getUniform("TmxFogColor");
+                fogHUniform = shader.getUniform("TmxFogH");
+                fogFarUniform = shader.getUniform("TmxFogFar");
             }
-            if (shader.getUniform("DepthB") != null) {
-                shader.getUniform("DepthB").set(depthB);
+            if (depthAUniform != null) {
+                depthAUniform.set(depthA);
+            }
+            if (depthBUniform != null) {
+                depthBUniform.set(depthB);
             }
             // 阶段 C：雾色取原版当前帧的 shader fog color（昼夜/天气/群系自动同步）。
-            if (shader.getUniform("TmxFogColor") != null) {
+            if (fogColorUniform != null) {
                 final float[] fc = RenderSystem.getShaderFogColor();
-                shader.getUniform("TmxFogColor").set(fc[0], fc[1], fc[2], 1.0f);
+                fogColorUniform.set(fc[0], fc[1], fc[2], 1.0f);
             }
-            if (shader.getUniform("TmxFogH") != null) {
-                shader.getUniform("TmxFogH").set(fogFar > 1.0f ? FogCurve.H : 1.0e30f);
+            if (fogHUniform != null) {
+                fogHUniform.set(fogFar > 1.0f ? FogCurve.H : 1.0e30f);
             }
-            if (shader.getUniform("TmxFogFar") != null) {
-                shader.getUniform("TmxFogFar").set(fogFar > 1.0f ? fogFar : 0.0f);
+            if (fogFarUniform != null) {
+                fogFarUniform.set(fogFar > 1.0f ? fogFar : 0.0f);
             }
             shader.apply();
 

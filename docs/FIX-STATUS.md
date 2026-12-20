@@ -518,3 +518,7 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 修复缓存目录创建失败时的每 tick 重入与日志风暴：ensureWorld 用 ttemptedWorld 记录已尝试的 worldKey，世界不变不再重试；eset() 清 ttemptedWorld。
 - 清理 RegionSampler.sample 里遗留的 8 次 DBG 日志与字段（无行为变化）。
 - 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180579 B sha256 8ADABF58B82487EF8EE22624302263E7F847762F97F8C22723F67A9A4DAD99FB；已部署 1.5.72。
+## 1.5.73-beta（2026-12-20）
+- 渲染固定开销微优化（GlRenderBackend.draw）：按 ShaderInstance 身份缓存 5 个 uniform 对象（DepthA/DepthB/TmxFogColor/TmxFogH/TmxFogFar），不再每层每帧 getUniform(name) 按名查找；复用 pScratch 矩阵代替每层每帧 
+ew Matrix4f(proj).mul(view)。行为/画面不变。
+- 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180780 B sha256 D97090869A5C2FFC365FA7589A4E375C8085F94F89225E0EE7B18DF4158DEA34；已部署 1.5.73。
