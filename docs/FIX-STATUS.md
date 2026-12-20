@@ -483,3 +483,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - RegionSampler：新增 region 头占用位图缓存（每 region 一次读 4KB 头，1024 位，LRU 最多 64 个，TTL 2s / 文件长度变化即重读）。缺失区块不再每个都 seek+读 4 字节头；region 存在但大量未生成区块的探索边缘读盘成本显著下降。
 - 缓存随 reset/init 换世界清空；读写异常时丢弃对应 region 缓冲与句柄。
 - build.ps1 -Check 全过；VertDump/VertDumpL3 门禁未变；jar len=180553 sha256=A2B4EEF25EC1EFF5FBA4C6E6D2145DD8970B728A43B929848803B7B0B464BCE3。
+
+## 1.5.66-beta（2026-12-20）
+- 配置收口：所有隐藏开关的系统属性读取集中到 core/SwitchTable（新增 typed 访问器 l3Enabled/l4Enabled/l5Enabled/l6Enabled/l7Enabled/multiDraw/scissor/reconcileAct/ink/fog 与 isOn）；LayerPlan、FogCurve、InkPolicy、LodCompositor、GlRenderBackend、LodRuntime 改为调用 SwitchTable，行为不变。
+- SwitchCheck 更新为校验开关表声明全部 key 且相关类不再直接 Boolean.getBoolean（checks=9→30）。
+- build.ps1 -Check 全过；VertDump/VertDumpL3 门禁未变；jar len=180578 sha256=323A4D45F15A65C8E702638DE632B698577F0FC3FFDB39646F6B5D0C634D6148。

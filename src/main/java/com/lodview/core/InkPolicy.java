@@ -30,7 +30,7 @@ public final class InkPolicy {
 
     /** 默认开启；{@code -Dlodview.inkoff=true} 回退到 1.5.49 的固定半径行为。 */
     public static boolean enabled() {
-        return !Boolean.getBoolean(SwitchTable.INK_OFF);
+        return SwitchTable.ink();
     }
 
     /** L2 的起步环（tile 数）：视距越大，原版挖空的内圈越大，起步环也相应变大。 */

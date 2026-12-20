@@ -87,7 +87,7 @@ public final class LodRuntime {
      * 同时把逐 tick 扫描预算从 512 降到 64 当双保险。开关只读系统属性，
      * 关着时行为与 1.5.10 完全一致，方便 A/B。
      */
-    private static final boolean RECONCILE_ACT = Boolean.getBoolean("lodview.reconcile");
+    private static final boolean RECONCILE_ACT = com.lodview.core.SwitchTable.reconcileAct();
 
     /** 把所有“隐藏开关”在一处打印出来：它们只可能来自 JVM 参数，出问题时至少要能在日志里看到。 */
     private static void logSwitches() {
@@ -97,7 +97,7 @@ public final class LodRuntime {
                 sb.append(' ');
             }
             sb.append(p.startsWith("lodview.") ? p.substring("lodview.".length()) : p)
-                    .append('=').append(Boolean.getBoolean(p));
+                    .append('=').append(com.lodview.core.SwitchTable.isOn(p));
         }
         LOG.info("[TWM] switches: {}", sb);
     }

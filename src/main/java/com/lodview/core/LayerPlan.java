@@ -69,7 +69,7 @@ public final class LayerPlan {
 
     /** L3 默认开；{@code -Dlodview.l3off=true} 可关（排障用）。 */
     public static boolean l3Enabled() {
-        return !Boolean.getBoolean("lodview.l3off");
+        return SwitchTable.l3Enabled();
     }
 
     /**
@@ -79,19 +79,19 @@ public final class LayerPlan {
      * GEN 本来就没有数据），未探索区留空属预期；不抬生成半径。{@code -Dlodview.l4off=true} 排障时关。
      */
     public static boolean l4Enabled() {
-        return !Boolean.getBoolean("lodview.l4off");
+        return SwitchTable.l4Enabled();
     }
 
     public static boolean l5Enabled() {
-        return !Boolean.getBoolean("lodview.l5off");
+        return SwitchTable.l5Enabled();
     }
 
     public static boolean l6Enabled() {
-        return Boolean.getBoolean("lodview.l6");
+        return SwitchTable.l6Enabled();
     }
 
     public static boolean l7Enabled() {
-        return Boolean.getBoolean("lodview.l7");
+        return SwitchTable.l7Enabled();
     }
 
     /**

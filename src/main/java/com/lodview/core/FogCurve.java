@@ -20,7 +20,7 @@ public final class FogCurve {
     }
 
     public static boolean enabled() {
-        return !Boolean.getBoolean(SwitchTable.FOG_OFF);
+        return SwitchTable.fog();
     }
 
     /** 大气透过率 T(d) ∈ (0,1]；d=0 时为 1。 */

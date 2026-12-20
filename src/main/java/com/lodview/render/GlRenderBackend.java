@@ -93,7 +93,7 @@ public final class GlRenderBackend implements RenderBackend {
     private int skippedTiles;
     private boolean warnedThread;
     /** V1 合批开关：-Dlodview.nomultidraw=true 可退回逐 tile glDrawArrays（A/B 对照）。 */
-    public static volatile boolean MULTI_DRAW = !Boolean.getBoolean("lodview.nomultidraw");
+    public static volatile boolean MULTI_DRAW = com.lodview.core.SwitchTable.multiDraw();
     private IntBuffer firstBuf;
     private IntBuffer countBuf;
     private boolean multiDrawErrorLogged;

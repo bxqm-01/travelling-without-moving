@@ -26,4 +26,49 @@ public final class SwitchTable {
 
     private SwitchTable() {
     }
+
+    /** 唯一读取入口：所有隐藏开关都由这里读系统属性。 */
+    public static boolean isOn(String key) {
+        return Boolean.getBoolean(key);
+    }
+
+    public static boolean l3Enabled() {
+        return !isOn(L3_OFF);
+    }
+
+    public static boolean l4Enabled() {
+        return !isOn(L4_OFF);
+    }
+
+    public static boolean l5Enabled() {
+        return !isOn(L5_OFF);
+    }
+
+    public static boolean l6Enabled() {
+        return isOn(L6_ON);
+    }
+
+    public static boolean l7Enabled() {
+        return isOn(L7_ON);
+    }
+
+    public static boolean multiDraw() {
+        return !isOn(NO_MULTIDRAW);
+    }
+
+    public static boolean scissor() {
+        return !isOn(NO_SCISSOR);
+    }
+
+    public static boolean reconcileAct() {
+        return isOn(RECONCILE);
+    }
+
+    public static boolean ink() {
+        return !isOn(INK_OFF);
+    }
+
+    public static boolean fog() {
+        return !isOn(FOG_OFF);
+    }
 }

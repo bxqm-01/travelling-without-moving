@@ -38,7 +38,7 @@ public final class LodCompositor {
     /** 关掉就回到旧路径：LOD 直接画主 framebuffer（深度会压盖地形，仅用于回退）。 */
     public static boolean enabled = true;
     /** V3a 回退开关：关闭后合成 pass 仍整屏跑（等价 1.5.44）。 */
-    private static final boolean SCISSOR = !Boolean.getBoolean("lodview.noscissor");
+    private static final boolean SCISSOR = com.lodview.core.SwitchTable.scissor();
 
     private static TextureTarget lodTarget;
     private static int depthFbo = -1;
