@@ -644,11 +644,6 @@ final class OuterLayer {
     private boolean buildOne(int tx, int tz) {
         final long key = com.lodview.core.TileKey.of(tx, tz);
         final int version = layer.store().version(tx, tz);
-        if (layer.store().columnsWithData(tx, tz) < TileSnapshot.SIZE * TileSnapshot.SIZE) {
-            // 外层按需读盘（TRIED 每 tile 每世界只发一次请求）：
-            // region-only 区域常有部分 tile 缺区块，缓存到货后 applyCache 会 mergeGenTile 补齐并重建。
-            com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
-        }
         if (version < 0) {
             scanNoVer++;
             // 没有数据：先问磁盘缓存（每 tile 每世界只问一次，TRIED 里记着）。
@@ -658,6 +653,12 @@ final class OuterLayer {
         if (!gate.stale(key, version)) {
             scanBuilt++;
             return false;
+        }
+        if (layer.store().columnsWithData(tx, tz) < TileSnapshot.SIZE * TileSnapshot.SIZE) {
+            // 外层按需读盘（TRIED 每 tile 每世界只发一次请求）：
+            // region-only 区域常有部分 tile 缺区块，缓存到货后 applyCache 会 mergeGenTile 补齐并重建。
+            // 只在需要重建的 tile 上查，稳定已建 tile 不付出每 tick 的列计数锁开销。
+            com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
         }
         scanCand++;
         if (!building.add(key)) {

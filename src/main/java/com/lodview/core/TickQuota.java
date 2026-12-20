@@ -27,6 +27,10 @@ public final class TickQuota {
     /** 定期复检周期（tick）：每次最多复检 {@value #REFRESH_PER_CALL} 个 tile，且每次复检计 1 个 fill 配额。 */
     public static final int REFRESH_PERIOD = 10;
     public static final int REFRESH_PER_CALL = 1;
+    /** 每 tick 从磁盘缓存队列取回的 tile 上限（批量 merge 已降本，适当提速）。 */
+    public static final int CACHE_DRAIN = 16;
+    /** 每 tick 预热的缓存请求上限。 */
+    public static final int CACHE_PREHEAT = 24;
 
     private TickQuota() {
     }

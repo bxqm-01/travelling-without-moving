@@ -1868,7 +1868,7 @@ public final class LodRuntime {
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads(int ctx, int ctz, int radius, int inner, int px, int pz) {
-        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(8)) {
+        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(com.lodview.core.TickQuota.CACHE_DRAIN)) {
             if (e.epoch() != LodCacheStore.epoch()) {
                 continue; // 换世界后旧 IO 的迟到结果
             }
@@ -1900,7 +1900,7 @@ public final class LodRuntime {
         if (epoch == 0) {
             return;
         }
-        // 背压：读回是 4/tick，预取是 12/tick，不设上限时 LOADED 净增 8/tick（单世界~22MB）。
+        // 背压：读回 16/tick、预取 24/tick；不设上限时 LOADED 净增 8/tick（单世界~22MB）。
         if (LodCacheStore.loadedSize() >= 512) {
             return;
         }
@@ -1921,7 +1921,7 @@ public final class LodRuntime {
             preheat = new RingWalker(demand);
         }
         final int[] p = new int[2];
-        int budget = 24;
+        int budget = com.lodview.core.TickQuota.CACHE_PREHEAT;
         while (budget > 0 && preheat.next(p)) {
             final int tx = ctx + p[0];
             final int tz = ctz + p[1];

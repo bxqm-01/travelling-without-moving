@@ -509,3 +509,7 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 外层构建提速：TickQuota.OUTER_BUILD=2；LodRuntime.tick 的 build 总桶 = spec.budget(REBUILD_SUBMIT_BUDGET)+outerCount，uildReserve=outerCount*2（L2 份额仍 8-outerCount）；OuterLayer 扫描每层每 tick 最多提交 2 个构建。
 - 外层缓存补齐：OuterLayer.buildOne 对 columnsWithData < 1024 的 tile 也调用 LodCacheStore.requestLoad（TRIED 去重；部分填充 tile 可由磁盘缓存 mergeGenTile 补齐并重建）。
 - 门禁：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180539 B sha256 900F5A831D64FF91AF09CFFAFF80D8C9AEDB9389A4159BFFD1368B86C88148B1；已部署 1.5.70。
+## 1.5.71-beta（2026-12-20）
+- 缓存回流提速：TickQuota.CACHE_DRAIN=16（原 drainLoaded(8)）、CACHE_PREHEAT=24 集中常量；LodRuntime.applyCacheLoads 每 tick 最多合并 16 个缓存 tile。
+- 外层扫描减负：OuterLayer.buildOne 的部分填充缓存请求移到 gate.stale 判定之后，稳定已建 tile 不再每 tick 做 columnsWithData 计数锁开销（仅 version<0 或需要重建的 tile 才请求缓存）。
+- 门禁：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180569 B sha256 9C336A83C30240AE42AFA53630D9ECCE38AD899E98F1978B7D746ABF094B5197；已部署 1.5.71。
