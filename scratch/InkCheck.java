@@ -68,13 +68,13 @@ public final class InkCheck {
         eq("l4-1min", 10, InkPolicy.l4CapTiles(1200, 16, true, true));
         eq("l4-cap", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));
 
-        // GEN 半径：需求最外沿 + advance，clamp [8,72]
-        eq("gen-cold", 30, InkPolicy.genChunks(12, 0, InkPolicy.GEN_ADVANCE_CHUNKS));
-        eq("gen-l2full", 52, InkPolicy.genChunks(23, 0, InkPolicy.GEN_ADVANCE_CHUNKS));
-        eq("gen-l3-12", 56, InkPolicy.genChunks(23, 12, InkPolicy.GEN_ADVANCE_CHUNKS));
-        eq("gen-l3-16", 72, InkPolicy.genChunks(23, 16, InkPolicy.GEN_ADVANCE_CHUNKS));
-        eq("gen-min", 8, InkPolicy.genChunks(0, 0, 0));
-        eq("gen-clamp", 72, InkPolicy.genChunks(40, 20, 8));
+        // GEN 半径：按实际活跃半径（L2/L3 tile 宽换算），无额外提前量，clamp [8,72]
+        eq("gen-cold", 26, InkPolicy.genChunks(12, 0));
+        eq("gen-l2full", 48, InkPolicy.genChunks(23, 0));
+        eq("gen-l3-12", 52, InkPolicy.genChunks(23, 12));
+        eq("gen-l3-16", 68, InkPolicy.genChunks(23, 16));
+        eq("gen-min", 8, InkPolicy.genChunks(0, 0));
+        eq("gen-clamp", 72, InkPolicy.genChunks(40, 20));
 
         // 锚点：走出 4 tile 或单 tick 跳 >32 tile 才重置
         ok("anchor-same", !InkPolicy.anchorBroke(10, 10, 10, 10, 10, 10));

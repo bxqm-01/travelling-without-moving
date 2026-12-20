@@ -19,7 +19,6 @@ public final class InkPolicy {
     public static final int L4_MAX_TILES = 16;
     public static final int GEN_MIN_CHUNKS = 8;
     public static final int GEN_MAX_CHUNKS = 72;
-    public static final int GEN_ADVANCE_CHUNKS = 4;
     public static final int ANCHOR_RADIUS_TILES = 4;
     public static final int TELEPORT_JUMP_TILES = 32;
 
@@ -86,12 +85,18 @@ public final class InkPolicy {
         return Math.min(L4_MAX_TILES, Math.max(8, cap));
     }
 
-    /** GEN 半径（区块）：当前需求最外沿 tile 的覆盖 + 4 区块提前量，clamp [8,72]。 */
-    public static int genChunks(int l2DemandTiles, int l3CapTiles, int advanceChunks) {
+    /**
+     * GEN 半径（区块）：按当前<b>实际活跃</b>的 L2/L3 半径算（不是 cap 上限，也不再加提前量），
+     * 让队列只补当前真正在画的环带；L3 未激活（{@code l3ActiveTiles<=0}）时只算 L2。
+     *
+     * <p>公式里的 {@code +1} 是“tile 自身的宽度”那一块（玩家在 tile 内的位置不同，最外 tile
+     * 会跨到下一区块），不是额外提前量：L2 tile=32 格=2 区块、L3 tile=64 格=4 区块。
+     */
+    public static int genChunks(int l2DemandTiles, int l3ActiveTiles) {
         final int l2 = (Math.max(0, l2DemandTiles) + 1) * 2;
-        final int l3 = l3CapTiles <= 0 ? 0 : (l3CapTiles + 1) * 4;
+        final int l3 = l3ActiveTiles <= 0 ? 0 : (l3ActiveTiles + 1) * 4;
         final int edge = Math.max(l2, l3);
-        return Math.max(GEN_MIN_CHUNKS, Math.min(GEN_MAX_CHUNKS, edge + Math.max(0, advanceChunks)));
+        return Math.max(GEN_MIN_CHUNKS, Math.min(GEN_MAX_CHUNKS, edge));
     }
 
     /**

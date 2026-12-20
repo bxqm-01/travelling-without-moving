@@ -60,6 +60,16 @@ final class LayerStack {
         return true;
     }
 
+    /** 某层当前实际活跃的 GEN 需求半径（tile）；层不存在/未激活时返回 0。 */
+    int layerGenDemandTiles(int index) {
+        for (int i = 0; i < layers.size(); i++) {
+            if (layers.get(i).index() == index) {
+                return layers.get(i).genDemandTiles();
+            }
+        }
+        return 0;
+    }
+
     void tick(net.minecraft.client.Minecraft mc, com.lodview.core.WorkBudget budget) {
         for (int i = 0; i < layers.size(); i++) {
             layers.get(i).tick(mc, budget);

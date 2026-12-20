@@ -174,6 +174,7 @@ public final class LodGenQueue {
         }
         ServerChunkCache cache = level.getChunkSource();
         int issued = 0;
+        int staleDrops = 0;
         while (issued < 8 && (!PENDING.isEmpty() || !OUTER.isEmpty()) && INFLIGHT.get() < MAX_INFLIGHT) {
             if (now - lastRequest < MIN_INTERVAL_MS) {
                 break;
@@ -185,6 +186,18 @@ public final class LodGenQueue {
             // 三发里留一发给外环：内环再多也不会把 L3 饿死。
             final boolean takeOuter = !OUTER.isEmpty() && (issued % 3 == 2 || PENDING.isEmpty());
             ChunkPos pos = takeOuter ? OUTER.remove(0) : PENDING.remove(0);
+            final long key = ChunkPos.asLong(pos.x, pos.z);
+            final int cheb = Math.max(Math.abs(pos.x - center.x), Math.abs(pos.z - center.z));
+            if (cheb > RADIUS_CHUNKS || cheb < skipChunks()) {
+                // 生成半径收缩/视距变大后，旧队列里可能还留着不再需要（或落进原版视距）的区块：
+                // 丢掉并清 SEEN/STEP，否则仍会被逐个生成（纯浪费），或占着 SEEN 导致以后再接近时排不进来。
+                SEEN.remove(key);
+                STEP.remove(key);
+                if (++staleDrops >= 64) {
+                    break;
+                }
+                continue;
+            }
             LevelChunk live = cache.getChunkNow(pos.x, pos.z);
             if (live != null && !(live instanceof net.minecraft.world.level.chunk.EmptyLevelChunk)) {
                 // 真正已加载的区块：直接抽数据，不重复生成

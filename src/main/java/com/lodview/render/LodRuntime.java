@@ -386,7 +386,7 @@ public final class LodRuntime {
             final int rd0 = Math.max(2, mc.options.getEffectiveRenderDistance());
             final int base = InkPolicy.l2BaseRing(Math.max(1, rd0 / 2));
             inkL2DemandTiles = base;
-            inkGenChunks = InkPolicy.genChunks(base, 0, InkPolicy.GEN_ADVANCE_CHUNKS);
+            inkGenChunks = InkPolicy.genChunks(base, 0);
             inkGenApplied = inkGenChunks;
             com.lodview.client.LodGenQueue.setGenRadius(inkGenChunks);
         } else {
@@ -1074,7 +1074,9 @@ public final class LodRuntime {
             if (stack != null && !stack.isEmpty()) {
                 stack.setInk(true, inkL3Cap, inkL4Cap, l4Full);
             }
-            inkGenChunks = InkPolicy.genChunks(inkL2DemandTiles, inkL3Cap, InkPolicy.GEN_ADVANCE_CHUNKS);
+            // GEN 只按当前真正活跃的环带补（L3 用实际 radius，不用 cap 上限）；L4+ 是 region-only。
+            final int l3Active = stack != null ? stack.layerGenDemandTiles(3) : 0;
+            inkGenChunks = InkPolicy.genChunks(inkL2DemandTiles, l3Active);
             if (inkGenChunks != inkGenApplied) {
                 LodGenQueue.setGenRadius(inkGenChunks);
                 inkGenApplied = inkGenChunks;

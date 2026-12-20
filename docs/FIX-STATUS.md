@@ -442,3 +442,11 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 正确性：McColumnSupplier 新增 allowGen（of(mc,false) 供 cell>=4 外层，L4+ 真正 region-only 不再回退 GEN）；OuterLayer.isFull 区分 ink 模式；L5+ 由 l4Full 门控（同一次 setInk 传入）；未启用 L4 时 L5 不亮。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…、VertDumpL3 17382/adac36a6… 不变。
 - jar：travelling_without_moving-1.5.55-beta.jar（174427 B，SHA256 DFB6F80103096F4548B0CB83A14DC80B4F9BF61B0E9FF46F3F771279D7AFFD8D），已部署 mods（删 1.5.54）。待实机：墨水驻留仍生效、加载/补块更快、L5 仅 L4 解锁后出现、外远层不再走 GEN。
+## 1.5.58-beta — GEN 预生成按实际活跃半径收敛（从 1.5.55 分支出 release/1.5.58，不碰光影代码）
+- 根因：1.5.55 的 InkPolicy.genChunks 用 L3 cap（1 分钟就到 16）+4 区块余量，rd32 下启动即生成 32..72 区块（约 1.7 万块），而 L3 实际半径要 95% 覆盖率+600 tick 才从 12 涨到 16；L4+ region-only 不消费 GEN。用户 1.5.56 后日志（含未开光影时）显示 gen 持续 done 11214+ / outer 2000–3500、mspt 8–24，卡顿与这批预生成时间重合。
+- InkPolicy.genChunks(l2DemandTiles, l3ActiveTiles)：去掉 GEN_ADVANCE_CHUNKS；GEN 半径 = max((L2 需求+1)*2, (L3 实际活跃半径+1)*4)，clamp 8..72（冷启动 26、L2 满 48、L3 12→52、L3 16→68）。
+- OuterLayer.genDemandTiles()：ink 下 return demandRadius()>=skipTiles ? demandRadius() : 0（实际 tile 半径，不是 cap）；LayerStack.layerGenDemandTiles(index)；LodRuntime 构造器 genChunks(base,0)，tick 里 stack.setInk 之后取 L3 实际需求半径计算 genChunks 并仅在变化时 setGenRadius；InkCheck 期望同步（gen-cold 26、gen-l2full 48、gen-l3-12 52、gen-l3-16 68、gen-min 8、gen-clamp 72）。
+- LodGenQueue 出队过滤：弹出 pos 后若 cheb > RADIUS_CHUNKS 或 cheb < skipChunks()，丢弃并 SEEN/STEP remove，每 tick 最多丢 64 条，避免半径收缩/视距变大后旧队列继续白生成或占 SEEN。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（INK CHECK 42 项 PASS）；VertDump 17346/ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7、VertDumpL3 17382/adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0 不变。
+- jar：travelling_without_moving-1.5.58-beta.jar（174642 B，SHA256 13F0CC3DB4868901E5AB10ACD53DBC365F4CA787C478F7C636ABFE8320AE9218），已部署 mods（删 1.5.57）。
+- 待实机（不开光影）：首次进入时 gen queue 的 GENERATING 目标/outer/pending 是否按 L3 实际半径逐级增长而不是一上来 72；站定加载是否更快；mspt/帧率是否明显改善。回退：baseline-1.5.49 或 1.5.55 jar。

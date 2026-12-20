@@ -237,6 +237,12 @@ final class OuterLayer {
         return radiusTiles;
     }
 
+    /** GEN 队列需要的本层活跃半径（tile）；被 cap/父层挡住时返回 0，不参与生成半径计算。 */
+    int genDemandTiles() {
+        final int dr = demandRadius();
+        return dr >= skipTiles ? dr : 0;
+    }
+
     int coverPct() {
         return coverPct;
     }
