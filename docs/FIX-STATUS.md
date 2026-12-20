@@ -494,3 +494,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - LodRuntime.applyCacheLoads 与 OuterLayer.applyCache 改走 mergeGenTile，去掉每列 store.column 加锁与 4 个 1024 长度临时数组（加载/回灌期降锁次数与 GC）。
 - StoreBulkCheck 增加 mergeGenTile 用例（只写 INTERP/NONE、已有 GEN 不覆盖、再次合并 0 变化、全 NONE 不建 tile）；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变。
 - jar len=180237 sha256=2C1F94F722B5035306F24850739A1C38068E423CBAA2F1C14A4AA5FCB3C7457F。
+
+## 1.5.68-beta（2026-12-20）
+- RegionSampler IO 线程解码批量化：SectionView 在 readSections 时把 palette 一次性摊平成按 palette 下标索引的数组（stateIds / emissions / snow / water），逐列扫描不再重复调用 getLightEmission()/getFluidState()/Block.getId()/stateAt；stateAt 改为纯下标 paletteIndex，语义（越界回退 0、null 方块输出 0、雪层按 WORLD_SURFACE）与 1.5.65 一致。
+- 只影响 IO 线程的区块解码 CPU，不改缓存格式/线程模型/渲染；build.ps1 -Check 全过，VertDump/VertDumpL3 门禁未变。
+- jar len=180422 sha256=328F5EE4E5321F2A193CC2BE3D2040D32A20BEF096C9AC97239FE464AAEAC92F。

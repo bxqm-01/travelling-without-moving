@@ -25,6 +25,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.LevelResource;
@@ -467,39 +468,43 @@ public final class RegionSampler {
                 int yMotion = motion.length > 0 ? minY + heightAt(motion, i, perLong) - 1 : minY;
                 int yWorld = hm.length > 0 ? minY + heightAt(hm, i, perLong) - 1 : yMotion;
                 int stateY = yMotion;
-                BlockState topState = stateAt(sections, lx, yWorld, lz);
-                if (topState != null && topState.is(net.minecraft.world.level.block.Blocks.SNOW)) {
-                    stateY = yWorld;
+                final SectionView topSection = sections.get(Math.floorDiv(yWorld, 16));
+                if (topSection != null) {
+                    final int topPi = paletteIndex(topSection, lx, yWorld, lz);
+                    if (topSection.snow()[topPi]) {
+                        stateY = yWorld;
+                    }
                 }
-                BlockState state = stateAt(sections, lx, stateY, lz);
-                if (state == null) {
+                final SectionView section = sections.get(Math.floorDiv(stateY, 16));
+                if (section == null) {
+                    out[i] = 0L;
+                    continue;
+                }
+                final int pi = paletteIndex(section, lx, stateY, lz);
+                final int stateId = section.stateIds()[pi];
+                if (stateId < 0) {
                     out[i] = 0L;
                     continue;
                 }
                 // 顺手记录这一列有没有光源方块（火把/灯笼/岩浆…）：region 里没有光照数据，
                 // 但夜里远处的灯光是玩家定位的重要线索，L3 会按这个标记自己铺一圈光
-                int emission = state.getLightEmission();
+                int emission = section.emissions()[pi];
                 lamps[i] = emission;
                 if (emission > 0) {
                     anyLamp = true;
                 }
-                boolean water = state.getFluidState().is(Fluids.WATER);
+                boolean water = section.water()[pi];
                 int depth = 1;
                 int relOut = stateY + 1 - minY;
                 if (water && floorHm.length > 0) {
                     int frel = (int) ((floorHm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
                     depth = Math.max(1, relOut - frel);
                 }
-                if (state == null) {
-                    out[i] = 0L;
-                    continue;
-                }
                 // 方块状态 id 必须是 24 位：大型整合包里 Block.getId 很容易超过 65535，
                 // 截成 16 位会解出完全不相干的方块（典型现象：水面变成石头的灰色）。
                 // 布局：relOut 48..56 | 光照 40..47 | stateId 16..39 | depth 8..15 | flags 0..7。
-                int stateId = Block.getId(state) & 0xFFFFFF;
                 out[i] = ((long) relOut << 48)
-                        | ((long) stateId << 16)
+                        | ((long) (stateId & 0xFFFFFF) << 16)
                         | ((long) Math.min(255, depth) << 8)
                         | (water ? 1L : 0L)
                         | (emission > 0 ? 2L : 0L);
@@ -737,8 +742,12 @@ public final class RegionSampler {
         return (int) ((hm[i / perLong] >> ((i % perLong) * 9)) & 0x1FFL);
     }
 
-    /** 一个 section 的解码数据：palette 只解析一次，256 列地表格子查询不再重复扫 NBT/注册表。 */
-    private record SectionView(long[] data, int bits, int perLong, int size, BlockState[] palette) {}
+    /**
+     * 一个 section 的解码数据：palette 只解析一次，并把每列查询需要的 stateId/亮度/雪/水
+     * 预先摊平成按调色板下标索引的数组，256 列扫描不再重复 getBlockState/Block.getId/流体查询。
+     */
+    private record SectionView(long[] data, int bits, int perLong, int size,
+                               int[] stateIds, int[] emissions, boolean[] snow, boolean[] water) {}
 
     private static HashMap<Integer, SectionView> readSections(CompoundTag tag) {
         ListTag list = tag.getList("sections", 10);
@@ -752,40 +761,50 @@ public final class RegionSampler {
             if (size == 0) {
                 continue;
             }
-            BlockState[] states = new BlockState[size];
+            int[] stateIds = new int[size];
+            int[] emissions = new int[size];
+            boolean[] snow = new boolean[size];
+            boolean[] water = new boolean[size];
             for (int j = 0; j < size; j++) {
                 String name = palette.getCompound(j).getString("Name");
                 ResourceLocation id = ResourceLocation.tryParse(name);
                 if (id == null) {
-                    states[j] = null;
+                    stateIds[j] = -1;
                     continue;
                 }
                 Block block = BuiltInRegistries.BLOCK.get(id);
-                states[j] = block == null ? null : block.defaultBlockState();
+                if (block == null) {
+                    stateIds[j] = -1;
+                    continue;
+                }
+                BlockState st = block.defaultBlockState();
+                stateIds[j] = Block.getId(st);
+                emissions[j] = st.getLightEmission();
+                snow[j] = st.is(Blocks.SNOW);
+                water[j] = st.getFluidState().is(Fluids.WATER);
             }
             long[] data = bs.getLongArray("data");
             int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(size - 1));
             int perLong = 64 / bits;
-            out.put(sy, new SectionView(data, bits, perLong, size, states));
+            out.put(sy, new SectionView(data, bits, perLong, size, stateIds, emissions, snow, water));
         }
         return out;
     }
 
-    private static BlockState stateAt(HashMap<Integer, SectionView> sections, int lx, int y, int lz) {
-        SectionView sec = sections.get(Math.floorDiv(y, 16));
-        if (sec == null) {
-            return null;
-        }
+    /** 在 section 内取 palette 下标；越界回退 0，与原先 stateAt 的 fallback 一致。 */
+    private static int paletteIndex(SectionView sec, int lx, int y, int lz) {
         int ly = Math.floorMod(y, 16);
         int idx = (ly * 16 + lz) * 16 + lx;
-        int pi = 0;
+        int pi;
         if (sec.data().length > 0) {
             long word = sec.data()[idx / sec.perLong()];
             pi = (int) ((word >> ((idx % sec.perLong()) * sec.bits())) & ((1L << sec.bits()) - 1L));
+        } else {
+            pi = 0;
         }
         if (pi < 0 || pi >= sec.size()) {
             pi = 0;
         }
-        return sec.palette()[pi];
+        return pi;
     }
 }
