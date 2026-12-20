@@ -37,12 +37,19 @@ public final class LodCacheStore {
 
     private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
-    /** 单线程 IO：读盘、写盘都不占客户端线程。 */
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+    /** 两个 IO 线程：读盘与写盘互不阻塞，也不占客户端线程。 */
+    private static final ExecutorService IO = Executors.newFixedThreadPool(2, r -> {
         final Thread t = new Thread(r, "TWM-cache");
         t.setDaemon(true);
         return t;
     });
+    /** 同一 tile 文件的读写互斥（分 64 条带，避免双 IO 线程并发读写同一文件造成撕裂）。 */
+    private static final Object[] FILE_LOCKS = new Object[64];
+    static {
+        for (int i = 0; i < FILE_LOCKS.length; i++) {
+            FILE_LOCKS[i] = new Object();
+        }
+    }
 
     /** 一个读回的 tile：带 cell（决定它属于哪一层）与请求时的世界代次 epoch。 */
     public record Entry(int cell, TileSnapshot snap, int epoch) {
@@ -67,6 +74,8 @@ public final class LodCacheStore {
     /** 本世界是否已算过目录（换世界要重置）。 */
     private static volatile long world;
     private static volatile Path dir;
+    /** 已经尝试过初始化的 worldKey；目录创建失败时不每 tick 重试/刷日志。 */
+    private static volatile long attemptedWorld = Long.MIN_VALUE;
 
     private LodCacheStore() {
     }
@@ -93,9 +102,10 @@ public final class LodCacheStore {
     /** 客户端线程每 tick 调一次：世界变了就换目录。 */
     public static void ensureWorld(Minecraft mc) {
         final long w = worldKey(mc);
-        if (w == world && dir != null) {
+        if (w == attemptedWorld) {
             return;
         }
+        attemptedWorld = w;
         world = w;
         EPOCH.incrementAndGet();
         TABLE.clear();
@@ -139,14 +149,20 @@ public final class LodCacheStore {
             }
             try {
                 final Path f = d.resolve(file(cell, tx, tz));
-                if (!Files.isRegularFile(f)) {
+                byte[] data = null;
+                final Object lock = FILE_LOCKS[(int) ((k ^ (k >>> 32)) & 63L)];
+                synchronized (lock) {
+                    if (Files.isRegularFile(f)) {
+                        data = Files.readAllBytes(f);
+                    }
+                }
+                if (data == null) {
                     if (!TABLE.finish(k, gen)) {
                         return;
                     }
                     MISSES.incrementAndGet();
                     return;
                 }
-                final byte[] data = Files.readAllBytes(f);
                 if (EPOCH.get() != epoch || !TABLE.isCurrent(k, gen)) {
                     return; // 旧世界的结果直接丢弃，别灌进新世界
                 }
@@ -214,11 +230,15 @@ public final class LodCacheStore {
                     return;
                 }
                 final Path f = d.resolve(file(cell, snap.tx(), snap.tz()));
-                Files.write(f, data);
+                final long k = key(cell, snap.tx(), snap.tz());
+                final Object lock = FILE_LOCKS[(int) ((k ^ (k >>> 32)) & 63L)];
+                synchronized (lock) {
+                    Files.write(f, data);
+                }
                 SAVES.incrementAndGet();
                 // 刚写出的文件允许被再读一次（例如写完后立刻传送回来），
                 // 否则 TRIED 会把它记成“这个会话已经试过了”。
-                TABLE.release(key(cell, snap.tx(), snap.tz()));
+                TABLE.release(k);
             } catch (IOException | RuntimeException e) {
                 LOG.debug("[TWM] 缓存写入失败 (c{}, {},{}): {}", cell, snap.tx(), snap.tz(), e.toString());
             }
@@ -253,6 +273,7 @@ public final class LodCacheStore {
         SAVES.set(0);
         dir = null;
         world = 0;
+        attemptedWorld = Long.MIN_VALUE;
     }
 
     /** tile 被淘汰：允许以后重新读盘。否则走回来时 TRIED 会永久挡住，形成空洞。 */

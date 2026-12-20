@@ -119,7 +119,6 @@ public final class RegionSampler {
             return (occupied[index >>> 6] & (1L << (index & 63))) != 0L;
         }
     }
-    private static final java.util.concurrent.atomic.AtomicInteger DBG = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 换世界/退出时清空，避免旧存档的区块数据串到新存档。 */
     public static void reset() {
@@ -287,12 +286,6 @@ public final class RegionSampler {
             rgb = colorForRegion(state);
         }
         // 自发光方块保留真实贴图色；亮不亮交给光照（白天不加、夜里 block light 顶起来）。
-        if (DBG.getAndIncrement() < 8) {
-            BlockState dbgState = Block.stateById(stateId);
-            org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving").info(
-                    "[TWM] region sample id={} state={} h={} rgb={}",
-                    stateId, dbgState, h, Integer.toHexString(rgb));
-        }
         // bit 24 单独存「这一列有光源方块」标记（rgb 只占 0..23），
         // 不能直接让调用方 region & 2 判断——那会撞上 rgb 的蓝通道最低位，导致整片变亮
         long emissive = (col & 2L) != 0L ? (1L << 24) : 0L;

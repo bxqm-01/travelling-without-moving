@@ -513,3 +513,8 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 - 缓存回流提速：TickQuota.CACHE_DRAIN=16（原 drainLoaded(8)）、CACHE_PREHEAT=24 集中常量；LodRuntime.applyCacheLoads 每 tick 最多合并 16 个缓存 tile。
 - 外层扫描减负：OuterLayer.buildOne 的部分填充缓存请求移到 gate.stale 判定之后，稳定已建 tile 不再每 tick 做 columnsWithData 计数锁开销（仅 version<0 或需要重建的 tile 才请求缓存）。
 - 门禁：uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180569 B sha256 9C336A83C30240AE42AFA53630D9ECCE38AD899E98F1978B7D746ABF094B5197；已部署 1.5.71。
+## 1.5.72-beta（2026-12-20）
+- 缓存 IO 改 2 个守护线程（TWM-cache 固定池 2），读盘/写盘并行；同一 tile 文件读写按 64 条带互斥（FILE_LOCKS）防撕裂。
+- 修复缓存目录创建失败时的每 tick 重入与日志风暴：ensureWorld 用 ttemptedWorld 记录已尝试的 worldKey，世界不变不再重试；eset() 清 ttemptedWorld。
+- 清理 RegionSampler.sample 里遗留的 8 次 DBG 日志与字段（无行为变化）。
+- 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180579 B sha256 8ADABF58B82487EF8EE22624302263E7F847762F97F8C22723F67A9A4DAD99FB；已部署 1.5.72。
