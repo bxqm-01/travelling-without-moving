@@ -14,8 +14,10 @@ import com.lodview.core.CompactPlan;
 import com.lodview.core.FogCurve;
 import com.lodview.core.FrustumInfo;
 import com.lodview.core.Mesh;
+import com.lodview.core.MistField;
 import com.lodview.core.MultiDrawPlan;
 import com.lodview.core.RenderBackend;
+import com.lodview.core.SwitchTable;
 import com.lodview.core.TileKey;
 import com.lodview.store.MapLodStore;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -107,6 +109,16 @@ public final class GlRenderBackend implements RenderBackend {
     private Uniform fogColorUniform;
     private Uniform fogHUniform;
     private Uniform fogFarUniform;
+    private Uniform mistOnUniform;
+    private Uniform mistOriginUniform;
+    private Uniform mistSpanUniform;
+
+    /** V1 水汽距离场（各层共享同一实例，纹理在 MistTexture 里只上传一份）。 */
+    private MistField mist;
+
+    public void setMist(MistField field) {
+        this.mist = field;
+    }
 
     // ------------------------------------------------------------------ 上传
 
@@ -314,6 +326,9 @@ public final class GlRenderBackend implements RenderBackend {
         final float camY = (float) frustum.camY();
         final float camZ = (float) frustum.camZ();
 
+        final boolean mistOn = SwitchTable.mist() && mist != null && mist.ready();
+        final int mistTex = mistOn ? MistTexture.ensure(mist) : 0;
+        RenderSystem.setShaderTexture(3, mistTex);
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
         RenderSystem.disableCull();
@@ -334,6 +349,9 @@ public final class GlRenderBackend implements RenderBackend {
                 fogColorUniform = shader.getUniform("TmxFogColor");
                 fogHUniform = shader.getUniform("TmxFogH");
                 fogFarUniform = shader.getUniform("TmxFogFar");
+                mistOnUniform = shader.getUniform("TmxMistOn");
+                mistOriginUniform = shader.getUniform("TmxMistOrigin");
+                mistSpanUniform = shader.getUniform("TmxMistSpan");
             }
             if (depthAUniform != null) {
                 depthAUniform.set(depthA);
@@ -351,6 +369,16 @@ public final class GlRenderBackend implements RenderBackend {
             }
             if (fogFarUniform != null) {
                 fogFarUniform.set(fogFar > 1.0f ? fogFar : 0.0f);
+            }
+            if (mistOnUniform != null) {
+                mistOnUniform.set(mistOn ? 1.0f : 0.0f);
+            }
+            if (mistOn && mistOriginUniform != null) {
+                mistOriginUniform.set((float) mist.originCellX() * MistField.CELL,
+                        (float) mist.originCellZ() * MistField.CELL);
+            }
+            if (mistOn && mistSpanUniform != null) {
+                mistSpanUniform.set((float) mist.spanCells() * MistField.CELL);
             }
             shader.apply();
 
@@ -545,6 +573,7 @@ public final class GlRenderBackend implements RenderBackend {
             GL30.glDeleteVertexArrays(vao);
             vao = 0;
         }
+        MistTexture.dispose();
         capacity = 0;
         used = 0;
         liveBytes = 0;

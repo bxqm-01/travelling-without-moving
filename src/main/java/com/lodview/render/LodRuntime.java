@@ -20,8 +20,10 @@ import com.lodview.core.WorkBudget;
 import com.lodview.core.LodStore;
 import com.lodview.core.Mesh;
 import com.lodview.core.MeshOptions;
+import com.lodview.core.MistField;
 import com.lodview.core.RingWalker;
 import com.lodview.core.State;
+import com.lodview.core.SwitchTable;
 import com.lodview.core.TileKey;
 import com.lodview.core.TileSnapshot;
 import com.lodview.data.ColumnSupplier;
@@ -158,6 +160,8 @@ public final class LodRuntime {
     /** L3: cell=2, 768-1024. null = disabled. */
     private com.lodview.render.LayerStack stack;
     private final MapLodStore store;
+    /** V1 水汽/高度雾距离场（纯逻辑 + 渲染线程只读密度数组）。 */
+    private final MistField mist = new MistField();
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 / 贪心。 */
     private MeshOptions meshOptions() {
         return new MeshOptions(store.cell(), -0.05f, 24, true,
@@ -338,6 +342,7 @@ public final class LodRuntime {
             // TRIED 会让这块永远读不回缓存（审计 A#10 的永久空洞）。
             com.lodview.client.LodCacheStore.release(store.cell(), tx, tz);
             store.removeTile(tx, tz);
+            mist.tileUnloaded(tx, tz, store.tileBlocks());
         }
 
         @Override
@@ -397,7 +402,9 @@ public final class LodRuntime {
             // P3-b/B2：同一张地平线表供所有层用（表是“玩家周围的高度场”，与层无关）。
             // 每层把自己的 tileBlocks 传进来，谓词里不再写死 32。
             this.stack.setOccluder(this::occHidden);
+            this.stack.setMist(mist);
         }
+        this.backend.setMist(mist);
         this.store = layer.store();
         this.filler = layer.filler();
         this.gate = new com.lodview.core.RebuildGate(layer.records());
@@ -644,6 +651,7 @@ public final class LodRuntime {
         lastBuilds = 0;
         missAcc = 0;
         missScan = 0;
+        mist.clear();
     }
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
@@ -662,6 +670,7 @@ public final class LodRuntime {
             rt.evictSort.clear();
             rt.anchorValid = false;
             rt.heatField.clear();
+            rt.mist.clear();
             rt.store.clear();
             DIRTY_TILES.clear();
             QUEUED.clear();
@@ -1032,6 +1041,9 @@ public final class LodRuntime {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
         centerTile = MapLodStore.key(ctx, ctz);
+        if (SwitchTable.mist()) {
+            mist.update(Math.floorDiv(px, MistField.CELL), Math.floorDiv(pz, MistField.CELL), nowTick);
+        }
         // 扇区优先：原地转头也是需求变化（此前只有坐标变才重排，转身后新视锥区要等）。
         com.lodview.client.LodGenQueue.setViewYaw(mc.player.getYRot());
 
@@ -1390,6 +1402,7 @@ public final class LodRuntime {
             }
             gate.markBuilt(r.key(), mesh.version());
             if (mesh.vertexCount() > 0) {
+                mist.tileLoaded(r.tx(), r.tz(), store.tileBlocks());
                 rebuiltAcc++;
                 if (savesThisTick < 8) {
                     if (r.snap() != null) {

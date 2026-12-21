@@ -7,6 +7,7 @@ package com.lodview.core;
  * <p>每一项都必须有实际读取点：{@code lodview.l3off}、{@code lodview.l4off} 在
  * {@link LayerPlan}；{@code lodview.nomultidraw}、{@code lodview.noscissor} 在
  * {@code GlRenderBackend}/{@code LodCompositor}；{@code lodview.reconcile} 在 LodRuntime。
+ * {@code lodview.mistoff} 在 {@code GlRenderBackend}（水汽高度雾总开关）。
  */
 public final class SwitchTable {
 
@@ -20,9 +21,10 @@ public final class SwitchTable {
     public static final String RECONCILE = "lodview.reconcile";
     public static final String INK_OFF = "lodview.inkoff";
     public static final String FOG_OFF = "lodview.fogoff";
+    public static final String MIST_OFF = "lodview.mistoff";
 
     public static final String[] ALL = {L3_OFF, L4_OFF, L5_OFF, L6_ON, L7_ON,
-            NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF, FOG_OFF};
+            NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF, FOG_OFF, MIST_OFF};
 
     private SwitchTable() {
     }
@@ -70,5 +72,9 @@ public final class SwitchTable {
 
     public static boolean fog() {
         return !isOn(FOG_OFF);
+    }
+
+    public static boolean mist() {
+        return !isOn(MIST_OFF);
     }
 }

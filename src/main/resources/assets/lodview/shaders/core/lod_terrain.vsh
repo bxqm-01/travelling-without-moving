@@ -7,9 +7,13 @@ uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform float DepthA;
 uniform float DepthB;
+uniform vec2 TmxMistOrigin;
+uniform float TmxMistSpan;
 
 out vec4 vertexColor;
 out float vertexDistance;
+out vec2 mistUv;
+out float worldY;
 
 void main() {
     vec4 viewPos = ModelViewMat * vec4(Position, 1.0);
@@ -19,4 +23,6 @@ void main() {
     gl_Position.z = DepthA * gl_Position.z + DepthB * gl_Position.w;
     vertexColor = Color;
     vertexDistance = length(viewPos.xyz);
+    mistUv = (Position.xz - TmxMistOrigin) / max(TmxMistSpan, 1.0);
+    worldY = Position.y;
 }

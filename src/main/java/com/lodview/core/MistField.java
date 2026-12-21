@@ -1,0 +1,233 @@
+package com.lodview.core;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * V1 水汽/高度雾的“已加载区域”距离场（纯函数，无 GL/无 Minecraft 依赖）。
+ *
+ * <p>坐标系统：CELL=32 格一格，窗口 512×512 格（±256 格 = ±8192 方块），
+ * 覆盖 L2(768)/L3(1024)/L4(2048)/L5(4096) 全部范围。已上传的 tile 视野内标为
+ * {@code mist=0}，未加载区域按到最近已加载格的距离渐变到 {@code mist=1}
+ * （16 格≈512 格的过渡带）。玩家跨过 64 格（2048 方块）才把窗口重新居中。
+ *
+ * <p>输出 8bit 密度供 {@code lod_terrain} 着色器叠加水汽雾；只有 LOD 绘制时才会
+ * 使用，数据/上传路径完全不变。tick 线程写、渲染线程只在 draw 时读 density()。
+ */
+public final class MistField {
+    /** 网格边长（方块）。L2/L3/L4/L5 的 tileBlocks 都是它的整数倍。 */
+    public static final int CELL = 32;
+    /** 半窗口（格）：±256 格 = ±8192 方块。 */
+    public static final int HALF_CELLS = 256;
+    /** 网格边长（格）。 */
+    public static final int SIZE = HALF_CELLS * 2;
+    /** 水汽从 0 涨到 1 的过渡带（格）。 */
+    public static final int FADE_CELLS = 16;
+    /** 窗口重新居中的阈值（格）。 */
+    public static final int RECENTER_CELLS = 64;
+    private static final int MIN_RECOMPUTE_TICKS = 10;
+    private static final int INF = 15000;
+    private static final int FOCUS_NONE = Integer.MIN_VALUE;
+
+    private final Map<Long, Integer> activeTiles = new HashMap<>();
+    private final byte[] density = new byte[SIZE * SIZE];
+    private final byte[] next = new byte[SIZE * SIZE];
+    private final short[] dist = new short[SIZE * SIZE];
+    private final boolean[] present = new boolean[SIZE * SIZE];
+
+    private int originCellX;
+    private int originCellZ;
+    private int centerCellX = FOCUS_NONE;
+    private int centerCellZ = FOCUS_NONE;
+    private boolean anchored;
+    private boolean dirty = true;
+    private boolean computed;
+    private int lastComputeTick = Integer.MIN_VALUE;
+    private int version;
+
+    private static long tileKey(int tx, int tz, int tileBlocks) {
+        return ((long) (tileBlocks & 0xFF) << 56)
+                | (((long) tx & 0x0FFFFFFFL) << 28)
+                | ((long) tz & 0x0FFFFFFFL);
+    }
+
+    private static int sign28(long v) {
+        return (int) (v << 4) >> 4;
+    }
+
+    /** 某个 tile 已上传可用（alpha/水汽在该 tile 覆盖的网格上归零）。 */
+    public void tileLoaded(int tx, int tz, int tileBlocks) {
+        if (tileBlocks <= 0) {
+            return;
+        }
+        if (activeTiles.put(tileKey(tx, tz, tileBlocks), tileBlocks) == null) {
+            dirty = true;
+        }
+    }
+
+    public void tileUnloaded(int tx, int tz, int tileBlocks) {
+        if (activeTiles.remove(tileKey(tx, tz, tileBlocks)) != null) {
+            dirty = true;
+        }
+    }
+
+    public void clear() {
+        activeTiles.clear();
+        dirty = true;
+        computed = false;
+        anchored = false;
+        lastComputeTick = Integer.MIN_VALUE;
+        version++;
+    }
+
+    /** 每 tick 调用；位置/脏标记触发重算（最小间隔 10 tick，避免加载期每 tick 重算）。 */
+    public void update(int centerCellX, int centerCellZ, int nowTick) {
+        boolean recentered = false;
+        if (!anchored
+                || Math.abs(centerCellX - this.centerCellX) > RECENTER_CELLS
+                || Math.abs(centerCellZ - this.centerCellZ) > RECENTER_CELLS) {
+            this.centerCellX = centerCellX;
+            this.centerCellZ = centerCellZ;
+            originCellX = centerCellX - HALF_CELLS;
+            originCellZ = centerCellZ - HALF_CELLS;
+            anchored = true;
+            recentered = true;
+            dirty = true;
+        }
+        if (!dirty && computed && !recentered) {
+            return;
+        }
+        if (!recentered && computed && lastComputeTick != Integer.MIN_VALUE
+                && nowTick - lastComputeTick < MIN_RECOMPUTE_TICKS) {
+            return;
+        }
+        dirty = false;
+        lastComputeTick = nowTick;
+        compute();
+        computed = true;
+        if (!Arrays.equals(next, density)) {
+            System.arraycopy(next, 0, density, 0, density.length);
+            version++;
+        }
+    }
+
+    private void compute() {
+        Arrays.fill(present, false);
+        for (Map.Entry<Long, Integer> e : activeTiles.entrySet()) {
+            final long k = e.getKey();
+            final int tb = e.getValue();
+            final int cells = tb / CELL;
+            if (cells <= 0) {
+                continue;
+            }
+            final int tx = sign28((k >> 28) & 0x0FFFFFFFL);
+            final int tz = sign28(k & 0x0FFFFFFFL);
+            final int x0 = tx * cells - originCellX;
+            final int z0 = tz * cells - originCellZ;
+            if (x0 + cells <= 0 || x0 >= SIZE || z0 + cells <= 0 || z0 >= SIZE) {
+                continue;
+            }
+            final int sx0 = Math.max(0, x0);
+            final int sx1 = Math.min(SIZE, x0 + cells);
+            final int sz0 = Math.max(0, z0);
+            final int sz1 = Math.min(SIZE, z0 + cells);
+            for (int z = sz0; z < sz1; z++) {
+                final int row = z * SIZE;
+                for (int x = sx0; x < sx1; x++) {
+                    present[row + x] = true;
+                }
+            }
+        }
+        for (int i = 0; i < present.length; i++) {
+            dist[i] = (short) (present[i] ? 0 : INF);
+        }
+        // 两遍 chamfer 3/4 距离变换：present 为 0，其余是到最近 present 的近似欧氏距离×3。
+        for (int z = 0; z < SIZE; z++) {
+            final int row = z * SIZE;
+            for (int x = 0; x < SIZE; x++) {
+                final int i = row + x;
+                int d = dist[i];
+                if (d == 0) {
+                    continue;
+                }
+                if (x > 0) {
+                    d = Math.min(d, dist[i - 1] + 3);
+                }
+                if (z > 0) {
+                    d = Math.min(d, dist[i - SIZE] + 3);
+                    if (x > 0) {
+                        d = Math.min(d, dist[i - SIZE - 1] + 4);
+                    }
+                    if (x + 1 < SIZE) {
+                        d = Math.min(d, dist[i - SIZE + 1] + 4);
+                    }
+                }
+                if (d > INF) {
+                    d = INF;
+                }
+                dist[i] = (short) d;
+            }
+        }
+        for (int z = SIZE - 1; z >= 0; z--) {
+            final int row = z * SIZE;
+            for (int x = SIZE - 1; x >= 0; x--) {
+                final int i = row + x;
+                int d = dist[i];
+                if (d == 0) {
+                    continue;
+                }
+                if (x + 1 < SIZE) {
+                    d = Math.min(d, dist[i + 1] + 3);
+                }
+                if (z + 1 < SIZE) {
+                    d = Math.min(d, dist[i + SIZE] + 3);
+                    if (x > 0) {
+                        d = Math.min(d, dist[i + SIZE - 1] + 4);
+                    }
+                    if (x + 1 < SIZE) {
+                        d = Math.min(d, dist[i + SIZE + 1] + 4);
+                    }
+                }
+                if (d > INF) {
+                    d = INF;
+                }
+                dist[i] = (short) d;
+            }
+        }
+        for (int i = 0; i < dist.length; i++) {
+            final double cells = dist[i] / 3.0;
+            final double m = (cells - 0.5) / FADE_CELLS;
+            final int b = m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0));
+            next[i] = (byte) b;
+        }
+    }
+
+    public boolean ready() {
+        return computed;
+    }
+
+    public int version() {
+        return version;
+    }
+
+    public int originCellX() {
+        return originCellX;
+    }
+
+    public int originCellZ() {
+        return originCellZ;
+    }
+
+    public int spanCells() {
+        return SIZE;
+    }
+
+    public int tileCount() {
+        return activeTiles.size();
+    }
+
+    public byte[] density() {
+        return density;
+    }
+}

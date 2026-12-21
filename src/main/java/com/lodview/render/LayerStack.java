@@ -20,6 +20,13 @@ final class LayerStack {
         layers.add(layer);
     }
 
+    /** V1 水汽距离场：所有外层共享同一字段实例（纹理只上传一份）。 */
+    void setMist(com.lodview.core.MistField mist) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).setMist(mist);
+        }
+    }
+
     boolean isEmpty() {
         return layers.isEmpty();
     }

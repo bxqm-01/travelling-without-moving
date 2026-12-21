@@ -521,4 +521,6 @@ eed=?：F3 打开时每 600 tick 统计一次）。
 ## 1.5.73-beta（2026-12-20）
 - 渲染固定开销微优化（GlRenderBackend.draw）：按 ShaderInstance 身份缓存 5 个 uniform 对象（DepthA/DepthB/TmxFogColor/TmxFogH/TmxFogFar），不再每层每帧 getUniform(name) 按名查找；复用 pScratch 矩阵代替每层每帧 
 ew Matrix4f(proj).mul(view)。行为/画面不变。
-- 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180780 B sha256 D97090869A5C2FFC365FA7589A4E375C8085F94F89225E0EE7B18DF4158DEA34；已部署 1.5.73。
+- 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180780 B sha256 D97090869A5C2FFC365FA7589A4E375C8085F94F89225E0EE7B18DF4158DEA34；已部署 1.5.73。## 1.5.78-beta（2026-12-21）
+- V1 水汽/高度雾（无云海几何，特性分支 feature/mist，基线 1.5.73）：新增 core/MistField（512×512 格网、CELL=32、chamfer 3/4 距离变换、已加载=0/未加载=1，10 tick 节流、64 格重居中）；render/MistTexture（共享 R8 纹理，按 version 上传）；SwitchTable 增加 lodview.mistoff；lod_terrain shader 增加 Sampler3 + TmxMistOn/TmxMistOrigin/TmxMistSpan，按距离雾色公式叠加高度水汽雾；GlRenderBackend 接线，LodRuntime 在 tick 更新、成功上传/淘汰同步、硬重置清空。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（含 MistCheck/SwitchCheck）；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186069 B sha256 8B586A7634DE99A253A79B537871F5EB62F391F68C32829D1527EE940FE643C2；已部署 1.5.78。

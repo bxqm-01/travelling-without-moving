@@ -7,10 +7,10 @@ public final class SwitchCheck {
         final String table = read(src + "/com/lodview/core/SwitchTable.java");
         for (String key : new String[] {"lodview.l3off", "lodview.l4off", "lodview.l5off",
                 "lodview.l6", "lodview.l7", "lodview.nomultidraw", "lodview.noscissor",
-                "lodview.reconcile", "lodview.inkoff", "lodview.fogoff"}) {
+                "lodview.reconcile", "lodview.inkoff", "lodview.fogoff", "lodview.mistoff"}) {
             check("SwitchTable declares " + key, table.contains("\"" + key + "\""), "开关表缺少 " + key);
         }
-        checks += 10;
+        checks += 11;
         check("SwitchTable is sole property reader", table.contains("Boolean.getBoolean"), "开关表未读取系统属性");
         final String layerPlan = read(src + "/com/lodview/core/LayerPlan.java");
         check("LayerPlan uses SwitchTable l3", layerPlan.contains("SwitchTable.l3Enabled"), "l3off 无读取点");
@@ -26,9 +26,10 @@ public final class SwitchCheck {
         checks += 2;
         final String backend = read(src + "/com/lodview/render/GlRenderBackend.java");
         check("GlRenderBackend uses SwitchTable", backend.contains("SwitchTable.multiDraw()"), "nomultidraw 无读取点");
+        check("GlRenderBackend uses SwitchTable mist", backend.contains("SwitchTable.mist()"), "mistoff 无读取点");
         final String compositor = read(src + "/com/lodview/client/LodCompositor.java");
         check("LodCompositor uses SwitchTable", compositor.contains("SwitchTable.scissor()"), "noscissor 无读取点");
-        checks += 2;
+        checks += 3;
         final String runtime = read(src + "/com/lodview/render/LodRuntime.java");
         check("LodRuntime uses SwitchTable reconcile", runtime.contains("SwitchTable.reconcileAct()"), "reconcile 无读取点");
         check("LodRuntime uses SwitchTable", runtime.contains("SwitchTable.ALL"), "logSwitches 未用开关表");

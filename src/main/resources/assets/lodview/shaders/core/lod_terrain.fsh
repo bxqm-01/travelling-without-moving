@@ -2,12 +2,16 @@
 
 uniform vec4 ColorModulator;
 uniform sampler2D Sampler2;
+uniform sampler2D Sampler3;
 uniform vec4 TmxFogColor;
 uniform float TmxFogH;
 uniform float TmxFogFar;
+uniform float TmxMistOn;
 
 in vec4 vertexColor;
 in float vertexDistance;
+in vec2 mistUv;
+in float worldY;
 
 out vec4 fragColor;
 
@@ -27,6 +31,15 @@ void main() {
     // Stage C: atmospheric extinction + edge fog (same curve as core/FogCurve.java).
     float d = max(vertexDistance, 0.0);
     float haze = 1.0 - exp(-pow(d / max(TmxFogH, 1.0), 1.25));
+    // V1 水汽：未加载区域（mist=1）叠加按高度变化、近乎无色的雾团。
+    float mistHaze = 0.0;
+    if (TmxMistOn > 0.5) {
+        vec2 mUv = clamp(mistUv, 0.0, 1.0);
+        float vapor = texture(Sampler3, mUv).r;
+        float heightFactor = clamp(1.15 - (worldY - 50.0) / 180.0, 0.12, 1.0);
+        mistHaze = 1.0 - exp(-d / 2600.0 * vapor * heightFactor * 1.8);
+    }
+    haze = 1.0 - (1.0 - haze) * (1.0 - clamp(mistHaze, 0.0, 1.0));
     if (TmxFogFar > 1.0) {
         float start = TmxFogFar * 0.88;
         float t = clamp((d - start) / max(TmxFogFar - start, 1.0), 0.0, 1.0);

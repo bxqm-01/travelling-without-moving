@@ -59,6 +59,7 @@ final class OuterLayer {
     private int scanEmpty;
     private int scanUpFail;
     private final com.lodview.data.ColumnSupplier supplier;
+    private com.lodview.core.MistField mist;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("TravellingWithoutMoving");
     private final LayerLayout.Layer layout;
 
@@ -123,6 +124,11 @@ final class OuterLayer {
 
     int index() {
         return layout.index();
+    }
+
+    void setMist(com.lodview.core.MistField field) {
+        this.mist = field;
+        backend.setMist(field);
     }
 
     int cell() {
@@ -601,6 +607,9 @@ final class OuterLayer {
         layer.store().removeTile(tx, tz);
         layer.records().remove(k);
         backend.dispose(tx, tz);
+        if (mist != null) {
+            mist.tileUnloaded(tx, tz, tileBlocks);
+        }
         buildFailLogged.remove(k);
     }
 
@@ -741,6 +750,9 @@ final class OuterLayer {
                 continue;
             }
             gate.markBuilt(r.key(), r.version());
+            if (mist != null) {
+                mist.tileLoaded(r.tx(), r.tz(), tileBlocks);
+            }
             // 构建成功才写缓存：失败/空网格的 tile 不落盘，免得把“没数据”固化。
             com.lodview.client.LodCacheStore.submitSave(cell(), r.snap());
         }

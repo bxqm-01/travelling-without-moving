@@ -6,7 +6,8 @@
         "Color"
     ],
     "samplers": [
-        { "name": "Sampler2" }
+        { "name": "Sampler2" },
+        { "name": "Sampler3" }
     ],
     "uniforms": [
         { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
@@ -16,6 +17,9 @@
         { "name": "DepthB", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "TmxFogColor", "type": "float", "count": 4, "values": [ 0.7, 0.8, 1.0, 1.0 ] },
         { "name": "TmxFogH", "type": "float", "count": 1, "values": [ 5120.0 ] },
-        { "name": "TmxFogFar", "type": "float", "count": 1, "values": [ 2048.0 ] }
+        { "name": "TmxFogFar", "type": "float", "count": 1, "values": [ 2048.0 ] },
+        { "name": "TmxMistOn", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "TmxMistOrigin", "type": "float", "count": 2, "values": [ 0.0, 0.0 ] },
+        { "name": "TmxMistSpan", "type": "float", "count": 1, "values": [ 16384.0 ] }
     ]
 }
