@@ -564,3 +564,7 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 门禁：ALL CHECKS PASS；VertDump `verts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5`、VertDumpL3 `verts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9` 不变。
 - 未做：完整 `LayerPump` 合并（L2/外层 scan/预算/carve 策略仍各自实现；`OuterLayer` 与 `LodRuntime` 仍是两层调度），留待后续不改行为时继续。
 - 产物：jar 196328 B，SHA256 DA2506609AF0179D1922F6079ABF60ED4A4A4F919EE7C7EE0956931DD04BABBF；已部署 mods（只留该 jar），回退点 1.5.84。
+## 1.5.86-beta（性能：MistField 优化）
+- MistField.compute()：去掉 present/next 数组，直接在 short[] dist 上做距离变换（缺席=0、已加载=INF）；仅对“内圈+已加载 tile”的包围盒做两遍 chamfer；密度目标改用静态 32 项查表 + 整数缓动（与原浮点公式等价）。scratch\MistBench 实测每次 compute 15.75ms → 3.1ms（首次）/1.17ms（预热后）。
+- 内圈单独移动时走 updateInnerOnly()：只有内圈位置变、tile 集合未变且场已收敛时，只更新新旧内圈并集包围盒内的 innerMask 翻格（约 32µs），不再全图 26 万格重算；	ilesVersion 变化或视野中心重锚时仍走完整 compute。
+- MistCheck 18 项 PASS；uild.ps1 -Check ALL CHECKS PASS；VertDump/VertDumpL3 门禁不变；jar 1.5.86-beta 已部署（回退 1.5.85）。

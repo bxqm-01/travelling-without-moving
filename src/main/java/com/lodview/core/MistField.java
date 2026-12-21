@@ -35,13 +35,20 @@ public final class MistField {
 
     private final Map<Long, Integer> activeTiles = new HashMap<>();
     private final byte[] density = new byte[SIZE * SIZE];
-    private final byte[] next = new byte[SIZE * SIZE];
     private final short[] dist = new short[SIZE * SIZE];
-    private final boolean[] present = new boolean[SIZE * SIZE];
     private final boolean[] innerMask = new boolean[SIZE * SIZE];
+    /**
+     * 距离（chamfer×3）→ 目标密度的查找表，避免每次重算对 26 万格做浮点除法/round。
+     * 与旧公式完全等价：cells=dist/3，t=clamp((cells-0.5)/FADE_CELLS)，m=(1-t)/(1+1.5t)。
+     */
+    private static final byte[] TARGET_BY_DIST = buildTargetTable();
     private long innerBlockX = Long.MIN_VALUE;
     private long innerBlockZ;
     private int innerRadiusBlocks;
+    /** 上次完整 compute 时生效的内圈（用于内圈单独移动时做增量更新）。 */
+    private long lastInnerX = Long.MIN_VALUE;
+    private long lastInnerZ;
+    private int lastInnerR;
 
     private int originCellX;
     private int originCellZ;
@@ -53,6 +60,21 @@ public final class MistField {
     private boolean settled = true;
     private int lastComputeTick = Integer.MIN_VALUE;
     private int version;
+    /** 已加载 tile 集合的变化计数；只变内圈时不必重做距离变换和全图缓动。 */
+    private int tilesVersion;
+    private int computedTilesVersion = -1;
+
+    private static byte[] buildTargetTable() {
+        // dist>26 时 t>=1 ⇒ m=0；表长 32 足够覆盖所有非零目标。
+        final byte[] table = new byte[32];
+        for (int d = 0; d < table.length; d++) {
+            final double cells = d / 3.0;
+            final double t = Math.max(0.0, Math.min(1.0, (cells - 0.5) / FADE_CELLS));
+            final double m = (1.0 - t) / (1.0 + 1.5 * t);
+            table[d] = (byte) (m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0)));
+        }
+        return table;
+    }
 
     private static long tileKey(int tx, int tz, int tileBlocks) {
         return ((long) (tileBlocks & 0xFF) << 56)
@@ -83,26 +105,30 @@ public final class MistField {
         }
         if (activeTiles.put(tileKey(tx, tz, tileBlocks), tileBlocks) == null) {
             dirty = true;
+            tilesVersion++;
         }
     }
 
     public void tileUnloaded(int tx, int tz, int tileBlocks) {
         if (activeTiles.remove(tileKey(tx, tz, tileBlocks)) != null) {
             dirty = true;
+            tilesVersion++;
         }
     }
 
     public void clear() {
         activeTiles.clear();
         Arrays.fill(density, (byte) 0);
-        Arrays.fill(next, (byte) 0);
         dirty = true;
         computed = false;
         settled = true;
         anchored = false;
         innerBlockX = Long.MIN_VALUE;
+        lastInnerX = Long.MIN_VALUE;
         innerRadiusBlocks = 0;
         lastComputeTick = Integer.MIN_VALUE;
+        tilesVersion++;
+        computedTilesVersion = -1;
         version++;
     }
 
@@ -129,13 +155,88 @@ public final class MistField {
         }
         dirty = false;
         lastComputeTick = nowTick;
+        if (!recentered && computed && settled && tilesVersion == computedTilesVersion) {
+            updateInnerOnly();
+            return;
+        }
         compute();
         computed = true;
+        computedTilesVersion = tilesVersion;
+    }
+
+    private static int targetOf(int d, boolean inner) {
+        if (inner) {
+            return 0;
+        }
+        return d < TARGET_BY_DIST.length ? (TARGET_BY_DIST[d] & 0xFF) : 0;
+    }
+
+    /** 只移动了内圈、且 tile 集合没变：只重算新旧圆并集内的遮罩格子，不做 512×512 距离场。 */
+    private void updateInnerOnly() {
+        if (innerRadiusBlocks == lastInnerR
+                && innerBlockX == lastInnerX && innerBlockZ == lastInnerZ) {
+            return;
+        }
+        int minX = SIZE, minZ = SIZE, maxX = -1, maxZ = -1;
+        final long originX = (long) originCellX * CELL;
+        final long originZ = (long) originCellZ * CELL;
+        if (innerRadiusBlocks > 0) {
+            final int x0 = Math.max(0, (int) Math.floorDiv(innerBlockX - innerRadiusBlocks - originX, CELL));
+            final int x1 = Math.min(SIZE - 1, (int) Math.floorDiv(innerBlockX + innerRadiusBlocks - originX, CELL));
+            final int z0 = Math.max(0, (int) Math.floorDiv(innerBlockZ - innerRadiusBlocks - originZ, CELL));
+            final int z1 = Math.min(SIZE - 1, (int) Math.floorDiv(innerBlockZ + innerRadiusBlocks - originZ, CELL));
+            if (x0 <= x1 && z0 <= z1) {
+                if (x0 < minX) minX = x0;
+                if (x1 > maxX) maxX = x1;
+                if (z0 < minZ) minZ = z0;
+                if (z1 > maxZ) maxZ = z1;
+            }
+        }
+        if (lastInnerR > 0) {
+            final int x0 = Math.max(0, (int) Math.floorDiv(lastInnerX - lastInnerR - originX, CELL));
+            final int x1 = Math.min(SIZE - 1, (int) Math.floorDiv(lastInnerX + lastInnerR - originX, CELL));
+            final int z0 = Math.max(0, (int) Math.floorDiv(lastInnerZ - lastInnerR - originZ, CELL));
+            final int z1 = Math.min(SIZE - 1, (int) Math.floorDiv(lastInnerZ + lastInnerR - originZ, CELL));
+            if (x0 <= x1 && z0 <= z1) {
+                if (x0 < minX) minX = x0;
+                if (x1 > maxX) maxX = x1;
+                if (z0 < minZ) minZ = z0;
+                if (z1 > maxZ) maxZ = z1;
+            }
+        }
+        if (maxX >= minX && maxZ >= minZ) {
+            final long newR2 = (long) innerRadiusBlocks * innerRadiusBlocks;
+            for (int z = minZ; z <= maxZ; z++) {
+                final long wz = (long) (originCellZ + z) * CELL + CELL / 2L;
+                final long newDz = wz - innerBlockZ;
+                final int row = z * SIZE;
+                for (int x = minX; x <= maxX; x++) {
+                    final long wx = (long) (originCellX + x) * CELL + CELL / 2L;
+                    final long newDx = wx - innerBlockX;
+                    final boolean inNew = innerRadiusBlocks > 0
+                            && newDx * newDx + newDz * newDz <= newR2;
+                    final int i = row + x;
+                    if (innerMask[i] == inNew) {
+                        continue;
+                    }
+                    innerMask[i] = inNew;
+                    final int target = targetOf(dist[i] & 0xFFFF, inNew);
+                    if ((density[i] & 0xFF) != target) {
+                        density[i] = (byte) target;
+                        version++;
+                    }
+                }
+            }
+        }
+        lastInnerX = innerBlockX;
+        lastInnerZ = innerBlockZ;
+        lastInnerR = innerRadiusBlocks;
     }
 
     private void compute() {
-        Arrays.fill(present, false);
+        Arrays.fill(dist, (short) 0);
         Arrays.fill(innerMask, false);
+        int minX = SIZE, minZ = SIZE, maxX = -1, maxZ = -1;
         if (innerRadiusBlocks > 0) {
             final long r2 = (long) innerRadiusBlocks * innerRadiusBlocks;
             final long originX = (long) originCellX * CELL;
@@ -152,8 +253,12 @@ public final class MistField {
                     final long wx = (long) (originCellX + x) * CELL + CELL / 2L;
                     final long dx = wx - innerBlockX;
                     if (dx * dx + dz * dz <= r2) {
-                        present[row + x] = true;
+                        dist[row + x] = (short) INF;
                         innerMask[row + x] = true;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (z < minZ) minZ = z;
+                        if (z > maxZ) maxZ = z;
                     }
                 }
             }
@@ -179,93 +284,96 @@ public final class MistField {
             for (int z = sz0; z < sz1; z++) {
                 final int row = z * SIZE;
                 for (int x = sx0; x < sx1; x++) {
-                    present[row + x] = true;
+                    dist[row + x] = (short) INF;
+                }
+                if (sz0 < minZ) minZ = sz0;
+                if (sz1 - 1 > maxZ) maxZ = sz1 - 1;
+            }
+            if (sx0 < minX) minX = sx0;
+            if (sx1 - 1 > maxX) maxX = sx1 - 1;
+        }
+        // 只有 present 格（已加载/内圈）的环绕框需要做距离变换；框外全是未加载（dist=0）。
+        if (maxX >= minX && maxZ >= minZ) {
+            // 两遍 chamfer 3/4 距离变换：未加载（absent）为 0，其余是到最近 absent 的近似欧氏距离×3。
+            for (int z = minZ; z <= maxZ; z++) {
+                final int row = z * SIZE;
+                for (int x = minX; x <= maxX; x++) {
+                    final int i = row + x;
+                    int d = dist[i];
+                    if (d == 0) {
+                        continue;
+                    }
+                    if (x > 0) {
+                        d = Math.min(d, dist[i - 1] + 3);
+                    }
+                    if (z > 0) {
+                        d = Math.min(d, dist[i - SIZE] + 3);
+                        if (x > 0) {
+                            d = Math.min(d, dist[i - SIZE - 1] + 4);
+                        }
+                        if (x + 1 < SIZE) {
+                            d = Math.min(d, dist[i - SIZE + 1] + 4);
+                        }
+                    }
+                    if (d > INF) {
+                        d = INF;
+                    }
+                    dist[i] = (short) d;
                 }
             }
-        }
-        for (int i = 0; i < present.length; i++) {
-            dist[i] = (short) (present[i] ? INF : 0);
-        }
-        // 两遍 chamfer 3/4 距离变换：未加载（absent）为 0，其余是到最近 absent 的近似欧氏距离×3。
-        for (int z = 0; z < SIZE; z++) {
-            final int row = z * SIZE;
-            for (int x = 0; x < SIZE; x++) {
-                final int i = row + x;
-                int d = dist[i];
-                if (d == 0) {
-                    continue;
-                }
-                if (x > 0) {
-                    d = Math.min(d, dist[i - 1] + 3);
-                }
-                if (z > 0) {
-                    d = Math.min(d, dist[i - SIZE] + 3);
-                    if (x > 0) {
-                        d = Math.min(d, dist[i - SIZE - 1] + 4);
+            for (int z = maxZ; z >= minZ; z--) {
+                final int row = z * SIZE;
+                for (int x = maxX; x >= minX; x--) {
+                    final int i = row + x;
+                    int d = dist[i];
+                    if (d == 0) {
+                        continue;
                     }
                     if (x + 1 < SIZE) {
-                        d = Math.min(d, dist[i - SIZE + 1] + 4);
+                        d = Math.min(d, dist[i + 1] + 3);
                     }
-                }
-                if (d > INF) {
-                    d = INF;
-                }
-                dist[i] = (short) d;
-            }
-        }
-        for (int z = SIZE - 1; z >= 0; z--) {
-            final int row = z * SIZE;
-            for (int x = SIZE - 1; x >= 0; x--) {
-                final int i = row + x;
-                int d = dist[i];
-                if (d == 0) {
-                    continue;
-                }
-                if (x + 1 < SIZE) {
-                    d = Math.min(d, dist[i + 1] + 3);
-                }
-                if (z + 1 < SIZE) {
-                    d = Math.min(d, dist[i + SIZE] + 3);
-                    if (x > 0) {
-                        d = Math.min(d, dist[i + SIZE - 1] + 4);
+                    if (z + 1 < SIZE) {
+                        d = Math.min(d, dist[i + SIZE] + 3);
+                        if (x > 0) {
+                            d = Math.min(d, dist[i + SIZE - 1] + 4);
+                        }
+                        if (x + 1 < SIZE) {
+                            d = Math.min(d, dist[i + SIZE + 1] + 4);
+                        }
                     }
-                    if (x + 1 < SIZE) {
-                        d = Math.min(d, dist[i + SIZE + 1] + 4);
+                    if (d > INF) {
+                        d = INF;
                     }
+                    dist[i] = (short) d;
                 }
-                if (d > INF) {
-                    d = INF;
-                }
-                dist[i] = (short) d;
             }
         }
         boolean changed = false;
         boolean same = true;
         for (int i = 0; i < dist.length; i++) {
-            final double cells = dist[i] / 3.0;
-            // 未加载=1；反比曲线快速下降后拖一段淡尾，到 FADE_CELLS 处完全收 0。
-            final double t = Math.max(0.0, Math.min(1.0, (cells - 0.5) / FADE_CELLS));
-            final double m = (1.0 - t) / (1.0 + 1.5 * t);
-            final int target = innerMask[i] ? 0
-                    : (m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0)));
-            next[i] = (byte) target;
+            final int d = dist[i] & 0xFFFF;
+            final int target = targetOf(d, innerMask[i]);
             final int cur = density[i] & 0xFF;
             if (cur != target) {
                 int delta = (target - cur) / 2;
                 if (delta == 0) {
                     delta = target > cur ? 1 : -1;
                 }
-                density[i] = (byte) (cur + delta);
+                final int nextDensity = cur + delta;
+                density[i] = (byte) nextDensity;
                 changed = true;
-            }
-            if ((density[i] & 0xFF) != target) {
-                same = false;
+                if (nextDensity != target) {
+                    same = false;
+                }
             }
         }
         settled = same;
         if (changed) {
             version++;
         }
+        lastInnerX = innerBlockX;
+        lastInnerZ = innerBlockZ;
+        lastInnerR = innerRadiusBlocks;
     }
 
     public boolean ready() {
