@@ -1,3 +1,19 @@
+# 基线：1.5.84（结构重组前的冻结基线）
+
+- 版本：`travelling_without_moving-1.5.84-beta.jar`（187488 B）
+- commit：`80f40be`（分支 `feature/mist`）
+- tag：`baseline-1.5.84`
+- jar SHA256：`C9A395F1070BC8C341C4EC8137FF9CC92AFFBFF87FC90C7EBFDDBE62D46D1BAF`
+- 备份副本：`baseline/travelling_without_moving-1.5.84-baseline.jar`
+- 部署位置：`D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+- 内容：1.5.78–1.5.83 水汽方案（MistField 距离场+边缘高度雾、裙边 1 格、过渡 256 格）+ 1.5.84 HUD 行宽均衡；
+  门禁 VertDump `17346 / f3dee3ac…`、VertDumpL3 `17382 / 27b5ac1b…`。
+- 用途：S0–S5（正确性/冗余清理、渲染器拆分、L2/外层统一、策略收口、清理）的行为对照与回滚基线；
+  结构计划见 `docs/ARCH-2.md`。
+- 回滚：把 `baseline/travelling_without_moving-1.5.84-baseline.jar` 复制回 mods，删掉其它 `travelling_without_moving*.jar`。
+
+---
+
 # 基线：1.5.49（批次 4 完成，用户实测“性能明显要更好，加载得也更快”）
 
 - 版本：`travelling_without_moving-1.5.49-beta.jar`（167023 B）
