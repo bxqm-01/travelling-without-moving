@@ -329,7 +329,7 @@ public final class LodRuntime {
     private int preheatRadius = -1;
 
     /** 新加载的区块对应的 tile，下一 tick 重新读列（走过再回来能立刻有 LOD）。 */
-    private static final java.util.Queue<Long> DIRTY_TILES = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final DirtyQueue dirty = new DirtyQueue(Integer.MAX_VALUE);
 
     /** 唯一删除路径的落点：网格/数据/填充位/版本记忆。 */
     private final com.lodview.core.TileEvictor.Sink evictSink = new com.lodview.core.TileEvictor.Sink() {
@@ -359,9 +359,6 @@ public final class LodRuntime {
             filler.forget(tx, tz);
         }
     };
-
-    /** 与 DIRTY_TILES 配对的去重集合，防止同一 tile 被重复排队或邻居乒乓。 */
-    private static final java.util.Set<Long> QUEUED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private LodRuntime(Minecraft mc) {
         logSwitches();
@@ -618,8 +615,7 @@ public final class LodRuntime {
         epoch++;
         renderDisabled = false;
         renderErrorLogged = false;
-        DIRTY_TILES.clear();
-        QUEUED.clear();
+        dirty.clear();
         CHUNK_CMDS.clear();
         carveSeen.clear();
         building.clear();
@@ -696,8 +692,7 @@ public final class LodRuntime {
             rt.heatField.clear();
             rt.mist.clear();
             rt.store.clear();
-            DIRTY_TILES.clear();
-            QUEUED.clear();
+            rt.dirty.clear();
             CHUNK_CMDS.clear();
             rt.gate.clear();
             rt.backend.disposeAll();
@@ -1269,29 +1264,10 @@ public final class LodRuntime {
                 // 旧路径的 heights 是 34×34、外面一圈是真实邻列，所以 tile 公共边上照常出墙；
                 // 这里按同一口径把快照外那一圈（cell 索引 lx/lz ∈ [-1,32]）从 store 采出来，
                 // 让 v2 的边界墙与旧路径逐顶点一致（少了它每个 tile 边界会留 1 格竖缝）。
-                final int cell = store.cell();
-                // 主线程先把 34×34 的边界环采成纯数组（pipeline 只读它）。列采样只发生在
-                // nx/nz 越出 [0,31] 的 132 个外圈格；内圈 1024 格从不读取，填 NONE 即可。
-                final int[] ringH = new int[34 * 34];
-                java.util.Arrays.fill(ringH, BorderHeights.NONE);
                 final long brdT0 = System.nanoTime();
-                final long baseX = (long) snap.tx() * TileSnapshot.SIZE;
-                final long baseZ = (long) snap.tz() * TileSnapshot.SIZE;
-                for (int i = -1; i <= 32; i++) {
-                    final int idx = i + 1;
-                    final long wx = (baseX + i) * cell;
-                    final long wz = (baseZ + i) * cell;
-                    final ColumnView vt = store.column((int) wx, (int) ((baseZ - 1) * cell));
-                    ringH[0 * 34 + idx] = vt == null || !vt.present() ? BorderHeights.NONE : vt.height();
-                    final ColumnView vb = store.column((int) wx, (int) ((baseZ + 32) * cell));
-                    ringH[33 * 34 + idx] = vb == null || !vb.present() ? BorderHeights.NONE : vb.height();
-                    final ColumnView vl = store.column((int) ((baseX - 1) * cell), (int) wz);
-                    ringH[idx * 34 + 0] = vl == null || !vl.present() ? BorderHeights.NONE : vl.height();
-                    final ColumnView vr = store.column((int) ((baseX + 32) * cell), (int) wz);
-                    ringH[idx * 34 + 33] = vr == null || !vr.present() ? BorderHeights.NONE : vr.height();
-                }
+                // 主线程先把 34×34 的边界环采成纯数组（pipeline 只读它）；采样口径统一在 TileBorders。
+                final BorderHeights borders = com.lodview.pipeline.TileBorders.sample(store, tx, tz);
                 com.lodview.core.Diag.borders(System.nanoTime() - brdT0, 132);
-                final BorderHeights borders = (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
                 // 构建交给单线程 worker：快照、环高数组、options 都是不可变输入，
                 // pipeline 只读它们 + 静态常量，所以不需要加锁。
                 final int ver = version;
@@ -1371,7 +1347,7 @@ public final class LodRuntime {
                     ((long) backend.usedBytes() + (stack != null ? stack.arenaUsedBytes() : 0)) >> 20,
                     ((long) backend.capacityBytes() + (stack != null ? stack.arenaCapacityBytes() : 0)) >> 20,
                     backend.copiesCount(), backend.copiesBytes() >> 20,
-                    store.stats().tiles(), building.size(), meshResults.size(), DIRTY_TILES.size(),
+                    store.stats().tiles(), building.size(), meshResults.size(), dirty.size(),
                     LodCacheStore.loadedSize(),
                     LodGenQueue.memStats(), RegionSampler.memStats());
         }
@@ -1489,7 +1465,7 @@ public final class LodRuntime {
         // 只在 L2 自身范围内入队：GEN/region 会为远处（L3/L4）区块回调这里，
         // 不过滤会把远处 tile 写进 L2 store（1.5.40 实测 tiles 从 533 涨到 13404）。
         if (l2TileRelevant(rt, tx, tz)) {
-            enqueueTile(MapLodStore.key(tx, tz));
+            rt.enqueueTile(MapLodStore.key(tx, tz));
         }
         // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
         rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
@@ -1529,7 +1505,7 @@ public final class LodRuntime {
                 if (rt.store.demoteLive(tx, tz) > 0) {
                     changed = true;
                     if (l2TileRelevant(rt, tx, tz)) {
-                        enqueueTile(MapLodStore.key(tx, tz));
+                        rt.enqueueTile(MapLodStore.key(tx, tz));
                     }
                 }
             }
@@ -1549,9 +1525,9 @@ public final class LodRuntime {
     /** 方块被破坏/放置/邻居更新 → 所在 tile 重读，让 LIVE 数据盖掉旧的 REGION/INTERP。 */
     public static void blockChanged(int wx, int wz) {
         final int tb = L2_TILE_BLOCKS;
-        enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
         final LodRuntime rt = instance;
         if (rt != null) {
+            rt.enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
             // 地表被改（挖墙/垒墙/放建筑）：地平线表必须重算，否则新地形不参与遮挡，
             // 表现为“挖开一堵墙后最多 3 秒才透光”。
             rt.markOccDirty(wx - 1, wz - 1, wx + 1, wz + 1);
@@ -1561,10 +1537,8 @@ public final class LodRuntime {
     }
 
     /** 入队去重：同一 tile 在队列里只留一份，避免邻居互相重排导致无限乒乓。 */
-    private static void enqueueTile(long k) {
-        if (QUEUED.add(k)) {
-            DIRTY_TILES.offer(k);
-        }
+    private void enqueueTile(long k) {
+        dirty.add(k);
     }
 
     /**
@@ -1592,22 +1566,20 @@ public final class LodRuntime {
         int done = 0;
         final int tb = store.tileBlocks();
         while (true) {
-            final Long k = DIRTY_TILES.peek();
+            final Long k = dirty.peek();
             if (k == null) {
                 return;
             }
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (!com.lodview.core.TilePolicy.l2DirtyRelevant(tx, tz, ctx, ctz, radius, inner, tb, px, pz)) {
-                DIRTY_TILES.poll();
-                QUEUED.remove(k);
+                dirty.poll();
                 continue;
             }
             if (budget.takeFill(1) <= 0) {
                 return;
             }
-            DIRTY_TILES.poll();
-            QUEUED.remove(k);
+            dirty.poll();
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
             if (++done >= com.lodview.core.TickQuota.L2_DRAIN) {

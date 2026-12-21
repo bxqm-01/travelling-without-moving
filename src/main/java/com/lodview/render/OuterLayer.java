@@ -76,15 +76,12 @@ final class OuterLayer {
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
-    /** GEN/region 数据到达时要重读的 tile（按本层 tile 对齐，去重）。
-     *  事件由 LodRuntime 主线程命令队列转发（并发容器保留作历史兼容保险）。 */
-    private final java.util.Queue<Long> dirty = new java.util.concurrent.ConcurrentLinkedQueue<>();
-    /** 同时最多保留多少条待重读事件；满了就丢并计数（M1-B 会加 repair）。 */
+    /** 同时最多保留多少条待重读事件；满了就丢并计数（由低频对账修复）。 */
     private static final int DIRTY_CAP = 512;
-    private int dirtyDropped;
+    /** GEN/region/方块事件到达时要重读的 tile（按本层 tile 对齐，去重）。 */
+    private final DirtyQueue dirty = new DirtyQueue(DIRTY_CAP);
     /** 低频对账周期（tick）：30 秒。 */
     private static final int REPAIR_PERIOD = 600;
-    private final java.util.Set<Long> dirtySet = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
     private volatile int playerTileX;
     private volatile int playerTileZ;
@@ -100,6 +97,34 @@ final class OuterLayer {
     private int evictRadius = -1;
     private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
     private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
+    /** 唯一删除路径的落点：与 L2 共用 TileEvictor 的清理语义。 */
+    private final TileEvictor.Sink evictSink = new TileEvictor.Sink() {
+        @Override
+        public void forgetRecord(long key) {
+            gate.forget(key);
+            gate.removeRecord(key);
+            buildFailLogged.remove(key);
+        }
+
+        @Override
+        public void disposeMesh(int tx, int tz) {
+            backend.dispose(tx, tz);
+        }
+
+        @Override
+        public void dropData(int tx, int tz) {
+            com.lodview.client.LodCacheStore.release(cell(), tx, tz);
+            layer.store().removeTile(tx, tz);
+            if (mist != null) {
+                mist.tileUnloaded(tx, tz, tileBlocks);
+            }
+        }
+
+        @Override
+        public void forgetFill(int tx, int tz) {
+            layer.filler().forget(tx, tz);
+        }
+    };
 
     OuterLayer(LayerLayout.Layer layout, int skipTiles, ColumnSupplier supplier) {
         this.layout = layout;
@@ -289,16 +314,16 @@ final class OuterLayer {
 
     /** 脏事件因队列满被丢弃的累计次数（诊断用，不参与逻辑）。 */
     int dirtyDropped() {
-        return dirtyDropped;
+        return dirty.dropped();
     }
 
     /** 每 30 秒一次的低频对账：只在有事件被丢弃时补扫本层环带。
      *  不读数据、不构建，只做 version 比较 + 入队，成本约 460 个 tile。 */
     private void repairDirty() {
-        if (dirtyDropped == 0) {
+        if (dirty.dropped() == 0) {
             return;
         }
-        dirtyDropped = 0;
+        dirty.takeDropped();
         final int dr = demandRadius();
         for (int ring = skipTiles; ring <= dr; ring++) {
             for (int dz = -ring; dz <= ring; dz++) {
@@ -320,8 +345,6 @@ final class OuterLayer {
     /** 传送/跨维度：旧位置的待重读 tile 全部作废（否则新位置先花几十 tick 处理旧脏块）。 */
     void flush() {
         dirty.clear();
-        dirtySet.clear();
-        dirtyDropped = 0;
     }
 
     /** 每 tick 最多重读 1 个脏 tile（U1 起纳入 WorkBudget 记账；此前固定 4 个/层不计账）。 */
@@ -336,7 +359,6 @@ final class OuterLayer {
             final int tz = TileKey.tz(key);
             if (!TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, demandRadius(), skipTiles)) {
                 dirty.poll();
-                dirtySet.remove(key);
                 com.lodview.client.LodCacheStore.release(cell(), tx, tz);
                 continue;
             }
@@ -344,7 +366,6 @@ final class OuterLayer {
                 return;
             }
             dirty.poll();
-            dirtySet.remove(key);
             final int before = layer.store().version(tx, tz);
             layer.filler().forget(tx, tz);
             layer.filler().fillTile(tx, tz, ticks);
@@ -611,16 +632,7 @@ final class OuterLayer {
     }
 
     private void evictTile(long k, int tx, int tz) {
-        gate.forget(k);
-        layer.filler().forget(tx, tz);
-        com.lodview.client.LodCacheStore.release(cell(), tx, tz);
-        layer.store().removeTile(tx, tz);
-        layer.records().remove(k);
-        backend.dispose(tx, tz);
-        if (mist != null) {
-            mist.tileUnloaded(tx, tz, tileBlocks);
-        }
-        buildFailLogged.remove(k);
+        TileEvictor.evict(evictSink, k, tx, tz);
     }
 
     private void fullEvictSweep(int ctx, int ctz, int limit) {
@@ -690,7 +702,7 @@ final class OuterLayer {
             return false;
         }
         // 边界环必须在主线程采（store 非线程安全），worker 只读数组。
-        final BorderHeights border = borders(tx, tz);
+        final BorderHeights border = com.lodview.pipeline.TileBorders.sample(layer.store(), tx, tz);
         final int ep = epoch;
         buildPool.execute(() -> {
             final long bt0 = System.nanoTime();
@@ -799,21 +811,13 @@ final class OuterLayer {
     /** 入队一个待重读 tile；满则计数丢弃（M1-B 会把丢弃改成 overflow 修复）。 */
     private void enqueueDirty(int tx, int tz) {
         final long key = com.lodview.core.TileKey.of(tx, tz);
-        if (dirtySet.size() >= DIRTY_CAP) {
-            dirtyDropped++;
-            return;
-        }
-        if (dirtySet.add(key)) {
-            dirty.add(key);
-        }
+        dirty.add(key);
     }
 
     /** 对账专用：修复键超过 DIRTY_CAP 时也强制入队（低频、数量受环带大小约束），保证修复能落队。 */
     private void enqueueDirtyForced(int tx, int tz) {
         final long key = com.lodview.core.TileKey.of(tx, tz);
-        if (dirtySet.add(key)) {
-            dirty.add(key);
-        }
+        dirty.addForced(key);
     }
 
     void draw(FrustumInfo frustum) {
@@ -872,30 +876,4 @@ final class OuterLayer {
                 MeshOptions.LightMode.LIGHTMAP, true);
     }
 
-    /** 34×34 边界环：只采外圈 132 格（pipeline 只会读越界的 nx/nz），内圈填 NONE。 */
-    private BorderHeights borders(int tx, int tz) {
-        final int cell = layer.cell();
-        final int[] ringH = new int[34 * 34];
-        java.util.Arrays.fill(ringH, BorderHeights.NONE);
-        final long baseX = (long) tx * TileSnapshot.SIZE;
-        final long baseZ = (long) tz * TileSnapshot.SIZE;
-        for (int i = -1; i <= 32; i++) {
-            final int idx = i + 1;
-            final long wx = (baseX + i) * cell;
-            final long wz = (baseZ + i) * cell;
-            final ColumnView vt = layer.store().column((int) wx, (int) ((baseZ - 1) * cell));
-            ringH[0 * 34 + idx] = vt == null || !vt.present() || vt.state() == State.NONE
-                    ? BorderHeights.NONE : vt.height();
-            final ColumnView vb = layer.store().column((int) wx, (int) ((baseZ + 32) * cell));
-            ringH[33 * 34 + idx] = vb == null || !vb.present() || vb.state() == State.NONE
-                    ? BorderHeights.NONE : vb.height();
-            final ColumnView vl = layer.store().column((int) ((baseX - 1) * cell), (int) wz);
-            ringH[idx * 34 + 0] = vl == null || !vl.present() || vl.state() == State.NONE
-                    ? BorderHeights.NONE : vl.height();
-            final ColumnView vr = layer.store().column((int) ((baseX + 32) * cell), (int) wz);
-            ringH[idx * 34 + 33] = vr == null || !vr.present() || vr.state() == State.NONE
-                    ? BorderHeights.NONE : vr.height();
-        }
-        return (lx, lz) -> ringH[(lz + 1) * 34 + (lx + 1)];
-    }
 }
