@@ -408,14 +408,6 @@ public final class LodGenQueue {
         }
     }
 
-    private static void enqueue(int ring, int cx, int cz) {
-        if (ring >= OUTER_BAND_BONUS_FROM) {
-            OUTER.add(new ChunkPos(cx, cz));
-        } else {
-            PENDING.add(new ChunkPos(cx, cz));
-        }
-    }
-
     private static final int REFILL_CAP_INNER = 4096;
     private static final int REFILL_CAP_OUTER = 2048;
 

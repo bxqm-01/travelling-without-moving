@@ -76,12 +76,8 @@ final class OuterLayer {
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
-    /** 同时最多保留多少条待重读事件；满了就丢并计数（由低频对账修复）。 */
-    private static final int DIRTY_CAP = 512;
     /** GEN/region/方块事件到达时要重读的 tile（按本层 tile 对齐，去重）。 */
-    private final DirtyQueue dirty = new DirtyQueue(DIRTY_CAP);
-    /** 低频对账周期（tick）：30 秒。 */
-    private static final int REPAIR_PERIOD = 600;
+    private final DirtyQueue dirty = new DirtyQueue(com.lodview.core.Tuning.OUTER_DIRTY_CAP);
     /** 上一 tick 的玩家 tile，用来在回调线程判定“这个 tile 是不是 L3 区的”。 */
     private volatile int playerTileX;
     private volatile int playerTileZ;
@@ -89,8 +85,6 @@ final class OuterLayer {
     private volatile int recFill;
     private volatile int recBuild;
     private volatile int recEvict;
-    /** U1：淘汰隔 tick 跑、环形枚举候选、限流 256/tick，容器复用。 */
-    private static final int MAX_EVICT_PER_TICK = 256;
     private int evictPhase;
     private int evictCtx = Integer.MIN_VALUE;
     private int evictCtz = Integer.MIN_VALUE;
@@ -141,7 +135,7 @@ final class OuterLayer {
         // 否则 1792–2048 这段即使 region 里有数据也永远不显示（1.5.29）。
         // 阶段 B（墨水式加载）：开了以后所有外层都从 skipTiles 起步，由 InkPolicy 的 cap 逐环放行。
         this.radiusTiles = initialRadius();
-        this.nextGrowTick = 600;
+        this.nextGrowTick = com.lodview.core.Tuning.GROW_INTERVAL_TICKS;
         this.backend = new GlRenderBackend(tileBlocks);
         this.gate = new RebuildGate(layer.records());
         this.supplier = supplier;
@@ -195,7 +189,7 @@ final class OuterLayer {
     void resetInk() {
         radiusTiles = initialRadius();
         inkCapTiles = inkOn ? 0 : maxRadiusTiles;
-        nextGrowTick = ticks + 600;
+        nextGrowTick = ticks + com.lodview.core.Tuning.GROW_INTERVAL_TICKS;
         coverPct = 0;
     }
 
@@ -489,7 +483,7 @@ final class OuterLayer {
         if ((ticks % 20) == 0 && (LodRuntime.debugHud() || LodRuntime.reconcileAct())) {
             reconcileStats();
         }
-        if ((ticks % REPAIR_PERIOD) == 0) {
+        if ((ticks % com.lodview.core.Tuning.OUTER_REPAIR_PERIOD_TICKS) == 0) {
             repairDirty();
         }
         if ((ticks % 200) == 0) {
@@ -498,9 +492,9 @@ final class OuterLayer {
         // P2 先窄后宽：当前半径内 95% 的 tile 都有完整 1024 列，才向外扩一格；
         // 每扩一格至少再等 600 tick（30s），避免“数据刚到就立刻扩、最外圈永远半成品”。
         if (radiusTiles < maxRadiusTiles && (!inkOn || radiusTiles < inkCapTiles)
-                && ticks >= nextGrowTick && coverPct >= 95) {
+                && ticks >= nextGrowTick && coverPct >= com.lodview.core.Tuning.GROW_COVERAGE_PERCENT) {
             radiusTiles++;
-            nextGrowTick = ticks + 600;
+            nextGrowTick = ticks + com.lodview.core.Tuning.GROW_INTERVAL_TICKS;
             LOG.info("[TWM] L{} radius {} -> {} (coverage ready)", index(), radiusTiles - 1, radiusTiles);
         }
 
@@ -611,7 +605,7 @@ final class OuterLayer {
         evictRadius = hardRadius;
         int n = 0;
         final java.util.Iterator<Long> it = evictPending.iterator();
-        while (it.hasNext() && n < MAX_EVICT_PER_TICK) {
+        while (it.hasNext() && n < com.lodview.core.Tuning.MAX_EVICT_PER_TICK) {
             final long k = it.next();
             it.remove();
             final int tx = TileKey.tx(k);
@@ -653,7 +647,7 @@ final class OuterLayer {
                 evictPending.add(k);
             }
         }
-        if (evictPending.size() > MAX_EVICT_PER_TICK) {
+        if (evictPending.size() > com.lodview.core.Tuning.MAX_EVICT_PER_TICK) {
             evictSort.clear();
             evictSort.addAll(evictPending);
             final int fx = ctx;
@@ -872,8 +866,7 @@ final class OuterLayer {
     }
 
     private MeshOptions options() {
-        return new MeshOptions(layer.cell(), -0.05f, MeshOptions.SKIRT_DEPTH, true,
-                MeshOptions.LightMode.LIGHTMAP, true);
+        return MeshOptions.defaultFor(layer.cell());
     }
 
 }

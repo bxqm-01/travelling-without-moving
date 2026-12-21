@@ -33,4 +33,9 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
 
     public static final MeshOptions DEFAULT =
             new MeshOptions(1, -0.05f, SKIRT_DEPTH, true, LightMode.LIGHTMAP, false);
+
+    /** 运行时唯一的标准选项（各层只传 cell，不各自拼字段）。 */
+    public static MeshOptions defaultFor(int cell) {
+        return new MeshOptions(cell, -0.05f, SKIRT_DEPTH, true, LightMode.LIGHTMAP, true);
+    }
 }

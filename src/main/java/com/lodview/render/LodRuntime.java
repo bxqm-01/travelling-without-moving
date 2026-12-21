@@ -72,18 +72,7 @@ public final class LodRuntime {
 
     private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
-    /** 与 {@code LodTileFiller} 的三参构造对齐：3 轮 INTERP 扩散，边界过渡更连续。 */
-    private static final int INTERP_PASSES = 3;
-    /** 每客户端 tick 最多新填 2 个 tile：单帧建 mesh 预算 ≤3ms 的一半留给重建。 */
-    private static final int FILL_BUDGET_TILES = 6;
-    /** 上传预算：约 4–6 个 tile/tick（单 tile ≈278KB，槽留 25%）。队首允许超发一次。 */
-    private static final long UPLOAD_BUDGET_BYTES = 2L * 1024 * 1024;
-    /** 背压：在途构建/待上传过多时不再提交新任务。 */
-    private static final int MAX_INFLIGHT_BUILDS = 16;
-    private static final int MAX_PENDING_UPLOADS = 32;
-    /** 每 tick 重读几个脏 tile（与填充共用层预算）。 */
-    private static final int DRAIN_BUDGET_TILES = 6;
-    private static final int SCAN_BUDGET_TILES = 512;
+    /** 数值常量统一见 {@link com.lodview.core.Tuning}。 */
     /**
      * C3 第 3 步开关（默认关）：开启后 1 Hz 对账把 FILL 差异真正入队，
      * 同时把逐 tick 扫描预算从 512 降到 64 当双保险。开关只读系统属性，
@@ -110,21 +99,15 @@ public final class LodRuntime {
     }
 
     private static int scanBudgetTiles() {
-        return RECONCILE_ACT ? 64 : SCAN_BUDGET_TILES;
+        return RECONCILE_ACT
+                ? com.lodview.core.Tuning.SCAN_BUDGET_TILES_RECONCILE
+                : com.lodview.core.Tuning.SCAN_BUDGET_TILES;
     }
 
     /**
      * 被原版覆盖后先等多少 tick 再让位：区块“在内存里”不等于它“已经画出来”，
      * Sodium 的重建是异步排队的；立刻挖空会在四个交界方向留下瞬时小三角。
      */
-    private static final int CARVE_GRACE_TICKS = 40;
-    /**
-     * 半径上限（tile）：23×32 = 736 格，tile 23 覆盖 [736,768)，正好抵达 L3 起点。
-     * 取 24 会多出 768–800 与 L3 重叠 32 格（同一表面两层各画一次，深度打架 + 遮挡效果无法辨认）。
-     */
-    private static final int MAX_RADIUS_TILES = 23;
-    /** 每 tick 最多淘汰多少个 tile：视距缩小时避免一帧上千次 GL 删除（传送另有硬重置）。 */
-    private static final int MAX_EVICT_PER_TICK = 256;
 
     /**
      * C1/C2/U1：淘汰隔 tick 跑、容器复用；稳态只枚举“新越界”的环（{@link com.lodview.core.EvictRing}），
@@ -161,9 +144,6 @@ public final class LodRuntime {
             new java.util.concurrent.LinkedBlockingQueue<>(8192);
     private static final int CHUNK_CMDS_PER_TICK = 1024;
 
-    /** 顶面贪心合并常开（没有开关）。 */
-    private static final boolean greedyTop = true;
-
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
     private final LodLayer layer;
     /** L3: cell=2, 768-1024. null = disabled. */
@@ -173,8 +153,7 @@ public final class LodRuntime {
     private final MistField mist = new MistField();
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 / 贪心。 */
     private MeshOptions meshOptions() {
-        return new MeshOptions(store.cell(), -0.05f, MeshOptions.SKIRT_DEPTH, true,
-                MeshOptions.LightMode.LIGHTMAP, greedyTop);
+        return MeshOptions.defaultFor(store.cell());
     }
     private final ColumnPipeline pipeline = new ColumnPipeline();
     private final GlRenderBackend backend = new GlRenderBackend();
@@ -297,7 +276,7 @@ public final class LodRuntime {
     private int prevPlayerTx = Integer.MIN_VALUE;
     private int prevPlayerTz = Integer.MIN_VALUE;
     private long inkDwellTicks;
-    private volatile int inkL2DemandTiles = MAX_RADIUS_TILES;
+    private volatile int inkL2DemandTiles = com.lodview.core.Tuning.L2_MAX_RADIUS_TILES;
     private volatile int inkL3Cap = 16;
     private volatile int inkL4Cap = 16;
     private volatile int inkGenChunks = 64;
@@ -376,7 +355,8 @@ public final class LodRuntime {
                 (x0, z, step, count, need, out) -> RegionSampler.sampleRow(mc, x0, z, step, count, need, out),
                 LodGenQueue::dataAt, false);
         this.supplier = baseSupplier;
-        this.layer = new LodLayer(LayerLayout.byCell(1), supplier, INTERP_PASSES, MAX_RADIUS_TILES);
+        this.layer = new LodLayer(LayerLayout.byCell(1), supplier,
+                com.lodview.core.Tuning.INTERP_PASSES, com.lodview.core.Tuning.L2_MAX_RADIUS_TILES);
         this.stack = new com.lodview.render.LayerStack();
         for (com.lodview.core.LayerLayout.Layer planLayer : com.lodview.core.LayerPlan.active()) {
             if (planLayer.cell() == 1) {
@@ -401,7 +381,7 @@ public final class LodRuntime {
             inkGenApplied = inkGenChunks;
             com.lodview.client.LodGenQueue.setGenRadius(inkGenChunks);
         } else {
-            inkL2DemandTiles = MAX_RADIUS_TILES;
+            inkL2DemandTiles = com.lodview.core.Tuning.L2_MAX_RADIUS_TILES;
             com.lodview.client.LodGenQueue.setGenRadius(64);
         }
         if (!this.stack.isEmpty()) {
@@ -1054,7 +1034,7 @@ public final class LodRuntime {
         // B1：总 fill 桶按实际外层数计算；L2 的 fill/drain/refresh 与每层的 drain/fill 统一记到 WorkBudget。
         final int outerCount = stack != null ? stack.size() : 0;
         budget = new WorkBudget(com.lodview.core.TickQuota.fillTotal(outerCount),
-                spec.budget(REBUILD_SUBMIT_BUDGET) + outerCount, UPLOAD_BUDGET_BYTES);
+                spec.budget(REBUILD_SUBMIT_BUDGET) + outerCount, com.lodview.core.Tuning.UPLOAD_BUDGET_BYTES);
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -1198,7 +1178,8 @@ public final class LodRuntime {
         // 每层留 OUTER_BUILD 个名额（build 总桶同步 +outerCount，L2 份额仍为 8-outerCount）。
         final int buildReserve = stack != null
                 ? stack.size() * com.lodview.core.TickQuota.OUTER_BUILD : 0;
-        final boolean backpressure = meshResults.size() >= MAX_PENDING_UPLOADS || building.size() >= MAX_INFLIGHT_BUILDS;
+        final boolean backpressure = meshResults.size() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS
+                || building.size() >= com.lodview.core.Tuning.MAX_INFLIGHT_BUILDS;
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
                 && budget.buildRemaining() > buildReserve) {
             if (!scanWalk.next(scanPos)) {
@@ -1224,7 +1205,7 @@ public final class LodRuntime {
                             carveSeen.put(k, nowTick);
                             continue;
                         }
-                        if (nowTick - since < CARVE_GRACE_TICKS) {
+                        if (nowTick - since < com.lodview.core.Tuning.CARVE_GRACE_TICKS) {
                             continue;
                         }
                         if (gate.hasBuilt(k) || store.version(tx, tz) >= 0) {
@@ -1407,7 +1388,7 @@ public final class LodRuntime {
             if (mesh.vertexCount() > 0) {
                 mist.tileLoaded(r.tx(), r.tz(), store.tileBlocks());
                 rebuiltAcc++;
-                if (savesThisTick < 8) {
+                if (savesThisTick < com.lodview.core.Tuning.CACHE_SAVES_PER_TICK) {
                     if (r.snap() != null) {
                         LodCacheStore.submitSave(store.cell(), r.snap());
                         savesThisTick++;
@@ -1704,7 +1685,7 @@ public final class LodRuntime {
         // 限流删除：每次最多 256 个，排不完的留在 evictPending 下次先删。
         int n = 0;
         final java.util.Iterator<Long> it = evictPending.iterator();
-        while (it.hasNext() && n < MAX_EVICT_PER_TICK) {
+        while (it.hasNext() && n < com.lodview.core.Tuning.MAX_EVICT_PER_TICK) {
             final long k = it.next();
             it.remove();
             final int tx = TileKey.tx(k);
@@ -1742,7 +1723,7 @@ public final class LodRuntime {
                 evictPending.add(k);
             }
         }
-        if (evictPending.size() > MAX_EVICT_PER_TICK && evictSort.size() > 0) {
+        if (evictPending.size() > com.lodview.core.Tuning.MAX_EVICT_PER_TICK && evictSort.size() > 0) {
             evictSort.clear();
             evictSort.addAll(evictPending);
             final int fx = ctx;
@@ -1937,7 +1918,7 @@ public final class LodRuntime {
             return;
         }
         // 背压：读回 16/tick、预取 24/tick；不设上限时 LOADED 净增 8/tick（单世界~22MB）。
-        if (LodCacheStore.loadedSize() >= 512) {
+        if (LodCacheStore.loadedSize() >= com.lodview.core.Tuning.CACHE_PREHEAT_BACKPRESSURE) {
             return;
         }
         final int demand = Math.max(1, inkL2DemandTiles);
