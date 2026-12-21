@@ -27,8 +27,8 @@ public final class SwitchCheck {
         final String backend = read(src + "/com/lodview/render/GlRenderBackend.java");
         check("GlRenderBackend uses SwitchTable", backend.contains("SwitchTable.multiDraw()"), "nomultidraw 无读取点");
         check("GlRenderBackend uses SwitchTable mist", backend.contains("SwitchTable.mist()"), "mistoff 无读取点");
-        final String compositor = read(src + "/com/lodview/client/LodCompositor.java");
-        check("LodCompositor uses SwitchTable", compositor.contains("SwitchTable.scissor()"), "noscissor 无读取点");
+        final String renderTargets = read(src + "/com/lodview/client/LodRenderTargets.java");
+        check("LodRenderTargets uses SwitchTable", renderTargets.contains("SwitchTable.scissor()"), "noscissor 无读取点");
         checks += 3;
         final String runtime = read(src + "/com/lodview/render/LodRuntime.java");
         check("LodRuntime uses SwitchTable reconcile", runtime.contains("SwitchTable.reconcileAct()"), "reconcile 无读取点");

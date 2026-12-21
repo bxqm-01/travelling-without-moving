@@ -79,16 +79,8 @@ public final class GlRenderBackend implements RenderBackend {
     private boolean multiDrawErrorLogged;
     /** 复用 projection×view，避免每层每帧 new 一个 Matrix4f。 */
     private final Matrix4f vpScratch = new Matrix4f();
-    /** 按 ShaderInstance 身份缓存 uniform 对象，避免每帧按名字查找 5 次。 */
-    private ShaderInstance uniformShader;
-    private Uniform depthAUniform;
-    private Uniform depthBUniform;
-    private Uniform fogColorUniform;
-    private Uniform fogHUniform;
-    private Uniform fogFarUniform;
-    private Uniform mistOnUniform;
-    private Uniform mistOriginUniform;
-    private Uniform mistSpanUniform;
+    /** uniform 缓存与绑定（深度/雾/水汽），与 GL state/VBO/绘制分离。 */
+    private final TerrainUniforms uniforms = new TerrainUniforms();
 
     /** V1 水汽距离场（各层共享同一实例，纹理在 MistTexture 里只上传一份）。 */
     private MistField mist;
@@ -160,45 +152,7 @@ public final class GlRenderBackend implements RenderBackend {
             // 关键：必须走原版的 setDefaultUniforms —— 它会把 Sampler0..11 逐个设成
             // RenderSystem.getShaderTexture(i)（lightmap 在 unit 2）。只手动设 ModelViewMat/ProjMat
             // 会让 Sampler2 停在默认 0，光照查错纹理 ⇒ 整片远景发黑（1.2.41–43 的黑屏根因）。
-            shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, view, proj, mc.getWindow());
-            if (uniformShader != shader) {
-                uniformShader = shader;
-                depthAUniform = shader.getUniform("DepthA");
-                depthBUniform = shader.getUniform("DepthB");
-                fogColorUniform = shader.getUniform("TmxFogColor");
-                fogHUniform = shader.getUniform("TmxFogH");
-                fogFarUniform = shader.getUniform("TmxFogFar");
-                mistOnUniform = shader.getUniform("TmxMistOn");
-                mistOriginUniform = shader.getUniform("TmxMistOrigin");
-                mistSpanUniform = shader.getUniform("TmxMistSpan");
-            }
-            if (depthAUniform != null) {
-                depthAUniform.set(depthA);
-            }
-            if (depthBUniform != null) {
-                depthBUniform.set(depthB);
-            }
-            // 阶段 C：雾色取原版当前帧的 shader fog color（昼夜/天气/群系自动同步）。
-            if (fogColorUniform != null) {
-                final float[] fc = RenderSystem.getShaderFogColor();
-                fogColorUniform.set(fc[0], fc[1], fc[2], 1.0f);
-            }
-            if (fogHUniform != null) {
-                fogHUniform.set(fogFar > 1.0f ? FogCurve.H : 1.0e30f);
-            }
-            if (fogFarUniform != null) {
-                fogFarUniform.set(fogFar > 1.0f ? fogFar : 0.0f);
-            }
-            if (mistOnUniform != null) {
-                mistOnUniform.set(mistOn ? 1.0f : 0.0f);
-            }
-            if (mistOn && mistOriginUniform != null) {
-                mistOriginUniform.set((float) mist.originCellX() * MistField.CELL,
-                        (float) mist.originCellZ() * MistField.CELL);
-            }
-            if (mistOn && mistSpanUniform != null) {
-                mistSpanUniform.set((float) mist.spanCells() * MistField.CELL);
-            }
+            uniforms.apply(shader, mc, view, proj, depthA, depthB, fogFar, mistOn, mist);
             shader.apply();
 
             GL30.glBindVertexArray(arena.vao());
