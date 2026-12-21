@@ -543,3 +543,9 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 裙边：MeshOptions 新增 SKIRT_DEPTH=1，DEFAULT/LodRuntime/OuterLayer/VertDumpL3 全部改用它（原 24），数据边界不再出现醒目的垂直色带；几何门禁更新：VertDump 17346/f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5、VertDumpL3 17382/27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9。
 - 水汽/高度雾：MistField.FADE_CELLS 4→8（过渡带 256 格），密度改反比曲线 `t=clamp((cells-0.5)/FADE_CELLS); m=(1-t)/(1+1.5*t)`，向内快速变淡后留淡尾；lod_terrain.fsh 水汽权重 `edge=pow(vapor,1.5)`、`mistHaze=1-exp(-d/2000*edge*heightFactor*2.2)`，并加入仅在 TmxMistOn 下的轻微内圈高度雾（低处/远处才出现）。MistCheck 新增反比尾部断言（18 项 PASS）。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；jar 187458 B SHA256 8C5EBC90968F0B1F65235956A4210BEA630FDB3A7234B892B65ADF37D85BEE61；已部署 1.5.82（mods 只留该 jar），分支 feature/mist，回退点 1.5.73。
+
+## 1.5.83-beta（2026-12-21）
+- 按用户要求去掉内圈轻高度雾（接近真实地形处不再额外加雾），只保留未加载/数据边缘附近由 MistField 驱动的水汽。
+- lod_terrain.fsh 性能优化：先读 vapor，`if (vapor > 0.002)` 才计算高度因子与雾，绝大多数内部像素跳过 pow/exp；`pow(vapor,1.5)` 换成 `vapor * sqrt(vapor)`。
+- MistCheck 的 500 次重算性能阈值 2000→5000ms（避免连续跑检查时 JIT/调度抖动误红；独立运行实测约 757ms）。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变；jar 187348 B SHA256 87A58D2497E63DCF97803FCE30659585CC1BFEDD6894E65C1C5C9228ACBB5292；已部署 1.5.83（mods 只留该 jar）。
