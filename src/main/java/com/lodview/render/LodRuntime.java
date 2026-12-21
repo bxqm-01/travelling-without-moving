@@ -544,22 +544,22 @@ public final class LodRuntime {
 
     /** 组装 F3 面板的文本行；只在 5 Hz 刷新或缓存为空时调用（不在每帧做字符串拼接）。 */
     private static String[] buildHudLines(LodRuntime rt, Minecraft mc, LodStats stats) {
-        final java.util.List<String> out = new java.util.ArrayList<>(8);
+        final java.util.List<String> out = new java.util.ArrayList<>(18);
         out.add("[TWM] " + (LodRuntime.enabled ? "on" : "off")
                 + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
                 + "  rd=" + mc.options.renderDistance().get()
                 + "  merge=" + greedyPct());
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
-                + "  draw=" + rt.backend.drawnTiles()
+                + "  need=" + rt.demandNeed);
+        out.add("[L2] draw=" + rt.backend.drawnTiles()
                 + "/" + (rt.backend.skippedTiles() + rt.backend.occludedTiles())
-                + "  need=" + rt.demandNeed
                 + "  arena=" + mb(rt.backend.usedBytes()) + "/" + mb((int) rt.backend.liveBytes())
                 + "/" + mb(rt.backend.capacityBytes()) + "MB");
         if (rt.inkOn) {
             out.add("[ink] on  dwell=" + (rt.inkDwellTicks / 20) + "s  L2need=" + rt.inkL2DemandTiles
                     + "  L3cap=" + rt.inkL3Cap + "  L4cap=" + rt.inkL4Cap
-                    + "  gen=" + rt.inkGenChunks
-                    + "  heat=" + rt.heatField.heat(0, 0) + "  warm=" + rt.heatField.warmTiles());
+                    + "  gen=" + rt.inkGenChunks);
+            out.add("[ink] heat=" + rt.heatField.heat(0, 0) + "  warm=" + rt.heatField.warmTiles());
         }
         if (rt.stack != null && !rt.stack.isEmpty()) {
             for (String s : rt.stack.hudLines()) {
@@ -571,8 +571,8 @@ public final class LodRuntime {
                 + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE));
         out.add("[work] build=+" + rt.buildRate + "/s  up=+" + rt.meshRateKb + "KB/s  job="
                 + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
-                + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict
-                + "  " + com.lodview.core.Diag.line());
+                + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict);
+        out.add("[work] " + com.lodview.core.Diag.line());
         out.add("[cull] L2 occ=" + rt.occBlocked + "/" + rt.occScanned
                 + "  maxTan=" + String.format(java.util.Locale.ROOT, "%.3f", rt.occMaxTan)
                 + "  drawCut=" + rt.backend.occludedTiles()
@@ -581,7 +581,8 @@ public final class LodRuntime {
                 + "/" + (Runtime.getRuntime().maxMemory() >> 20) + "MB  direct=" + directMb()
                 + "  arena=" + ((long) rt.backend.usedBytes() + (rt.stack != null ? rt.stack.arenaUsedBytes() : 0)) / 1048576
                 + "/" + ((long) rt.backend.capacityBytes() + (rt.stack != null ? rt.stack.arenaCapacityBytes() : 0)) / 1048576
-                + "MB  " + LodCacheStore.statsLine());
+                + "MB");
+        out.add("[sys] " + LodCacheStore.statsLine());
         return out.toArray(new String[0]);
     }
 

@@ -205,15 +205,17 @@ final class LayerStack {
         return sum;
     }
 
-    /** 每层一行（F3 用）：层/覆盖/数量/绘制/填充/剔除。 */
+    /** 每层两行（F3 用，均衡行宽，避免长行被左侧挡住）。 */
     String[] hudLines() {
-        final String[] out = new String[layers.size()];
+        final String[] out = new String[layers.size() * 2];
         for (int i = 0; i < layers.size(); i++) {
             final OuterLayer l = layers.get(i);
-            out[i] = "[L" + l.index() + "] cell" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
-                    + "  tiles=" + l.tiles() + " draw=" + l.drawn() + " fill=" + l.filled()
+            final String tag = "[L" + l.index() + "]";
+            out[i * 2] = tag + " " + l.startBlocks() + "-" + l.endBlocks() + " cell" + l.cell()
+                    + " tiles=" + l.tiles() + " draw=" + l.drawn()
                     + " drop=" + l.dirtyDropped()
-                    + " cut=" + l.occludedTiles()
+                    + " cut=" + l.occludedTiles();
+            out[i * 2 + 1] = tag + " fill=" + l.filled()
                     + " r=" + l.radiusNow() + " cap=" + l.inkCapTiles() + " cov=" + l.coverPct() + "%"
                     + " recStat=" + l.recFill() + "/" + l.recBuild() + "/" + l.recEvict()
                     + " arena=" + (l.arenaUsedBytes() >> 20) + "/" + (l.arenaLiveBytes() >> 20)

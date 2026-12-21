@@ -549,3 +549,7 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - lod_terrain.fsh 性能优化：先读 vapor，`if (vapor > 0.002)` 才计算高度因子与雾，绝大多数内部像素跳过 pow/exp；`pow(vapor,1.5)` 换成 `vapor * sqrt(vapor)`。
 - MistCheck 的 500 次重算性能阈值 2000→5000ms（避免连续跑检查时 JIT/调度抖动误红；独立运行实测约 757ms）。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变；jar 187348 B SHA256 87A58D2497E63DCF97803FCE30659585CC1BFEDD6894E65C1C5C9228ACBB5292；已部署 1.5.83（mods 只留该 jar）。
+### 1.5.84-beta（2026-12-21）F3 HUD 行宽均衡
+- 用户反馈 F3 面板行太长、左侧被挡。LayerStack.hudLines() 每层拆两行；LodRuntime.buildHudLines() 把 L2/ink/work/sys 拆成多条标签重复的短行（约 50-70 字符/行）。
+- 纯显示改动，不触碰渲染/数据路径；uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 未变。
+- jar 187488 B，SHA256 C9A395F1070BC8C341C4EC8137FF9CC92AFFBFF87FC90C7EBFDDBE62D46D1BAF；已部署 mods（只留该 jar）。
