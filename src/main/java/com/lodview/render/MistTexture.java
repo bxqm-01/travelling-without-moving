@@ -3,6 +3,8 @@ package com.lodview.render;
 import com.lodview.core.MistField;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
@@ -13,10 +15,9 @@ final class MistTexture {
     private static int id;
     private static int lastVersion = -1;
     /**
-     * 常驻的直缓像素缓冲。每次上传都新分配 DirectByteBuffer 时，旧缓冲会交给 Cleaner/GC
-     * 回收，极端情况下驱动仍在读同一块地址 ⇒ nvoglv64 glTexSubImage2D 访问违例
-     * （2026-12-21 hs_err：nvoglv64.dll+0xb81080 in glTexSubImage2D from GlRenderBackend.draw）。
-     * 复用一个永远可达的直缓即可彻底消除这类生命期风险。
+     * 常驻的直缓像素缓冲：避免每次上传都分配一段新的 DirectByteBuffer 交给 GC/Cleaner。
+     * （1.5.80 仍崩在同一处，说明仅靠常驻缓冲不够；1.5.81 起还重点防范其它模组残留的
+     * UNPACK_* / 像素解包 PBO 状态，见 ensure() 中的保存/重置/恢复。）
      */
     private static ByteBuffer pixels;
 
@@ -46,13 +47,46 @@ final class MistTexture {
             buf.put(data);
             buf.flip();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            // 其他模组可能留下“像素解包 PBO”或非默认的 UNPACK_* 状态：
+            // 一旦 GL_PIXEL_UNPACK_BUFFER 非 0，glTex(Sub)Image2D 会把 ByteBuffer 指针当 PBO 偏移，
+            // 或按残留的 ROW_LENGTH/SKIP_* 越界读取客户端内存 ⇒ nvoglv64 里随机访问违例。
+            // 上传前完整保存并重置这些状态，上传后原样恢复，不污染其它模组。
+            final int prevPbo = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+            final int prevSwap = GL11.glGetInteger(GL11.GL_UNPACK_SWAP_BYTES);
+            final int prevLsb = GL11.glGetInteger(GL11.GL_UNPACK_LSB_FIRST);
+            final int prevRow = GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH);
+            final int prevSkipRows = GL11.glGetInteger(GL11.GL_UNPACK_SKIP_ROWS);
+            final int prevSkipPixels = GL11.glGetInteger(GL11.GL_UNPACK_SKIP_PIXELS);
+            final int prevAlign = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
+            final int prevImageHeight = GL11.glGetInteger(GL12.GL_UNPACK_IMAGE_HEIGHT);
+            final int prevSkipImages = GL11.glGetInteger(GL12.GL_UNPACK_SKIP_IMAGES);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_LSB_FIRST, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-            if (lastVersion < 0) {
-                GL30.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R8, MistField.SIZE, MistField.SIZE, 0,
-                        GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, buf);
-            } else {
-                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, MistField.SIZE, MistField.SIZE,
-                        GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, buf);
+            GL11.glPixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 0);
+            GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
+            try {
+                if (lastVersion < 0) {
+                    GL30.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R8, MistField.SIZE, MistField.SIZE, 0,
+                            GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, buf);
+                } else {
+                    GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, MistField.SIZE, MistField.SIZE,
+                            GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, buf);
+                }
+            } finally {
+                GL11.glPixelStorei(GL11.GL_UNPACK_SWAP_BYTES, prevSwap);
+                GL11.glPixelStorei(GL11.GL_UNPACK_LSB_FIRST, prevLsb);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, prevRow);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, prevSkipRows);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, prevSkipPixels);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, prevAlign);
+                GL11.glPixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, prevImageHeight);
+                GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, prevSkipImages);
+                GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, prevPbo);
             }
             lastVersion = field.version();
         }

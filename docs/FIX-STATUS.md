@@ -534,3 +534,7 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 按用户反馈收窄水汽：FADE_CELLS 16→4（过渡带 512→128 格）；新增原版真实地形内圈遮罩（setInner，半径 innerTiles×32 + 128 格），该圈 mist 恒 0，雾不蔓延到真地形/LOD 交界；密度改为时间缓动（每次重算向目标靠拢 50%、至少 ±1，settled 标志），数据变化时雾渐隐/渐显而非瞬变。
 - MistCheck 适配缓动并新增内圈=0/外部=255 用例（16 项 PASS）；build.ps1 升 1.5.80-beta。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186813 B sha256 9F82FDE663A3D2A01635FA74B26500A58B40061B4264B782AA7819D38EA0895A；已部署 1.5.80（mods 只留该 jar）。
+## 1.5.81-beta（2026-12-21）
+- 1.5.80 实机再崩（错误报告-2026-12-21_18.17.01.zip，hs_err_pid7592：nvoglv64.dll glTexSubImage2D 访问违例，读取 0x...3cab1000）——栈仍是 MistTexture 上传。只常驻 DirectByteBuffer 未解决，判定更可能是其它模组残留 GL 像素解包状态（GL_PIXEL_UNPACK_BUFFER 非 0 时 glTex(Sub)Image2D 会把 ByteBuffer 当 PBO 偏移，或 UNPACK_ROW_LENGTH/SKIP_* 越界读）。
+- MistTexture.ensure 上传前保存并重置 PBO + UNPACK_SWAP_BYTES/LSB_FIRST/ROW_LENGTH/SKIP_ROWS/SKIP_PIXELS/ALIGNMENT/IMAGE_HEIGHT/SKIP_IMAGES，上传后 finally 原样恢复；常驻直缓保留。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（MistCheck 16 项）；VertDump/VertDumpL3 门禁不变；jar 187159 B sha256 66BE18B73FF4EBA9517DE45AAD30B144BCBC0C743FBC7C1C35A061D698872362；已部署 1.5.81。
