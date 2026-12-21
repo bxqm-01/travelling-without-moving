@@ -35,11 +35,15 @@ public final class MistField {
 
     private final Map<Long, Integer> activeTiles = new HashMap<>();
     private final byte[] density = new byte[SIZE * SIZE];
+    /** 未平滑的目标密度与 3×3 边界平滑后的目标密度（圆角过渡，1.5.88 C）。 */
+    private final byte[] rawTarget = new byte[SIZE * SIZE];
+    private final byte[] targetSmooth = new byte[SIZE * SIZE];
     private final short[] dist = new short[SIZE * SIZE];
     private final boolean[] innerMask = new boolean[SIZE * SIZE];
     /**
      * 距离（chamfer×3）→ 目标密度的查找表，避免每次重算对 26 万格做浮点除法/round。
-     * 与旧公式完全等价：cells=dist/3，t=clamp((cells-0.5)/FADE_CELLS)，m=(1-t)/(1+1.5t)。
+     * cells=dist/3，t=clamp((cells-0.5)/FADE_CELLS)，m=(1-t)^2/(1+1.5t)：
+     * 内端（t→1）斜率→0（C1 尾端），到边界处自然归零、不留残雾（1.5.88 C）。
      */
     private static final byte[] TARGET_BY_DIST = buildTargetTable();
     private long innerBlockX = Long.MIN_VALUE;
@@ -70,7 +74,8 @@ public final class MistField {
         for (int d = 0; d < table.length; d++) {
             final double cells = d / 3.0;
             final double t = Math.max(0.0, Math.min(1.0, (cells - 0.5) / FADE_CELLS));
-            final double m = (1.0 - t) / (1.0 + 1.5 * t);
+            final double u = 1.0 - t;
+            final double m = (u * u) / (1.0 + 1.5 * t);
             table[d] = (byte) (m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0)));
         }
         return table;
@@ -220,7 +225,19 @@ public final class MistField {
                         continue;
                     }
                     innerMask[i] = inNew;
-                    final int target = targetOf(dist[i] & 0xFFFF, inNew);
+                    rawTarget[i] = (byte) targetOf(dist[i] & 0xFFFF, inNew);
+                }
+            }
+            final int sx0 = Math.max(0, minX - 1);
+            final int sx1 = Math.min(SIZE - 1, maxX + 1);
+            final int sz0 = Math.max(0, minZ - 1);
+            final int sz1 = Math.min(SIZE - 1, maxZ + 1);
+            smoothRegion(sx0, sz0, sx1, sz1);
+            for (int z = sz0; z <= sz1; z++) {
+                final int row = z * SIZE;
+                for (int x = sx0; x <= sx1; x++) {
+                    final int i = row + x;
+                    final int target = targetSmooth[i] & 0xFF;
                     if ((density[i] & 0xFF) != target) {
                         density[i] = (byte) target;
                         version++;
@@ -348,11 +365,14 @@ public final class MistField {
                 }
             }
         }
+        for (int i = 0; i < dist.length; i++) {
+            rawTarget[i] = (byte) targetOf(dist[i] & 0xFFFF, innerMask[i]);
+        }
+        smoothRegion(0, 0, SIZE - 1, SIZE - 1);
         boolean changed = false;
         boolean same = true;
         for (int i = 0; i < dist.length; i++) {
-            final int d = dist[i] & 0xFFFF;
-            final int target = targetOf(d, innerMask[i]);
+            final int target = targetSmooth[i] & 0xFF;
             final int cur = density[i] & 0xFF;
             if (cur != target) {
                 int delta = (target - cur) / 2;
@@ -402,5 +422,33 @@ public final class MistField {
 
     public byte[] density() {
         return density;
+    }
+
+    /**
+     * 3×3 权重 [1 2 1; 2 4 2; 1 2 1]/16 平滑边界：只有 rawTarget 边界附近才有变化，
+     * 内部 0 与未加载 255 保持原值；原版内圈（innerMask）强制 0，避免雾蔓延进真实地形。
+     */
+    private void smoothRegion(int x0, int z0, int x1, int z1) {
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x++) {
+                final int i = z * SIZE + x;
+                if (innerMask[i]) {
+                    targetSmooth[i] = 0;
+                    continue;
+                }
+                int sum = 0;
+                for (int dz = -1; dz <= 1; dz++) {
+                    final int nz = Math.max(0, Math.min(SIZE - 1, z + dz));
+                    final int row = nz * SIZE;
+                    final int wz = dz == 0 ? 2 : 1;
+                    for (int dx = -1; dx <= 1; dx++) {
+                        final int nx = Math.max(0, Math.min(SIZE - 1, x + dx));
+                        final int wx = dx == 0 ? 2 : 1;
+                        sum += (rawTarget[row + nx] & 0xFF) * wx * wz;
+                    }
+                }
+                targetSmooth[i] = (byte) ((sum + 8) >> 4);
+            }
+        }
     }
 }

@@ -568,3 +568,10 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - MistField.compute()：去掉 present/next 数组，直接在 short[] dist 上做距离变换（缺席=0、已加载=INF）；仅对“内圈+已加载 tile”的包围盒做两遍 chamfer；密度目标改用静态 32 项查表 + 整数缓动（与原浮点公式等价）。scratch\MistBench 实测每次 compute 15.75ms → 3.1ms（首次）/1.17ms（预热后）。
 - 内圈单独移动时走 updateInnerOnly()：只有内圈位置变、tile 集合未变且场已收敛时，只更新新旧内圈并集包围盒内的 innerMask 翻格（约 32µs），不再全图 26 万格重算；	ilesVersion 变化或视野中心重锚时仍走完整 compute。
 - MistCheck 18 项 PASS；uild.ps1 -Check ALL CHECKS PASS；VertDump/VertDumpL3 门禁不变；jar 1.5.86-beta 已部署（回退 1.5.85）。
+## 1.5.87-beta（1.5.87 A+B：墨水驻留不再被跑动清零 + 交接式延迟卸载）
+- A：InkPolicy 拆分 teleportJump（单 tick >32 tile 才清 dwell/resetInk）与 leftAnchor（走出 4 tile 只移动锚点，不收缩 cap）。跑动时不再把 L3/L4 的 ink cap 打回 0，解决停停走走时雾/地形补块停摆。
+- B：OuterLayer/LodRuntime 淘汰加 evictSeen/evictDeferred：首次越界后至少等 Tuning.HANDOFF_GRACE_TICKS=80 tick；等待替代层覆盖（LayerStack.replacementReady：按源 tile 中心找活跃层并要求目标层 tile 已构建且未过期，L2 由 lodgate 判定）；最长等 HANDOFF_MAX_WAIT_TICKS=400 tick 后强删防泄漏。外层全表扫描阈值放宽 expected+256，避免延迟期间频繁全表。resetAll/disposeAll/hardReset/shutdown 清两张新表。
+- 门禁：ALL CHECKS PASS；VertDump erts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5、VertDumpL3 erts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9 不变。jar 	ravelling_without_moving-1.5.87-beta.jar（199951 B，SHA256 F8890A631778548BA3842619142CD987C57FD81DA88B73D57FC56B2C7B60539E）。
+## 1.5.88-beta（1.5.88 C：水汽边界圆角与 C1 尾端）
+- MistField：密度目标曲线改为 u=1-t, m=u²/(1+1.5t)（C1 尾端：内端斜率→0、归零更早、不再残留薄雾）；新增 rawTarget/targetSmooth 两数组与 3×3 权重 [1 2 1;2 4 2;1 2 1]/16 平滑（只影响边界过渡，内部 0 与未加载 255 保持；原版内圈强制 0）；updateInnerOnly 在扩大 1 格的包围盒内同步重算 raw/smooth。
+- 门禁：MistCheck PASS；ALL CHECKS PASS；VertDump/VertDumpL3 不变。jar 	ravelling_without_moving-1.5.88-beta.jar（200413 B，SHA256 见部署记录），已部署 mods（只留该 jar）；回退点 1.5.86。
