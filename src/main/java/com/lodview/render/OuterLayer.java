@@ -76,8 +76,8 @@ final class OuterLayer {
     /** 内圈让位半径（tile 数）：这些 tile 由 L2 画。 */
     private final int skipTiles;
     private int ticks;
-    /** GEN/region 数据到达时要重读的 L3 tile（按 64 格对齐，去重）。
-     *  回调发生在 region IO 线程，必须用并发容器；L2 一直如此（LodRuntime 的 DIRTY_TILES/QUEUED）。 */
+    /** GEN/region 数据到达时要重读的 tile（按本层 tile 对齐，去重）。
+     *  事件由 LodRuntime 主线程命令队列转发（并发容器保留作历史兼容保险）。 */
     private final java.util.Queue<Long> dirty = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** 同时最多保留多少条待重读事件；满了就丢并计数（M1-B 会加 repair）。 */
     private static final int DIRTY_CAP = 512;
@@ -211,8 +211,6 @@ final class OuterLayer {
         return layer.store().tilesWithData();
     }
 
-    /** 新的 chunk 数据到了：把它落到哪个 L3 tile 记下来，下个 tick 重读。
-     *  由 region IO 线程调用：只入队 L3 环带内的 tile（内圈由 L2 负责，否则 512 名额会被瞬间打满）。 */
     /** 当前半径环带里“完整列”的百分比（0–100）。按 tile 计数，不用 version（会漏半空 tile）。 */
     private int computeCoverage(int ctx, int ctz) {
         final int dr = inkOn ? Math.min(radiusTiles, inkCapTiles) : radiusTiles;
@@ -266,10 +264,16 @@ final class OuterLayer {
         final int z1 = Math.floorDiv(cz * 16 + 15, tb);
         for (int tz = z0; tz <= z1; tz++) {
             for (int tx = x0; tx <= x1; tx++) {
-                layer.store().demoteLive(tx, tz);
+                // 只有真的降级了 LIVE 列才作废记录并重读；否则区块卸载会白白重建整块。
+                if (layer.store().demoteLive(tx, tz) <= 0) {
+                    continue;
+                }
                 final long k = com.lodview.core.TileKey.of(tx, tz);
                 gate.forget(k);
                 layer.filler().forget(tx, tz);
+                if (TilePolicy.outerWriteDomain(tx, tz, playerTileX, playerTileZ, demandRadius(), skipTiles)) {
+                    enqueueDirty(tx, tz);
+                }
             }
         }
     }
@@ -341,9 +345,14 @@ final class OuterLayer {
             }
             dirty.poll();
             dirtySet.remove(key);
-            gate.forget(key);
+            final int before = layer.store().version(tx, tz);
             layer.filler().forget(tx, tz);
             layer.filler().fillTile(tx, tz, ticks);
+            // 与 L2 reloadTile 同语义：只有数据真的变化才作废已建/失败记忆，
+            // 否则每次区块事件都会让同一份几何无条件重建。
+            if (layer.store().version(tx, tz) != before) {
+                gate.forget(key);
+            }
             if (++done >= com.lodview.core.TickQuota.OUTER_DRAIN) {
                 return;
             }
@@ -488,12 +497,13 @@ final class OuterLayer {
             // 直接问一次“这一圈里到底能不能写出列”：0 说明 supplier 全是 NONE（没数据），
             // 非 0 说明数据有、但 fillSome 没走到这里（预算/跳过/退避）。
             final int probeTx = ctx + skipTiles;
-            final int vBefore = layer.store().version(probeTx, ctz);
-            final int w = layer.filler().fillTile(probeTx, ctz, ticks);
+            final int v = layer.store().version(probeTx, ctz);
+            final int cols = layer.store().columnsWithData(probeTx, ctz);
             final int px2 = probeTx * tileBlocks;
-            LOG.info("[TWM] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}) written={} ver {}->{} col({},{})={}",
+            LOG.info("[TWM] l3 probe at ({},{}): ticks={} gen={} supplier={} filled={} tiles={} | tile({},{}): ver={} cols={} fill={} built={} col({},{})={}",
                     qx, pz, ticks, gen, sample, filled(), tiles(),
-                    probeTx, ctz, w, vBefore, layer.store().version(probeTx, ctz),
+                    probeTx, ctz, v, cols, layer.filler().fillStateAt(probeTx, ctz),
+                    gate.builtVersion(com.lodview.core.TileKey.of(probeTx, ctz)),
                     px2, ctz * tileBlocks, supplier.column(px2, ctz * tileBlocks));
             LOG.info("[TWM] l3 scan: noVer={} built={} cand={} noSnap={} empty={} upFail={} uploaded={}",
                     scanNoVer, scanBuilt, scanCand, scanNoSnap, scanEmpty, scanUpFail, tiles());

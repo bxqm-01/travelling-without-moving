@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$version = '1.5.84-beta'
+$version = '1.5.85-beta'
 
 function Find-Jdk {
     $cands = @()

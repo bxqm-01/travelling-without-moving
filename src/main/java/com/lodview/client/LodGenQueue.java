@@ -70,6 +70,8 @@ public final class LodGenQueue {
      * 否则单一距离队列会让内环几千块永远排在前面，L3 只能偶尔捡漏。
      */
     private static final ArrayList<ChunkPos> OUTER = new ArrayList<>();
+    /** PENDING/OUTER 是普通 ArrayList：onServerTick 与 reset（客户端线程）必须串行访问。 */
+    private static final Object STATE_LOCK = new Object();
     /** 跨线程：reset() 可能由客户端线程调用，onServerTick/完成回调在服务端线程访问。 */
     private static final Set<Long> SEEN = ConcurrentHashMap.newKeySet();
     /** 每个区块上次抽数的步长（1/2/8）：玩家走近后据此重抽，避免 8 格旧值留在近景。 */
@@ -91,8 +93,14 @@ public final class LodGenQueue {
     /** 一次性取证：GEN 抽到的地表方块计数，F3 调试时打到日志，用来查“草被采成土”。 */
     /** Diagnostic: one-line sizes of the generator tables. */
     public static String memStats() {
+        final int pending;
+        final int outer;
+        synchronized (STATE_LOCK) {
+            pending = PENDING.size();
+            outer = OUTER.size();
+        }
         return "gen=" + (GEN.size() + GEN2.size() + GEN1.size()) + "/seen=" + SEEN.size()
-                + "/step=" + STEP.size() + "/pending=" + PENDING.size();
+                + "/step=" + STEP.size() + "/pending=" + pending + "/outer=" + outer;
     }
 
     private static final Map<String, Integer> STATE_HIST = new ConcurrentHashMap<>();
@@ -129,6 +137,12 @@ public final class LodGenQueue {
     private LodGenQueue() {}
 
     public static void onServerTick(ServerTickEvent.Post event) {
+        synchronized (STATE_LOCK) {
+            onServerTickLocked(event);
+        }
+    }
+
+    private static void onServerTickLocked(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (!ENABLED || server.isDedicatedServer() || server.getPlayerList().getPlayers().isEmpty()) {
             return;
@@ -678,6 +692,12 @@ public final class LodGenQueue {
     }
 
     public static void reset() {
+        synchronized (STATE_LOCK) {
+            resetLocked();
+        }
+    }
+
+    private static void resetLocked() {
         EPOCH.incrementAndGet();
         // 旧世界里已完成但还没消费的 READY：把票还给它们原来的层，再丢弃。
         Ready r;
@@ -710,7 +730,11 @@ public final class LodGenQueue {
     }
 
     public static String status() {
-        return "pending=" + PENDING.size() + " seen=" + SEEN.size() + " cells=" + (GEN.size() + GEN2.size() + GEN1.size())
+        final int pending;
+        synchronized (STATE_LOCK) {
+            pending = PENDING.size();
+        }
+        return "pending=" + pending + " seen=" + SEEN.size() + " cells=" + (GEN.size() + GEN2.size() + GEN1.size())
                 + " done=" + done + " failed=" + failed + " inflight=" + INFLIGHT.get();
     }
 }

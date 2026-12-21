@@ -137,8 +137,8 @@ public final class LodRuntime {
     private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
     private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
 
-    /** 生效开关：v2 是唯一路径；异常时会被置 false（不会再自恢复，需重进世界）。 */
-    public static boolean enabled = true;
+    /** 生效开关：v2 是唯一路径；异常时会被置 false（重进世界/硬重置可恢复）。 */
+    public static volatile boolean enabled = true;
     /** A4：渲染异常只关渲染提交，不连锁停掉数据/同步/调度（换世界或硬重置可恢复）。 */
     private boolean renderDisabled;
     private boolean renderErrorLogged;
@@ -149,8 +149,17 @@ public final class LodRuntime {
         return mc != null && mc.getDebugOverlay() != null && mc.getDebugOverlay().showDebugScreen();
     }
 
-    private static LodRuntime instance;
+    private static volatile LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
+
+    /**
+     * 跨线程区块事件统一入口：客户端事件、region IO 线程、服务端 GEN 抽取线程都只入队，
+     * 由客户端 tick 在渲染线程消费，保证 store/调度/外层状态只有一个写线程。
+     */
+    private record ChunkCmd(int cx, int cz, boolean load) {}
+    private static final java.util.concurrent.BlockingQueue<ChunkCmd> CHUNK_CMDS =
+            new java.util.concurrent.LinkedBlockingQueue<>(8192);
+    private static final int CHUNK_CMDS_PER_TICK = 1024;
 
     /** 顶面贪心合并常开（没有开关）。 */
     private static final boolean greedyTop = true;
@@ -446,9 +455,22 @@ public final class LodRuntime {
             instance = new LodRuntime(mc);
         }
         try {
+            drainChunkCmds(instance);
             instance.tick(mc);
         } catch (Throwable t) {
             fail("tick", t);
+        }
+    }
+
+    /** 在客户端 tick 开头消费区块事件（最多每 tick 1024 条，防止一次性风暴卡 tick）。 */
+    private static void drainChunkCmds(LodRuntime rt) {
+        ChunkCmd cmd;
+        for (int i = 0; i < CHUNK_CMDS_PER_TICK && (cmd = CHUNK_CMDS.poll()) != null; i++) {
+            if (cmd.load()) {
+                handleChunkLoaded(rt, cmd.cx(), cmd.cz());
+            } else {
+                handleChunkUnloaded(rt, cmd.cx(), cmd.cz());
+            }
         }
     }
 
@@ -598,6 +620,7 @@ public final class LodRuntime {
         renderErrorLogged = false;
         DIRTY_TILES.clear();
         QUEUED.clear();
+        CHUNK_CMDS.clear();
         carveSeen.clear();
         building.clear();
         meshResults.clear();
@@ -675,6 +698,7 @@ public final class LodRuntime {
             rt.store.clear();
             DIRTY_TILES.clear();
             QUEUED.clear();
+            CHUNK_CMDS.clear();
             rt.gate.clear();
             rt.backend.disposeAll();
             if (rt.stack != null && !rt.stack.isEmpty()) {
@@ -1448,28 +1472,38 @@ public final class LodRuntime {
 
     /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
     public static void chunkLoaded(int cx, int cz) {
+        // 可能来自客户端事件线程、region IO 线程或服务端 GEN 线程：只入队，
+        // 由客户端 tick 的 drainChunkCmds 在渲染线程统一处理。
+        if (!CHUNK_CMDS.offer(new ChunkCmd(cx, cz, true))) {
+            LOG.warn("[TWM] chunk 事件队列已满，丢弃 load ({},{})", cx, cz);
+        }
+    }
+
+    /** 客户端 tick 线程上执行真正的“区块加载”通知。 */
+    private static void handleChunkLoaded(LodRuntime rt, int cx, int cz) {
         // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
         // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
-        final LodRuntime rt = instance;
-        if (rt != null) {
-            final int tb = rt.store.tileBlocks();
-            final int tx = Math.floorDiv(cx * 16, tb);
-            final int tz = Math.floorDiv(cz * 16, tb);
-            final int lctx = rt.lastCtx;
-            final int lctz = rt.lastCtz;
-            // 只在 L2 自身范围内入队：GEN/region 会为远处（L3/L4）区块回调这里，
-            // 不过滤会把远处 tile 写进 L2 store（1.5.40 实测 tiles 从 533 涨到 13404）。
-            if (lctx == Integer.MIN_VALUE
-                    || !com.lodview.core.TileEvictor.outside(tx, tz, lctx, lctz,
-                    Math.max(1, rt.inkL2DemandTiles) + 2)) {
-                enqueueTile(MapLodStore.key(tx, tz));
-            }
-            // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
-            rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
+        final int tb = rt.store.tileBlocks();
+        final int tx = Math.floorDiv(cx * 16, tb);
+        final int tz = Math.floorDiv(cz * 16, tb);
+        // 只在 L2 自身范围内入队：GEN/region 会为远处（L3/L4）区块回调这里，
+        // 不过滤会把远处 tile 写进 L2 store（1.5.40 实测 tiles 从 533 涨到 13404）。
+        if (l2TileRelevant(rt, tx, tz)) {
+            enqueueTile(MapLodStore.key(tx, tz));
         }
-        if (rt != null && rt.stack != null && !rt.stack.isEmpty()) {
+        // 新数据可能改变地表高度：地平线表要重算（否则新地形/新建筑不参与遮挡）。
+        rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
+        if (rt.stack != null && !rt.stack.isEmpty()) {
             rt.stack.onChunkLoaded(cx, cz);
         }
+    }
+
+    private static boolean l2TileRelevant(LodRuntime rt, int tx, int tz) {
+        final int lctx = rt.lastCtx;
+        final int lctz = rt.lastCtz;
+        return lctx == Integer.MIN_VALUE
+                || !com.lodview.core.TileEvictor.outside(tx, tz, lctx, lctz,
+                Math.max(1, rt.inkL2DemandTiles) + 2);
     }
 
     /**
@@ -1477,22 +1511,36 @@ public final class LodRuntime {
      * 卸载后 LIVE 快照已不可信（可能被挖过/建过），不降级会让 isCovered 短路永远挡住 region 真值。
      */
     public static void chunkUnloaded(int cx, int cz) {
-        final LodRuntime rt = instance;
-        if (rt != null) {
-            final int tb = rt.store.tileBlocks();
-            final int x0 = Math.floorDiv(cx * 16, tb);
-            final int x1 = Math.floorDiv(cx * 16 + 15, tb);
-            final int z0 = Math.floorDiv(cz * 16, tb);
-            final int z1 = Math.floorDiv(cz * 16 + 15, tb);
-            for (int tz = z0; tz <= z1; tz++) {
-                for (int tx = x0; tx <= x1; tx++) {
-                    rt.store.demoteLive(tx, tz);
+        if (!CHUNK_CMDS.offer(new ChunkCmd(cx, cz, false))) {
+            LOG.warn("[TWM] chunk 事件队列已满，丢弃 unload ({},{})", cx, cz);
+        }
+    }
+
+    /** 客户端 tick 线程上执行真正的“区块卸载”通知。 */
+    private static void handleChunkUnloaded(LodRuntime rt, int cx, int cz) {
+        final int tb = rt.store.tileBlocks();
+        final int x0 = Math.floorDiv(cx * 16, tb);
+        final int x1 = Math.floorDiv(cx * 16 + 15, tb);
+        final int z0 = Math.floorDiv(cz * 16, tb);
+        final int z1 = Math.floorDiv(cz * 16 + 15, tb);
+        boolean changed = false;
+        for (int tz = z0; tz <= z1; tz++) {
+            for (int tx = x0; tx <= x1; tx++) {
+                if (rt.store.demoteLive(tx, tz) > 0) {
+                    changed = true;
+                    if (l2TileRelevant(rt, tx, tz)) {
+                        enqueueTile(MapLodStore.key(tx, tz));
+                    }
                 }
             }
-            // 外层（L3+）同样要降级：只降 L2 会让 L3 里的 LIVE 列永远压住 region/GEN（鬼影）。
+        }
+        if (changed) {
+            rt.markOccDirty(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
+        }
+        // 外层（L3+）同样要降级：只降 L2 会让 L3 里的 LIVE 列永远压住 region/GEN（鬼影）。
+        if (rt.stack != null && !rt.stack.isEmpty()) {
             rt.stack.onChunkUnloaded(cx, cz);
         }
-        chunkLoaded(cx, cz);
     }
 
     /** 方块事件不带层信息，只喂 L2（tile=32 方块）；L3 有自己的脏通道。 */
