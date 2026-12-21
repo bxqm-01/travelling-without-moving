@@ -10,7 +10,7 @@ import java.util.Map;
  * <p>坐标系统：CELL=32 格一格，窗口 512×512 格（±256 格 = ±8192 方块），
  * 覆盖 L2(768)/L3(1024)/L4(2048)/L5(4096) 全部范围。未加载格为种子（mist=1），
  * 已加载格按到最近未加载格的距离向加载区内部渐淡到 {@code mist=0}
- * （4 格=128 格的过渡带）——这样有网格可画的加载边缘雾浓、内部清晰。
+ * （反比曲线，8 格=256 格的过渡带）——这样有网格可画的加载边缘雾浓、内部清晰。
  * 原版真实地形覆盖的内圈永远视为“已加载”，避免雾蔓延到真地形/LOD 交界处。
  * 密度变化用时间缓动逐次逼近目标（每次重算向目标靠拢一半），不会数据一到就瞬间消失。
  * 玩家跨过 64 格（2048 方块）才把窗口重新居中。
@@ -25,8 +25,8 @@ public final class MistField {
     public static final int HALF_CELLS = 256;
     /** 网格边长（格）。 */
     public static final int SIZE = HALF_CELLS * 2;
-    /** 水汽从 0 涨到 1 的过渡带（格）：4 格=128 格，只处理边缘几格。 */
-    public static final int FADE_CELLS = 4;
+    /** 水汽从 0 涨到 1 的过渡带（格）：8 格=256 格，反比曲线，边缘柔和、不过长。 */
+    public static final int FADE_CELLS = 8;
     /** 窗口重新居中的阈值（格）。 */
     public static final int RECENTER_CELLS = 64;
     private static final int MIN_RECOMPUTE_TICKS = 10;
@@ -243,8 +243,9 @@ public final class MistField {
         boolean same = true;
         for (int i = 0; i < dist.length; i++) {
             final double cells = dist[i] / 3.0;
-            // 未加载=1；紧贴边界的加载格≈0.97；向加载区内部 16 cell 内淡到 0。
-            final double m = 1.0 - (cells - 0.5) / FADE_CELLS;
+            // 未加载=1；反比曲线快速下降后拖一段淡尾，到 FADE_CELLS 处完全收 0。
+            final double t = Math.max(0.0, Math.min(1.0, (cells - 0.5) / FADE_CELLS));
+            final double m = (1.0 - t) / (1.0 + 1.5 * t);
             final int target = innerMask[i] ? 0
                     : (m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0)));
             next[i] = (byte) target;

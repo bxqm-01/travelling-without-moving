@@ -26,9 +26,11 @@ public record MeshOptions(int cell, float yOffset, int skirtDepth,
      * LOD 在掠射角下赢下大片真实地形（观感“整个 LOD 变成一个平面”，俯视时又翻回真实地形）；
      * 沉下去则真实地形永远赢，与旧路径同口径。
      *
-     * <p>{@code skirtDepth = 24}：旧 L3 调 {@code ColumnMesher.emit(..., 1, Y_OFFSET, 24)}
-     * （{@code FarTiers} 的 8 是给 4/8 格粗采样的 T2/T3 用的，v2 目前只建 cell=1）。
-     */
+ * <p>{@code skirtDepth = 1}：裙边只留 1 格，避免在数据边界出现醒目的垂直色带；
+ * 真正的远景遮挡交给水汽/雾和地形本身。
+ */
+    public static final int SKIRT_DEPTH = 1;
+
     public static final MeshOptions DEFAULT =
-            new MeshOptions(1, -0.05f, 24, true, LightMode.LIGHTMAP, false);
+            new MeshOptions(1, -0.05f, SKIRT_DEPTH, true, LightMode.LIGHTMAP, false);
 }

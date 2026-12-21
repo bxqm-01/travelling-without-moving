@@ -29,16 +29,16 @@ public final class SkirtCheck {
         Mesh mesh = new ColumnPipeline().build(snap, MeshOptions.DEFAULT, null);
         ByteBuffer b = mesh.data().duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int stride = 16;
-        int top = 0, skirt2 = 0, skirt24 = 0;
+        int top = 0, skirt1 = 0, skirt24 = 0;
         for (int i = 0; i < mesh.vertexCount(); i++) {
             float y = b.getFloat(i * stride + 4);
             if (Math.abs(y - 63.95f) < 0.02f) top++;
-            if (Math.abs(y - 61.95f) < 0.02f) skirt2++;
+            if (Math.abs(y - 62.95f) < 0.02f) skirt1++;
             if (Math.abs(y - 39.95f) < 0.02f) skirt24++;
         }
-        System.out.printf("verts=%d top=%.2f:%d skirt2=%.2f:%d skirt24=%.2f:%d%n",
-                mesh.vertexCount(), 63.95f, top, 61.95f, skirt2, 39.95f, skirt24);
-        boolean ok = skirt2 > 0 && skirt24 == 0;
+        System.out.printf("verts=%d top=%.2f:%d skirt1=%.2f:%d skirt24=%.2f:%d%n",
+                mesh.vertexCount(), 63.95f, top, 62.95f, skirt1, 39.95f, skirt24);
+        boolean ok = skirt1 > 0 && skirt24 == 0;
         System.out.println(ok ? "SKIRT CHECK: PASS" : "SKIRT CHECK: FAIL");
     }
 }

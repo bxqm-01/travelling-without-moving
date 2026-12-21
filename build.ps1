@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$version = '1.5.81-beta'
+$version = '1.5.82-beta'
 
 function Find-Jdk {
     $cands = @()
@@ -108,8 +108,8 @@ if ($Check) {
     )
     # 语义门禁：顶点字节逐位一致
     $hashGates = @(
-        @{ name = 'VertDump'; expect = 'verts=17346 sha=ec205625608243804b8ae604223769abd12d924fc927f1bb56015898bad93eb7' },
-        @{ name = 'VertDumpL3'; expect = 'l3 verts=17382 sha=adac36a61f75d1b9ab5e2d7390c75ab4b9ef9dab2928aeafd0c7dd555dda71d0' }
+        @{ name = 'VertDump'; expect = 'verts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5' },
+        @{ name = 'VertDumpL3'; expect = 'l3 verts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9' }
     )
     $runCp = Join-Path $root 'build\classes'
     $runCp = "$runCp;$scratchDir;$joml"

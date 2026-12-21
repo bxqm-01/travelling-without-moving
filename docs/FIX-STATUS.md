@@ -538,3 +538,8 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 1.5.80 实机再崩（错误报告-2026-12-21_18.17.01.zip，hs_err_pid7592：nvoglv64.dll glTexSubImage2D 访问违例，读取 0x...3cab1000）——栈仍是 MistTexture 上传。只常驻 DirectByteBuffer 未解决，判定更可能是其它模组残留 GL 像素解包状态（GL_PIXEL_UNPACK_BUFFER 非 0 时 glTex(Sub)Image2D 会把 ByteBuffer 当 PBO 偏移，或 UNPACK_ROW_LENGTH/SKIP_* 越界读）。
 - MistTexture.ensure 上传前保存并重置 PBO + UNPACK_SWAP_BYTES/LSB_FIRST/ROW_LENGTH/SKIP_ROWS/SKIP_PIXELS/ALIGNMENT/IMAGE_HEIGHT/SKIP_IMAGES，上传后 finally 原样恢复；常驻直缓保留。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（MistCheck 16 项）；VertDump/VertDumpL3 门禁不变；jar 187159 B sha256 66BE18B73FF4EBA9517DE45AAD30B144BCBC0C743FBC7C1C35A061D698872362；已部署 1.5.81。
+
+## 1.5.82-beta（2026-12-21）
+- 裙边：MeshOptions 新增 SKIRT_DEPTH=1，DEFAULT/LodRuntime/OuterLayer/VertDumpL3 全部改用它（原 24），数据边界不再出现醒目的垂直色带；几何门禁更新：VertDump 17346/f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5、VertDumpL3 17382/27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9。
+- 水汽/高度雾：MistField.FADE_CELLS 4→8（过渡带 256 格），密度改反比曲线 `t=clamp((cells-0.5)/FADE_CELLS); m=(1-t)/(1+1.5*t)`，向内快速变淡后留淡尾；lod_terrain.fsh 水汽权重 `edge=pow(vapor,1.5)`、`mistHaze=1-exp(-d/2000*edge*heightFactor*2.2)`，并加入仅在 TmxMistOn 下的轻微内圈高度雾（低处/远处才出现）。MistCheck 新增反比尾部断言（18 项 PASS）。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；jar 187458 B SHA256 8C5EBC90968F0B1F65235956A4210BEA630FDB3A7234B892B65ADF37D85BEE61；已部署 1.5.82（mods 只留该 jar），分支 feature/mist，回退点 1.5.73。

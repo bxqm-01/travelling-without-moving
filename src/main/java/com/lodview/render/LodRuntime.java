@@ -164,7 +164,7 @@ public final class LodRuntime {
     private final MistField mist = new MistField();
     /** 当前层（L3 之前固定 L2）：cell / 抬升 / 裙边 / 墙 / 光照模式 / 贪心。 */
     private MeshOptions meshOptions() {
-        return new MeshOptions(store.cell(), -0.05f, 24, true,
+        return new MeshOptions(store.cell(), -0.05f, MeshOptions.SKIRT_DEPTH, true,
                 MeshOptions.LightMode.LIGHTMAP, greedyTop);
     }
     private final ColumnPipeline pipeline = new ColumnPipeline();

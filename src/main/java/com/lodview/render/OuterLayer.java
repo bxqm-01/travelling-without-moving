@@ -858,7 +858,7 @@ final class OuterLayer {
     }
 
     private MeshOptions options() {
-        return new MeshOptions(layer.cell(), -0.05f, 24, true,
+        return new MeshOptions(layer.cell(), -0.05f, MeshOptions.SKIRT_DEPTH, true,
                 MeshOptions.LightMode.LIGHTMAP, true);
     }
 

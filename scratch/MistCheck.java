@@ -44,8 +44,10 @@ public final class MistCheck {
         check("solid interior mist=0", (solid.density()[center] & 0xFF) == 0);
         final int edgeIdx = MistField.HALF_CELLS * MistField.SIZE + (MistField.HALF_CELLS + 20);
         check("loaded boundary cell mist>0", (solid.density()[edgeIdx] & 0xFF) > 0);
+        check("inverse tail still visible 6 cells inside", (solid.density()[edgeIdx - 6] & 0xFF) > 0);
+        check("inverse tail ends before 8 cells", (solid.density()[edgeIdx - 8] & 0xFF) == 0);
         check("solid far outside mist=255", (solid.density()[0] & 0xFF) == 255);
-        checks += 3;
+        checks += 5;
 
         // 全部加载：整屏为 0。
         final MistField all = new MistField();

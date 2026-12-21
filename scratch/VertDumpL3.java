@@ -18,7 +18,7 @@ public final class VertDumpL3 {
     private static final int SIZE = 32;
 
     private static final MeshOptions L3 = new MeshOptions(
-            2, -0.05f, 24, true, MeshOptions.LightMode.LIGHTMAP, true);
+            2, -0.05f, MeshOptions.SKIRT_DEPTH, true, MeshOptions.LightMode.LIGHTMAP, true);
 
     public static void main(String[] args) throws Exception {
         final int n = SIZE * SIZE;

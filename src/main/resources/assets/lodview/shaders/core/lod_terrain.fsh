@@ -37,7 +37,13 @@ void main() {
         vec2 mUv = clamp(mistUv, 0.0, 1.0);
         float vapor = texture(Sampler3, mUv).r;
         float heightFactor = clamp(1.15 - (worldY - 50.0) / 180.0, 0.12, 1.0);
-        mistHaze = 1.0 - exp(-d / 2600.0 * vapor * heightFactor * 1.8);
+        // 边缘融入：vapor 用 1.5 次幂加重边缘权重，再按高度让低处/远处更浓，快速遮住生硬边。
+        float edge = pow(max(vapor, 0.0), 1.5);
+        mistHaze = 1.0 - exp(-d / 2000.0 * edge * heightFactor * 2.2);
+        // 偏里面一点的轻高度雾：低处/远处才有，避免整片发白。
+        float low = clamp((140.0 - worldY) / 110.0, 0.0, 1.0);
+        float innerHaze = 1.0 - exp(-max(d - 128.0, 0.0) / 7000.0 * low * 0.4);
+        haze = 1.0 - (1.0 - haze) * (1.0 - clamp(innerHaze, 0.0, 1.0));
     }
     haze = 1.0 - (1.0 - haze) * (1.0 - clamp(mistHaze, 0.0, 1.0));
     if (TmxFogFar > 1.0) {
