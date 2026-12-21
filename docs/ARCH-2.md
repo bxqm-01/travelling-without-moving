@@ -89,8 +89,8 @@ ui/         HudBuilder、HudPanel（只读统计、不产生副作用）
 
 ## 7. 分阶段实施与退出条件
 
-- **S0**（本次）：固化基线 tag + 备份 jar + 本文件 + `BASELINE.md` 追加。不改代码。
-- **S1**：正确性/冗余清理（小步提交）：
+- **S0**（已完成，`398e565`）：固化基线 tag `pre-reorg-1.5.84`/`baseline-1.5.84` + 备份 jar + 本文件 + `BASELINE.md` 追加。不改代码。
+- **S1**（已完成，`c245877`）：正确性/冗余清理（小步提交）：
   1. `OuterLayer.drainDirty` 版本比较后再 `gate.forget/fillTile`（与 L2 一致）；
   2. `chunkUnloaded` 不再 demote 后无条件再 `chunkLoaded`；
   3. `LodGenQueue.reset()` 并发安全（客户端清集合改命令队列/由服务端线程自行 reset + epoch 守卫）；
@@ -98,10 +98,10 @@ ui/         HudBuilder、HudPanel（只读统计、不产生副作用）
   5. 外层 F3 探针/`l3 scan` 只读，不写 store、不调 fillTile（保留统计计数）；
   6. HUD 口径标注（全局 vs 仅 L2）；
   7. 每个改动：编译 + `-Check` + 门禁不变 + 单独 commit（不部署，或按批部署）。
-- **S2**：渲染器拆分（行为等价）：`GlRenderBackend` → `VertexArena`（槽池/upload/multiDraw/统计）+ `ShaderPipeline`（uniform/雾/深度/绘制），保留门面；`LodCompositor` 抽 `LodRenderTargets`（FBO/深度 scratch/拷贝/scissor）。验证：编译 + `-Check` + 代码路径对照 + 实机待用户。
-- **S3**：L2 并入 `LayerPump`，`OuterLayer` 退化为配置/策略；删除重复 dirty/fill/build/evict/cache 实现。验证：`VertDump/VertDumpL3` + `-Check` + 差量审查。
-- **S4**：策略/常量/单位收口：`Tuning`（数值唯一来源）、`LayerPlan`/`DemandPolicy`（半径/需求/配额规则）、`TickQuota` 合并；删除重复公式；纯函数检查器。
-- **S5**：死代码/过期小类清理（先全仓 grep 引用）、包/命名边界、检查器与文档收尾。
+- **S2**（已完成，`e7125e9`+`13b962e`）：渲染器拆分（行为等价）：`GlRenderBackend` → `VertexArena`（槽池/upload/multiDraw/统计）+ `TerrainUniforms`（uniform/雾/深度）+ 门面；`LodCompositor` 抽 `LodRenderTargets`（FBO/深度 scratch/拷贝/scissor）。验证：编译 + `-Check` + 代码路径对照 + 实机待用户。
+- **S3**（部分完成，`9a8dde6` + 1.5.85）：新增 `DirtyQueue`、`TileBorders`、统一 `TileEvictor.Sink`；共享 `LayerPump` 收口 L2/外层的 worker/在途/结果队列/代次（`LodRuntime` 与 `OuterLayer` 各持一个实例）；窗口/scan/carve/预算策略仍分开。全量 `LayerPump` 合并「L2=配置、外层=策略」留待后续（不改行为优先）。
+- **S4**（已完成，`3b53c38`）：策略/常量/单位收口：`Tuning`（数值唯一来源）、`MeshOptions.defaultFor(cell)`；删除重复公式/零调用方法；`TickQuota` 保留（每层配额规则）。
+- **S5**（已完成，1.5.85）：死代码/过期小类清理（`LodGenQueue.enqueue` 等）、检查器与文档收尾、`docs/ARCH-2.md` 状态回写。
 - **S6**（之后）：性能优化（MistField 增量/异步、GEN 节流、Region 缓存、FBO 清理）与 Iris 重做（按 `docs/IRIS-RETRO.md`）。
 
 ## 8. 审计来源

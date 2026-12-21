@@ -155,7 +155,7 @@ public final class LodRuntime {
     private MeshOptions meshOptions() {
         return MeshOptions.defaultFor(store.cell());
     }
-    private final ColumnPipeline pipeline = new ColumnPipeline();
+    private final LayerPump pump = new LayerPump("TWM-mesh");
     private final GlRenderBackend backend = new GlRenderBackend();
     /** 每 tick 最多提交多少个 tile 去构建（异步后限额按“提交”算，不再卡上传）。 */
     private static final int REBUILD_SUBMIT_BUDGET = 8;
@@ -164,31 +164,8 @@ public final class LodRuntime {
         backend.setOccluder(this::occHidden);
     }
 
-    /**
-     * snapshot→顶点 的单线程构建器：把主线程上最贵的一段挪走。
-     * 纯计算（只读快照 + 环高数组 + 静态常量），不碰 GL、不碰 store。
-     */
-    private final java.util.concurrent.ExecutorService meshPool =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                final Thread t = new Thread(r, "TWM-mesh");
-                t.setDaemon(true);
-                return t;
-            });
-    /** 已提交、尚未上传的 tile：防止同一 tile 被重复排队。 */
-    private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** 硬重置/关闭代次：worker 回来时先比对，旧世界的结果直接丢弃、不动 building。 */
-    private volatile int epoch;
     /** 每 tick 重建的 fill/build/upload 配额（M1-B/C2）。 */
     private WorkBudget budget = new WorkBudget(0, 0, 0L);
-    /** worker 构建完成、等客户端线程上传的结果。 */
-    private final java.util.Queue<MeshResult> meshResults = new java.util.concurrent.ConcurrentLinkedQueue<>();
-
-    /** 一次 build 的产物；{@code mesh == null} 表示构建抛异常（该版本不再重试）。 */
-    /**
-     * 构建结果：携带构建时用的同一份 {@code snap}，落盘时直接编码它，
-     * 不再上传后再向 store 索取一次新快照（U7：少一次 8KB 深拷贝，且磁盘内容与网格同版本）。
-     */
-    private record MeshResult(long key, int tx, int tz, int version, int epoch, Mesh mesh, TileSnapshot snap) {}
 
     private final LodTileFiller filler;
     private final ColumnSupplier supplier;
@@ -569,7 +546,7 @@ public final class LodRuntime {
                 + " gen2=" + stats.count(State.GEN2) + " gen=" + stats.count(State.GEN)
                 + " interp=" + stats.count(State.INTERP) + " none=" + stats.count(State.NONE));
         out.add("[work] build=+" + rt.buildRate + "/s  up=+" + rt.meshRateKb + "KB/s  job="
-                + rt.building.size() + "/" + rt.meshResults.size() + "  miss=" + rt.missScan
+                + rt.pump.inflight() + "/" + rt.pump.pending() + "  miss=" + rt.missScan
                 + "  rec=" + rt.recFill + "/" + rt.recBuild + "/" + rt.recEvict);
         out.add("[work] " + com.lodview.core.Diag.line());
         out.add("[cull] L2 occ=" + rt.occBlocked + "/" + rt.occScanned
@@ -592,14 +569,14 @@ public final class LodRuntime {
      * 是“传送一下大卡”的主要来源；这里整体丢弃后靠磁盘缓存重建，代价是短暂的空画面。
      */
     private void hardReset() {
-        epoch++;
+        pump.bumpEpoch();
         renderDisabled = false;
         renderErrorLogged = false;
         dirty.clear();
         CHUNK_CMDS.clear();
         carveSeen.clear();
-        building.clear();
-        meshResults.clear();
+        pump.clearBuilding();
+        pump.clearResults();
         uploadFailLogged.clear();
         LodCacheStore.resetRequests();
         backend.disposeAll();
@@ -662,10 +639,10 @@ public final class LodRuntime {
             return;
         }
         try {
-            rt.epoch++;
-            rt.meshPool.shutdownNow();
-            rt.building.clear();
-            rt.meshResults.clear();
+            rt.pump.bumpEpoch();
+            rt.pump.shutdownNow();
+            rt.pump.clearBuilding();
+            rt.pump.clearResults();
             rt.evictPending.clear();
             rt.evictSort.clear();
             rt.anchorValid = false;
@@ -1178,8 +1155,8 @@ public final class LodRuntime {
         // 每层留 OUTER_BUILD 个名额（build 总桶同步 +outerCount，L2 份额仍为 8-outerCount）。
         final int buildReserve = stack != null
                 ? stack.size() * com.lodview.core.TickQuota.OUTER_BUILD : 0;
-        final boolean backpressure = meshResults.size() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS
-                || building.size() >= com.lodview.core.Tuning.MAX_INFLIGHT_BUILDS;
+        final boolean backpressure = pump.pending() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS
+                || pump.inflight() >= com.lodview.core.Tuning.MAX_INFLIGHT_BUILDS;
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
                 && budget.buildRemaining() > buildReserve) {
             if (!scanWalk.next(scanPos)) {
@@ -1231,13 +1208,13 @@ public final class LodRuntime {
                 if (!gate.stale(k, version)) {
                     continue; // 已是最新，或这一版构建过并失败了（等数据变了再试）
                 }
-                if (!building.add(k)) {
+                if (!pump.begin(k)) {
                     continue; // 已在构建：等它上传/丢弃后，下一轮再判断
                 }
                 budget.takeBuild(1);
                 final TileSnapshot snap = store.snapshot(tx, tz);
                 if (snap == null) {
-                    building.remove(k);
+                    pump.finish(k);
                     budget.refundBuild(1);
                     continue;
                 }
@@ -1251,19 +1228,7 @@ public final class LodRuntime {
                 com.lodview.core.Diag.borders(System.nanoTime() - brdT0, 132);
                 // 构建交给单线程 worker：快照、环高数组、options 都是不可变输入，
                 // pipeline 只读它们 + 静态常量，所以不需要加锁。
-                final int ver = version;
-                final int ep = epoch;
-                meshPool.execute(() -> {
-                    Mesh built = null;
-                    final long t0 = System.nanoTime();
-                    try {
-                        built = pipeline.build(snap, meshOptions(), borders);
-                    } catch (Throwable t) {
-                        LOG.error("[TWM] mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
-                    }
-                    com.lodview.core.Diag.build(System.nanoTime() - t0);
-                    meshResults.add(new MeshResult(k, tx, tz, ver, ep, built, snap));
-                });
+                pump.submit(k, tx, tz, version, snap, borders, meshOptions(), "");
                 submitted++;
                 // 每 tick 只提交有限个 tile，避免一次补 2400 个把 worker 队列堆爆
             }
@@ -1308,7 +1273,7 @@ public final class LodRuntime {
 
         if (submitted > 0) {
             LOG.debug("[TWM] v2 center={} radius={} submitted={} building={} vbo={}",
-                    centerTile, radiusTiles, submitted, building.size(), backend.tileCount());
+                    centerTile, radiusTiles, submitted, pump.inflight(), backend.tileCount());
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
         if ((++statsTick % 100) == 0) {
@@ -1328,7 +1293,7 @@ public final class LodRuntime {
                     ((long) backend.usedBytes() + (stack != null ? stack.arenaUsedBytes() : 0)) >> 20,
                     ((long) backend.capacityBytes() + (stack != null ? stack.arenaCapacityBytes() : 0)) >> 20,
                     backend.copiesCount(), backend.copiesBytes() >> 20,
-                    store.stats().tiles(), building.size(), meshResults.size(), dirty.size(),
+                    store.stats().tiles(), pump.inflight(), pump.pending(), dirty.size(),
                     LodCacheStore.loadedSize(),
                     LodGenQueue.memStats(), RegionSampler.memStats());
         }
@@ -1344,17 +1309,17 @@ public final class LodRuntime {
      */
     private void drainMeshResults() {
         boolean first = true;
-        MeshResult r;
-        while ((r = meshResults.peek()) != null) {
+        LayerPump.BuildResult r;
+        while ((r = pump.peek()) != null) {
             // 代次不符：旧世界/硬重置之前提交的结果直接丢弃，且绝不能动 building（可能已被新构建占用）。
-            if (r.epoch() != epoch) {
-                meshResults.poll();
+            if (r.epoch() != pump.epoch()) {
+                pump.poll();
                 continue;
             }
             // 版本校验必须在上传预算之前：过期结果不该扣预算，也不该占用一次上传名额。
             if (store.version(r.tx(), r.tz()) != r.version()) {
-                meshResults.poll();
-                building.remove(r.key());
+                pump.poll();
+                pump.finish(r.key());
                 continue;
             }
             // 上传限流：队首允许超发一次（单 tile 槽约 347KB，预算不足时永远凑不齐会饿死）。
@@ -1366,8 +1331,8 @@ public final class LodRuntime {
                 budget.takeUpload(bytes);
                 first = false;
             }
-            meshResults.poll();
-            building.remove(r.key());
+            pump.poll();
+            pump.finish(r.key());
             final Mesh mesh = r.mesh();
             if (mesh == null) {
                 // 构建失败：记下这一版，避免每 tick 反复提交同一份坏数据。

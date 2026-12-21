@@ -553,3 +553,14 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 用户反馈 F3 面板行太长、左侧被挡。LayerStack.hudLines() 每层拆两行；LodRuntime.buildHudLines() 把 L2/ink/work/sys 拆成多条标签重复的短行（约 50-70 字符/行）。
 - 纯显示改动，不触碰渲染/数据路径；uild.ps1 -Check ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 未变。
 - jar 187488 B，SHA256 C9A395F1070BC8C341C4EC8137FF9CC92AFFBFF87FC90C7EBFDDBE62D46D1BAF；已部署 mods（只留该 jar）。
+## 1.5.85-beta（2026-12-21）正确性冗余清理 + 结构重组（S0–S5）
+- 基线：tag `pre-reorg-1.5.84` / `baseline-1.5.84`，备份 jar 在 `baseline/`；计划见 `docs/ARCH-2.md`。
+- S1（`c245877`）：`OuterLayer.drainDirty` 与 `LodRuntime.reloadTile` 先比较 `store.version` 再决定 `gate.forget`+`fillTile`；`LodRuntime.chunkUnloaded` 不再 demote 后又调 `chunkLoaded`；Region IO / 服务端 GEN 的区块事件改走 `CHUNK_CMDS` 命令队列主线程 drain（`chunkQueued` + 传送清队列）；`LodGenQueue.reset()` 改在服务端线程执行、客户端 shutdown 只清 `CHUNK_CMDS`；外层 F3 探针去掉写 store 的 `fillTile`/`logHoles`，HUD 标注 L2-only；`maxAttempts` 先 `peek` 再 `poll`。
+- S2（`e7125e9` + `13b962e`）：`GlRenderBackend` 拆出 `VertexArena`（槽池/扩容/compact/上传/释放/多绘制）与 `TerrainUniforms`（uniform 缓存、雾/深度 uniform、vpScratch），`GlRenderBackend` 保留门面；`LodCompositor` 的 FBO/深度 FBO/深度拷贝/全屏三角形抽到 `LodRenderTargets`。
+- S3a（`9a8dde6`）：新增 `render/DirtyQueue`（容量去重队列，溢出计数+takeDropped）、`pipeline/TileBorders`（34×34 边界环采样单实现）、L2/外层 eviction 统一 `TileEvictor.Sink`。
+- S3b（本次）：新增 `render/LayerPump`（单线程 worker、在途 `begin/finish`、`BuildResult` 结果队列、epoch、`submit`）；`LodRuntime` 与 `OuterLayer` 各自持有实例，删去重复的线程池/在途集/结果队列/记录与提交 lambda。
+- S4（`3b53c38`）：新增 `core/Tuning` 常量表收口（INTERP_PASSES、UPLOAD_BUDGET_BYTES、MAX_INFLIGHT_BUILDS、MAX_PENDING_UPLOADS、SCAN_BUDGET_TILES(_RECONCILE)、CARVE_GRACE_TICKS、L2_MAX_RADIUS_TILES、MAX_EVICT_PER_TICK、OUTER_DIRTY_CAP、OUTER_REPAIR_PERIOD_TICKS、GROW_COVERAGE_PERCENT、GROW_INTERVAL_TICKS、CACHE_SAVES_PER_TICK、CACHE_PREHEAT_BACKPRESSURE）；新增 `MeshOptions.defaultFor(cell)`；删除未用常量与 `LodGenQueue.enqueue(int,int,int)` 零调用方法。
+- S5：`docs/ARCH-2.md` §7 回写 S0–S5 状态；全仓无未引用类；`build.ps1 -Check` 全过（13 项检查器）。
+- 门禁：ALL CHECKS PASS；VertDump `verts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5`、VertDumpL3 `verts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9` 不变。
+- 未做：完整 `LayerPump` 合并（L2/外层 scan/预算/carve 策略仍各自实现；`OuterLayer` 与 `LodRuntime` 仍是两层调度），留待后续不改行为时继续。
+- 产物：jar 196328 B，SHA256 DA2506609AF0179D1922F6079ABF60ED4A4A4F919EE7C7EE0956931DD04BABBF；已部署 mods（只留该 jar），回退点 1.5.84。

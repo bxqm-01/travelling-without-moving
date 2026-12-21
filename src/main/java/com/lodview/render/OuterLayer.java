@@ -29,28 +29,13 @@ import net.minecraft.client.Minecraft;
 final class OuterLayer {
 
     private final LodLayer layer;
-    private final ColumnPipeline pipeline = new ColumnPipeline();
+    private final LayerPump pump;
     private final GlRenderBackend backend;
     private final RebuildGate gate;
-    /** C2b：L3 的网格构建挪到独立单线程；上传/写盘/标脏仍回主线程。 */
-    private final java.util.concurrent.ExecutorService buildPool =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                final Thread t = new Thread(r, "TWM-mesh-l3");
-                t.setDaemon(true);
-                return t;
-            });
-    private final java.util.Set<Long> building = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** worker 抛异常/空网格时只记一次日志。 */
     private final java.util.Set<Long> buildFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 同样的 tile 上传失败只记一次日志（1.5.46 起外层也纳上传预算与失败日志）。 */
     private final java.util.Set<Long> uploadFailLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private final java.util.Queue<BuildResult> results = new java.util.concurrent.ConcurrentLinkedQueue<>();
-    /** 整层重置时自增；旧结果回来直接丢弃（传送后不把旧地形传上去）。 */
-    private int epoch;
-
-    private record BuildResult(long key, int tx, int tz, int version, int epoch, Mesh mesh,
-                               TileSnapshot snap) {
-    }
     /** 每 200 tick 汇总一次的扫描计数，用来判断 L3 卡在哪一步。 */
     private int scanNoVer;
     private int scanBuilt;
@@ -124,6 +109,7 @@ final class OuterLayer {
         this.layout = layout;
         final int maxRadius = LayerPlan.radiusTiles(layout);
         this.layer = new LodLayer(layout, supplier, 3, maxRadius);
+        this.pump = new LayerPump("TWM-mesh-l" + layout.index());
         this.tileBlocks = layout.tileBlocks();
         this.maxRadiusTiles = maxRadius;
         this.skipTiles = Math.max(1, skipTiles);
@@ -686,51 +672,40 @@ final class OuterLayer {
             com.lodview.client.LodCacheStore.requestLoad(cell(), tx, tz);
         }
         scanCand++;
-        if (!building.add(key)) {
+        if (!pump.begin(key)) {
             return false; // 同一 tile 已有一个构建在跑
         }
         final TileSnapshot snap = layer.store().snapshot(tx, tz);
         if (snap == null) {
-            building.remove(key);
+            pump.finish(key);
             scanNoSnap++;
             return false;
         }
         // 边界环必须在主线程采（store 非线程安全），worker 只读数组。
         final BorderHeights border = com.lodview.pipeline.TileBorders.sample(layer.store(), tx, tz);
-        final int ep = epoch;
-        buildPool.execute(() -> {
-            final long bt0 = System.nanoTime();
-            Mesh mesh = null;
-            try {
-                mesh = pipeline.build(snap, options(), border);
-            } catch (Throwable t) {
-                LOG.error("[TWM] l3 mesh({},{}) 构建失败（该版本不再重试）：{}", tx, tz, t.toString());
-            }
-            com.lodview.core.Diag.build(System.nanoTime() - bt0);
-            results.add(new BuildResult(key, tx, tz, version, ep, mesh, snap));
-        });
+        pump.submit(key, tx, tz, version, snap, border, options(), "l3");
         return true;
     }
 
     /** 上传已完成构建的结果；过期版本/传送前的结果直接丢弃。 */
     private void drainResults(com.lodview.core.WorkBudget budget) {
         boolean first = true;
-        BuildResult r;
-        while ((r = results.peek()) != null) {
+        LayerPump.BuildResult r;
+        while ((r = pump.peek()) != null) {
             // 先判代次：旧代的运行中 worker 回来时不能动新代的 building。
-            if (r.epoch() != epoch) {
-                results.poll();
+            if (r.epoch() != pump.epoch()) {
+                pump.poll();
                 continue;
             }
             if (layer.store().version(r.tx(), r.tz()) != r.version()) {
-                results.poll();
-                building.remove(r.key());
+                pump.poll();
+                pump.finish(r.key());
                 continue;
             }
             final Mesh mesh = r.mesh();
             if (mesh == null) {
-                results.poll();
-                building.remove(r.key());
+                pump.poll();
+                pump.finish(r.key());
                 scanEmpty++;
                 if (buildFailLogged.add(r.key())) {
                     LOG.error("[TWM] l3 build({},{}) 失败，该版本不再重试", r.tx(), r.tz());
@@ -739,8 +714,8 @@ final class OuterLayer {
                 continue;
             }
             if (mesh.vertexCount() == 0) {
-                results.poll();
-                building.remove(r.key());
+                pump.poll();
+                pump.finish(r.key());
                 // 空网格：本版本别再试，否则它每 tick 占掉唯一的名额，后面的 tile 永远轮不到。
                 scanEmpty++;
                 gate.markFailed(r.key(), r.version());
@@ -753,8 +728,8 @@ final class OuterLayer {
             }
             budget.takeUpload(bytes);
             first = false;
-            results.poll();
-            building.remove(r.key());
+            pump.poll();
+            pump.finish(r.key());
             try {
                 backend.upload(r.tx(), r.tz(), mesh);
             } catch (RuntimeException e) {
@@ -830,11 +805,11 @@ final class OuterLayer {
     }
 
     void resetAll() {
-        epoch++;
-        building.clear();
+        pump.bumpEpoch();
+        pump.clearBuilding();
         buildFailLogged.clear();
         uploadFailLogged.clear();
-        results.clear();
+        pump.clearResults();
         evictPending.clear();
         evictSort.clear();
         evictCtx = Integer.MIN_VALUE;
@@ -854,8 +829,8 @@ final class OuterLayer {
     }
 
     void disposeAll() {
-        epoch++;
-        buildPool.shutdownNow();
+        pump.bumpEpoch();
+        pump.shutdownNow();
         backend.disposeAll();
         gate.clear();
         evictPending.clear();
