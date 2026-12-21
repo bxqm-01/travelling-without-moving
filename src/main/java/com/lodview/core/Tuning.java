@@ -30,6 +30,9 @@ public final class Tuning {
     /** 外层脏队列容量与低频对账周期。 */
     public static final int OUTER_DIRTY_CAP = 512;
     public static final int OUTER_REPAIR_PERIOD_TICKS = 600;
+    /** 交接式延迟卸载：首次越界后最少等多少 tick；等不到替代层最多等多少 tick 后强删（防内存只增）。 */
+    public static final int HANDOFF_GRACE_TICKS = 80;
+    public static final int HANDOFF_MAX_WAIT_TICKS = 400;
     /** 外层覆盖率生长：阈值与最小间隔（tick）。 */
     public static final int GROW_COVERAGE_PERCENT = 95;
     public static final int GROW_INTERVAL_TICKS = 600;

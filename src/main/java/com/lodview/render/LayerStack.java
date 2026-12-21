@@ -15,9 +15,86 @@ import java.util.List;
 final class LayerStack {
 
     private final List<OuterLayer> layers = new ArrayList<>(2);
+    /** L2 的“某 tile 已上传且未过期”判定，由 LodRuntime 注入（L2 不在这张外层列表里）。 */
+    private java.util.function.BiPredicate<Integer, Integer> l2TileReady;
 
     void add(OuterLayer layer) {
         layers.add(layer);
+    }
+
+    /** 把“替代层是否就绪”的回调下发给每个外层（外层淘汰前会问）。 */
+    void setHandoff(OuterLayer.Handoff handoff) {
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).setHandoff(handoff);
+        }
+    }
+
+    void setL2TileReady(java.util.function.BiPredicate<Integer, Integer> ready) {
+        this.l2TileReady = ready;
+    }
+
+    /**
+     * 交接式延迟卸载（1.5.87 B）：按源 tile 中心到玩家的 Chebyshev 距离找到应该接手它的活跃层，
+     * 要求那个层覆盖该世界矩形的所有 tile 都已构建且未过期；没有活跃层覆盖（最外层外沿/层关闭）返回 true，
+     * 交给调用方只按宽限处理。
+     */
+    boolean replacementReady(int sourceIndex, int tx, int tz, int sourceTileBlocks, int px, int pz) {
+        final long tb = Math.max(1, sourceTileBlocks);
+        final long wx0 = (long) tx * tb;
+        final long wz0 = (long) tz * tb;
+        final long wx1 = wx0 + tb;
+        final long wz1 = wz0 + tb;
+        final long dcx = wx0 + tb / 2 - px;
+        final long dcz = wz0 + tb / 2 - pz;
+        final long cheb = Math.max(Math.abs(dcx), Math.abs(dcz));
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            if (l.index() == sourceIndex) {
+                continue;
+            }
+            if (cheb >= l.startBlocks() && cheb < l.endBlocks()) {
+                return outerCovers(l, wx0, wz0, wx1, wz1);
+            }
+        }
+        if (cheb < 768) {
+            return l2Covers(wx0, wz0, wx1, wz1);
+        }
+        return true;
+    }
+
+    private boolean outerCovers(OuterLayer l, long wx0, long wz0, long wx1, long wz1) {
+        final int tb = l.tileBlocks();
+        final int x0 = (int) Math.floorDiv(wx0, (long) tb);
+        final int x1 = (int) Math.floorDiv(wx1 - 1, (long) tb);
+        final int z0 = (int) Math.floorDiv(wz0, (long) tb);
+        final int z1 = (int) Math.floorDiv(wz1 - 1, (long) tb);
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x++) {
+                if (!l.tileReady(x, z)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean l2Covers(long wx0, long wz0, long wx1, long wz1) {
+        if (l2TileReady == null) {
+            return true;
+        }
+        final int tb = 32;
+        final int x0 = (int) Math.floorDiv(wx0, (long) tb);
+        final int x1 = (int) Math.floorDiv(wx1 - 1, (long) tb);
+        final int z0 = (int) Math.floorDiv(wz0, (long) tb);
+        final int z1 = (int) Math.floorDiv(wz1 - 1, (long) tb);
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x++) {
+                if (!l2TileReady.test(x, z)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /** V1 水汽距离场：所有外层共享同一字段实例（纹理只上传一份）。 */

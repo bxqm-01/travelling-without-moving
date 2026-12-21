@@ -119,6 +119,9 @@ public final class LodRuntime {
     private int evictLimit = -1;
     private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
     private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
+    /** 1.5.87 B：首次越界 tick；等替代层就绪，最多等 HANDOFF_MAX_WAIT_TICKS 后强删防泄漏。 */
+    private final java.util.Map<Long, Integer> evictSeen = new java.util.HashMap<>();
+    private final java.util.LinkedHashSet<Long> evictDeferred = new java.util.LinkedHashSet<>();
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（重进世界/硬重置可恢复）。 */
     public static volatile boolean enabled = true;
@@ -373,6 +376,15 @@ public final class LodRuntime {
         this.gate = new com.lodview.core.RebuildGate(layer.records());
         final com.lodview.core.LayerLayout.Layer l = layer.layout();
         this.spec = com.lodview.core.LayerSpec.from(l, 100);
+        if (!this.stack.isEmpty()) {
+            this.stack.setHandoff((source, tx, tz, tb, px, pz) ->
+                    this.stack.replacementReady(source, tx, tz, tb, px, pz));
+            this.stack.setL2TileReady((ltx, ltz) -> {
+                final long k = MapLodStore.key(ltx, ltz);
+                final int v = store.version(ltx, ltz);
+                return v >= 0 && gate.hasBuilt(k) && !gate.stale(k, v);
+            });
+        }
         // region 是异步读盘：读完必须把对应 tile 标脏，否则真值永远盖不过 GEN/INTERP。
         RegionSampler.setLoadListener((cx, cz) -> chunkLoaded(cx, cz));
     }
@@ -592,6 +604,8 @@ public final class LodRuntime {
         refreshRing = 0;
         evictPending.clear();
         evictSort.clear();
+        evictSeen.clear();
+        evictDeferred.clear();
         evictCtx = Integer.MIN_VALUE;
         evictCtz = Integer.MIN_VALUE;
         evictLimit = -1;
@@ -645,6 +659,8 @@ public final class LodRuntime {
             rt.pump.clearResults();
             rt.evictPending.clear();
             rt.evictSort.clear();
+            rt.evictSeen.clear();
+            rt.evictDeferred.clear();
             rt.anchorValid = false;
             rt.heatField.clear();
             rt.mist.clear();
@@ -1044,9 +1060,11 @@ public final class LodRuntime {
             mist.setInner(px, pz, innerTiles * tileBlocks + MistField.FADE_CELLS * MistField.CELL);
             mist.update(Math.floorDiv(px, MistField.CELL), Math.floorDiv(pz, MistField.CELL), nowTick);
         }
-        // 阶段 B：墨水式加载。锚点（当前驻留区）失联（走出 4 tile / 单 tick 跳 >32 tile）时
-        // 驻留时间清零、需求回到起步环；数据不删，只是停止扩/补。off 时全部等价于 1.5.49。
-        if (!anchorValid || InkPolicy.anchorBroke(ctx, ctz, anchorTx, anchorTz, prevPlayerTx, prevPlayerTz)) {
+        // 阶段 B：墨水式加载（1.5.87 A）。只有传送/大跳（单 tick >32 tile）才清零驻留并调用
+        // resetInk 收缩 cap；普通移动（走出 4 tile）只移动锚点、不清 dwell，否则跑动时 L3/L4 停摆。
+        final boolean teleport = !anchorValid
+                || InkPolicy.teleportJump(ctx, ctz, prevPlayerTx, prevPlayerTz);
+        if (teleport) {
             anchorTx = ctx;
             anchorTz = ctz;
             inkDwellTicks = 0;
@@ -1055,6 +1073,10 @@ public final class LodRuntime {
             if (inkOn && stack != null && !stack.isEmpty()) {
                 stack.resetInk();
             }
+        } else if (InkPolicy.leftAnchor(ctx, ctz, anchorTx, anchorTz)) {
+            anchorTx = ctx;
+            anchorTz = ctz;
+            heatField.clear();
         } else {
             inkDwellTicks++;
         }
@@ -1235,7 +1257,7 @@ public final class LodRuntime {
 
         // 3) 淘汰远处的数据与 VBO：放在重建之后，保证本 tick 已经用到的 tile 不会被先删。
         //    这一步每 tick 都会执行（用户要求“卸载可以排后面，但必须执行到”）。
-        evictBeyond(ctx, ctz);
+        evictBeyond(ctx, ctz, px, pz);
         if (stack != null && !stack.isEmpty()) {
             stack.tick(mc, budget);
         }
@@ -1623,7 +1645,7 @@ public final class LodRuntime {
         evictSink.forgetFill(tx, tz);
     }
 
-    private void evictBeyond(int ctx, int ctz) {
+    private void evictBeyond(int ctx, int ctz, int px, int pz) {
         // C1：隔 tick 跑。一次视距收缩 2000+ 个 tile 时，2 tick 一次、每次 256 个，20 tick/s
         // 下仍有 2560 个/s 的额度；同时把“每 tick 全表扫描 + 三个集合复制”的固定成本减半。
         if ((evictPhase++ & 1) != 0) {
@@ -1647,6 +1669,10 @@ public final class LodRuntime {
         evictCtx = ctx;
         evictCtz = ctz;
         evictLimit = limit;
+        if (!evictDeferred.isEmpty()) {
+            evictPending.addAll(evictDeferred);
+            evictDeferred.clear();
+        }
         // 限流删除：每次最多 256 个，排不完的留在 evictPending 下次先删。
         int n = 0;
         final java.util.Iterator<Long> it = evictPending.iterator();
@@ -1656,11 +1682,28 @@ public final class LodRuntime {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (!com.lodview.core.TileEvictor.outside(tx, tz, ctx, ctz, limit)) {
+                evictSeen.remove(k);
                 continue; // 又走回半径内了：不删
             }
             if (!hasTile(k, tx, tz)) {
+                evictSeen.remove(k);
                 continue;
             }
+            final Integer first = evictSeen.get(k);
+            if (first == null) {
+                evictSeen.put(k, nowTick);
+                evictDeferred.add(k);
+                continue;
+            }
+            final int age = nowTick - first;
+            final boolean ready = stack == null || stack.isEmpty()
+                    || stack.replacementReady(2, tx, tz, store.tileBlocks(), px, pz);
+            if (age < com.lodview.core.Tuning.HANDOFF_GRACE_TICKS
+                    || (age < com.lodview.core.Tuning.HANDOFF_MAX_WAIT_TICKS && !ready)) {
+                evictDeferred.add(k);
+                continue;
+            }
+            evictSeen.remove(k);
             com.lodview.core.TileEvictor.evict(evictSink, k, tx, tz);
             n++;
         }

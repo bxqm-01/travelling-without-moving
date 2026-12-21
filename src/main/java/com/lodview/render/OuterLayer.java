@@ -76,6 +76,19 @@ final class OuterLayer {
     private int evictRadius = -1;
     private final java.util.LinkedHashSet<Long> evictPending = new java.util.LinkedHashSet<>();
     private final java.util.ArrayList<Long> evictSort = new java.util.ArrayList<>();
+    /** 交接式延迟卸载：首次越界的 tick；等待替代层就绪，最多等 HANDOFF_MAX_WAIT_TICKS 后强删防泄漏。 */
+    private final java.util.Map<Long, Integer> evictSeen = new java.util.HashMap<>();
+    private final java.util.LinkedHashSet<Long> evictDeferred = new java.util.LinkedHashSet<>();
+    private Handoff handoff;
+
+    /** 外层淘汰前的替代层就绪回调（由 LayerStack 下发）。 */
+    interface Handoff {
+        boolean replacementReady(int sourceIndex, int tx, int tz, int sourceTileBlocks, int px, int pz);
+    }
+
+    void setHandoff(Handoff h) {
+        this.handoff = h;
+    }
     /** 唯一删除路径的落点：与 L2 共用 TileEvictor 的清理语义。 */
     private final TileEvictor.Sink evictSink = new TileEvictor.Sink() {
         @Override
@@ -205,6 +218,17 @@ final class OuterLayer {
 
     int endBlocks() {
         return layout.endBlocks();
+    }
+
+    int tileBlocks() {
+        return tileBlocks;
+    }
+
+    /** 该 tile 已有网格且不是过期版本（交接判定：替代层必须真的画得出来）。 */
+    boolean tileReady(int tx, int tz) {
+        final long key = TileKey.of(tx, tz);
+        final int version = layer.store().version(tx, tz);
+        return version >= 0 && gate.hasBuilt(key) && !gate.stale(key, version);
     }
 
     int tiles() {
@@ -548,14 +572,14 @@ final class OuterLayer {
             }
         }
 
-        evictBeyond(ctx, ctz);
+        evictBeyond(ctx, ctz, px, pz);
     }
 
     /**
      * U1：淘汰只在“已经离开本层覆盖范围”时删（远边界外的环 + 落到内圈 skipTiles 内的环）。
      * 稳态只枚举新越界的那几圈；首次 / 大跳 / 半径缩小才全表一次。每 2 tick、每次最多 256 个。
      */
-    private void evictBeyond(int ctx, int ctz) {
+    private void evictBeyond(int ctx, int ctz, int px, int pz) {
         if ((evictPhase++ & 1) != 0) {
             return;
         }
@@ -568,7 +592,7 @@ final class OuterLayer {
         final int expected = (2 * limit + 1) * (2 * limit + 1);
         final boolean periodic = ticks > 0 && (ticks % 300) == 0;
         if (evictCtx == Integer.MIN_VALUE || evictRadius != hardRadius || jump > 8
-                || periodic || layer.store().tileCount() > expected) {
+                || periodic || layer.store().tileCount() > expected + 256) {
             fullEvictSweep(ctx, ctz, limit);
         } else if (jump > 0) {
             com.lodview.core.EvictRing.rings(ctx, ctz, limit + 1, limit + jump, (tx, tz) -> {
@@ -589,6 +613,10 @@ final class OuterLayer {
         evictCtx = ctx;
         evictCtz = ctz;
         evictRadius = hardRadius;
+        if (!evictDeferred.isEmpty()) {
+            evictPending.addAll(evictDeferred);
+            evictDeferred.clear();
+        }
         int n = 0;
         final java.util.Iterator<Long> it = evictPending.iterator();
         while (it.hasNext() && n < com.lodview.core.Tuning.MAX_EVICT_PER_TICK) {
@@ -597,11 +625,28 @@ final class OuterLayer {
             final int tx = TileKey.tx(k);
             final int tz = TileKey.tz(k);
             if (!TilePolicy.outerEvictDomain(tx, tz, ctx, ctz, hardRadius, skipTiles)) {
+                evictSeen.remove(k);
                 continue;
             }
             if (!hasTile(k, tx, tz)) {
+                evictSeen.remove(k);
                 continue;
             }
+            final Integer first = evictSeen.get(k);
+            if (first == null) {
+                evictSeen.put(k, ticks);
+                evictDeferred.add(k);
+                continue;
+            }
+            final int age = ticks - first;
+            final boolean ready = handoff == null
+                    || handoff.replacementReady(index(), tx, tz, tileBlocks, px, pz);
+            if (age < com.lodview.core.Tuning.HANDOFF_GRACE_TICKS
+                    || (age < com.lodview.core.Tuning.HANDOFF_MAX_WAIT_TICKS && !ready)) {
+                evictDeferred.add(k);
+                continue;
+            }
+            evictSeen.remove(k);
             evictTile(k, tx, tz);
             n++;
         }
@@ -812,6 +857,8 @@ final class OuterLayer {
         pump.clearResults();
         evictPending.clear();
         evictSort.clear();
+        evictSeen.clear();
+        evictDeferred.clear();
         evictCtx = Integer.MIN_VALUE;
         evictCtz = Integer.MIN_VALUE;
         evictRadius = -1;
@@ -835,6 +882,8 @@ final class OuterLayer {
         gate.clear();
         evictPending.clear();
         evictSort.clear();
+        evictSeen.clear();
+        evictDeferred.clear();
         evictCtx = Integer.MIN_VALUE;
         evictCtz = Integer.MIN_VALUE;
         evictRadius = -1;
