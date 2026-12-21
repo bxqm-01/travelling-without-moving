@@ -13,11 +13,24 @@ public final class MistCheck {
         f.update(0, 0, 0);
         check("ready after update", f.ready());
         final int center = (MistField.HALF_CELLS) * MistField.SIZE + MistField.HALF_CELLS;
-        check("single loaded tile near hole mist>0", (f.density()[center] & 0xFF) > 0);
         final int corner = 0;
-        check("unloaded corner mist=255", (f.density()[corner] & 0xFF) == 255);
+        check("fade-in starts partial", (f.density()[corner] & 0xFF) > 0 && (f.density()[corner] & 0xFF) < 255);
         final int v1 = f.version();
-        checks += 5;
+        checks += 4;
+
+        // 同一 tick 内多次 tileLoaded 不重复全量重算；10 tick 后才刷新。
+        f.tileLoaded(1, 0, 32);
+        final int v2 = f.version();
+        f.update(0, 0, 1);
+        check("throttled update keeps old data", f.version() == v2);
+        f.update(0, 0, 10);
+        check("update runs after 10 ticks", f.version() > v2);
+        checks += 2;
+
+        settle(f, 20);
+        check("single loaded tile near hole mist>0", (f.density()[center] & 0xFF) > 0);
+        check("unloaded corner mist=255", (f.density()[corner] & 0xFF) == 255);
+        checks += 2;
 
         // 一片已加载区域：内部中心=0、边界已加载格>0、未加载边缘=255。
         final MistField solid = new MistField();
@@ -27,6 +40,7 @@ public final class MistCheck {
             }
         }
         solid.update(0, 0, 0);
+        settle(solid, 10);
         check("solid interior mist=0", (solid.density()[center] & 0xFF) == 0);
         final int edgeIdx = MistField.HALF_CELLS * MistField.SIZE + (MistField.HALF_CELLS + 20);
         check("loaded boundary cell mist>0", (solid.density()[edgeIdx] & 0xFF) > 0);
@@ -41,6 +55,7 @@ public final class MistCheck {
             }
         }
         all.update(0, 0, 0);
+        settle(all, 10);
         int max = 0;
         for (byte b : all.density()) {
             max = Math.max(max, b & 0xFF);
@@ -54,17 +69,18 @@ public final class MistCheck {
                 all.tileUnloaded(tx, tz, 256);
             }
         }
-        all.update(0, 0, 20);
+        all.update(0, 0, 1000);
+        settle(all, 1010);
         check("all unloaded -> mist=255", (all.density()[center] & 0xFF) == 255);
         checks++;
 
-        // 同一 tick 内多次 tileLoaded 不重复全量重算；10 tick 后才刷新。
-        f.tileLoaded(1, 0, 32);
-        final int v2 = f.version();
-        f.update(0, 0, 1);
-        check("throttled update keeps old data", f.version() == v2);
-        f.update(0, 0, 10);
-        check("update runs after 10 ticks", f.version() >= v2);
+        // 原版真实地形内圈（setInner）不产生雾，边缘未加载区照常。
+        final MistField inner = new MistField();
+        inner.setInner(16, 16, 40);
+        inner.update(0, 0, 0);
+        settle(inner, 10);
+        check("inner vanilla zone mist=0", (inner.density()[center] & 0xFF) == 0);
+        check("outside inner still mist=255", (inner.density()[corner] & 0xFF) == 255);
         checks += 2;
 
         // 最近加载半径/最近点变化后重算耗时：500 次强制重算 < 2000ms。
@@ -83,6 +99,12 @@ public final class MistCheck {
         check("recompute perf", ms < 2000);
         checks++;
         System.out.println("MistCheck: checks=" + checks + " PASS");
+    }
+
+    private static void settle(MistField f, int startTick) {
+        for (int i = 0; i < 60; i++) {
+            f.update(0, 0, startTick + i * 10);
+        }
     }
 
     private static void check(String what, boolean ok) {

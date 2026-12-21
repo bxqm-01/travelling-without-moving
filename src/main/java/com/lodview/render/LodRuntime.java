@@ -1041,9 +1041,6 @@ public final class LodRuntime {
         final int ctx = Math.floorDiv(px, tileBlocks);
         final int ctz = Math.floorDiv(pz, tileBlocks);
         centerTile = MapLodStore.key(ctx, ctz);
-        if (SwitchTable.mist()) {
-            mist.update(Math.floorDiv(px, MistField.CELL), Math.floorDiv(pz, MistField.CELL), nowTick);
-        }
         // 扇区优先：原地转头也是需求变化（此前只有坐标变才重排，转身后新视锥区要等）。
         com.lodview.client.LodGenQueue.setViewYaw(mc.player.getYRot());
 
@@ -1065,6 +1062,11 @@ public final class LodRuntime {
         // 原版方形视距内不建 LOD：靠深度让位只对“高度完全一致”成立，GEN 高度有误差时
         // 会从真地形里戳出来（用户看到近处彩色碎块、且走到很近也不消失）。这里直接挖空。
         final int innerTiles = Math.max(1, rd / 2);
+        if (SwitchTable.mist()) {
+            // 内圈再外扩一个过渡带宽度，保证雾不蔓延到原版真实地形与 LOD 的交界处。
+            mist.setInner(px, pz, innerTiles * tileBlocks + MistField.FADE_CELLS * MistField.CELL);
+            mist.update(Math.floorDiv(px, MistField.CELL), Math.floorDiv(pz, MistField.CELL), nowTick);
+        }
         // 阶段 B：墨水式加载。锚点（当前驻留区）失联（走出 4 tile / 单 tick 跳 >32 tile）时
         // 驻留时间清零、需求回到起步环；数据不删，只是停止扩/补。off 时全部等价于 1.5.49。
         if (!anchorValid || InkPolicy.anchorBroke(ctx, ctz, anchorTx, anchorTz, prevPlayerTx, prevPlayerTz)) {

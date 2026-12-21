@@ -12,6 +12,13 @@ import java.nio.ByteOrder;
 final class MistTexture {
     private static int id;
     private static int lastVersion = -1;
+    /**
+     * 常驻的直缓像素缓冲。每次上传都新分配 DirectByteBuffer 时，旧缓冲会交给 Cleaner/GC
+     * 回收，极端情况下驱动仍在读同一块地址 ⇒ nvoglv64 glTexSubImage2D 访问违例
+     * （2026-12-21 hs_err：nvoglv64.dll+0xb81080 in glTexSubImage2D from GlRenderBackend.draw）。
+     * 复用一个永远可达的直缓即可彻底消除这类生命期风险。
+     */
+    private static ByteBuffer pixels;
 
     private MistTexture() {
     }
@@ -31,10 +38,15 @@ final class MistTexture {
         }
         if (lastVersion != field.version()) {
             final byte[] data = field.density();
-            final ByteBuffer buf = ByteBuffer.allocateDirect(data.length).order(ByteOrder.nativeOrder());
+            if (pixels == null || pixels.capacity() < data.length) {
+                pixels = ByteBuffer.allocateDirect(data.length).order(ByteOrder.nativeOrder());
+            }
+            final ByteBuffer buf = pixels;
+            buf.clear();
             buf.put(data);
             buf.flip();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
             if (lastVersion < 0) {
                 GL30.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R8, MistField.SIZE, MistField.SIZE, 0,
                         GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, buf);

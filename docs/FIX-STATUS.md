@@ -529,3 +529,8 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 修 MistField 距离场方向：原先以"已加载"为种子，导致已加载格 mist=0、未加载（无网格）格 mist=1 ⇒ 地形着色器采样到 0、水汽完全不显示。改为以"未加载"为种子：未加载格=255、紧邻边界的已加载格≈247、向加载区内部 16 cell（512 格）渐淡到 0。
 - MistCheck 同步改写：单 tile 靠近未加载区应>0；新增 41×41 已加载实心块用例（内部中心=0、边界加载格>0、远处未加载=255）；全加载=0、全卸载=255、节流与 500 次重算性能断言保持。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（MistCheck 13 项）；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186069 B sha256 0D4F11CBB724872456A23C30068E0B46D5AC42867578AB09A0558059BFE07521；已部署 1.5.79。
+## 1.5.80-beta（2026-12-21）
+- 修复 1.5.79 实机崩溃（hs_err_pid36776：nvoglv64 glTexSubImage2D 访问违例）：MistTexture 改为复用一块常驻 DirectByteBuffer（不再每次上传新建直缓交给 GC/Cleaner），上传前设 GL_UNPACK_ALIGNMENT=1。
+- 按用户反馈收窄水汽：FADE_CELLS 16→4（过渡带 512→128 格）；新增原版真实地形内圈遮罩（setInner，半径 innerTiles×32 + 128 格），该圈 mist 恒 0，雾不蔓延到真地形/LOD 交界；密度改为时间缓动（每次重算向目标靠拢 50%、至少 ±1，settled 标志），数据变化时雾渐隐/渐显而非瞬变。
+- MistCheck 适配缓动并新增内圈=0/外部=255 用例（16 项 PASS）；build.ps1 升 1.5.80-beta。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186813 B sha256 9F82FDE663A3D2A01635FA74B26500A58B40061B4264B782AA7819D38EA0895A；已部署 1.5.80（mods 只留该 jar）。

@@ -10,7 +10,9 @@ import java.util.Map;
  * <p>坐标系统：CELL=32 格一格，窗口 512×512 格（±256 格 = ±8192 方块），
  * 覆盖 L2(768)/L3(1024)/L4(2048)/L5(4096) 全部范围。未加载格为种子（mist=1），
  * 已加载格按到最近未加载格的距离向加载区内部渐淡到 {@code mist=0}
- * （16 格=512 格的过渡带）——这样有网格可画的加载边缘雾浓、内部清晰。
+ * （4 格=128 格的过渡带）——这样有网格可画的加载边缘雾浓、内部清晰。
+ * 原版真实地形覆盖的内圈永远视为“已加载”，避免雾蔓延到真地形/LOD 交界处。
+ * 密度变化用时间缓动逐次逼近目标（每次重算向目标靠拢一半），不会数据一到就瞬间消失。
  * 玩家跨过 64 格（2048 方块）才把窗口重新居中。
  *
  * <p>输出 8bit 密度供 {@code lod_terrain} 着色器叠加水汽雾；只有 LOD 绘制时才会
@@ -23,8 +25,8 @@ public final class MistField {
     public static final int HALF_CELLS = 256;
     /** 网格边长（格）。 */
     public static final int SIZE = HALF_CELLS * 2;
-    /** 水汽从 0 涨到 1 的过渡带（格）。 */
-    public static final int FADE_CELLS = 16;
+    /** 水汽从 0 涨到 1 的过渡带（格）：4 格=128 格，只处理边缘几格。 */
+    public static final int FADE_CELLS = 4;
     /** 窗口重新居中的阈值（格）。 */
     public static final int RECENTER_CELLS = 64;
     private static final int MIN_RECOMPUTE_TICKS = 10;
@@ -36,6 +38,10 @@ public final class MistField {
     private final byte[] next = new byte[SIZE * SIZE];
     private final short[] dist = new short[SIZE * SIZE];
     private final boolean[] present = new boolean[SIZE * SIZE];
+    private final boolean[] innerMask = new boolean[SIZE * SIZE];
+    private long innerBlockX = Long.MIN_VALUE;
+    private long innerBlockZ;
+    private int innerRadiusBlocks;
 
     private int originCellX;
     private int originCellZ;
@@ -44,6 +50,7 @@ public final class MistField {
     private boolean anchored;
     private boolean dirty = true;
     private boolean computed;
+    private boolean settled = true;
     private int lastComputeTick = Integer.MIN_VALUE;
     private int version;
 
@@ -55,6 +62,18 @@ public final class MistField {
 
     private static int sign28(long v) {
         return (int) (v << 4) >> 4;
+    }
+
+    /** 原版真实地形覆盖的内圈：整圈标记为“已加载”，不产生雾，也不会把雾拖到真地形交界处。 */
+    public void setInner(long blockX, long blockZ, int radiusBlocks) {
+        final int r = Math.max(0, radiusBlocks);
+        if (innerBlockX == blockX && innerBlockZ == blockZ && innerRadiusBlocks == r) {
+            return;
+        }
+        innerBlockX = blockX;
+        innerBlockZ = blockZ;
+        innerRadiusBlocks = r;
+        dirty = true;
     }
 
     /** 某个 tile 已上传可用（其覆盖的网格不再是“未加载”种子）。 */
@@ -75,9 +94,14 @@ public final class MistField {
 
     public void clear() {
         activeTiles.clear();
+        Arrays.fill(density, (byte) 0);
+        Arrays.fill(next, (byte) 0);
         dirty = true;
         computed = false;
+        settled = true;
         anchored = false;
+        innerBlockX = Long.MIN_VALUE;
+        innerRadiusBlocks = 0;
         lastComputeTick = Integer.MIN_VALUE;
         version++;
     }
@@ -96,7 +120,7 @@ public final class MistField {
             recentered = true;
             dirty = true;
         }
-        if (!dirty && computed && !recentered) {
+        if (!dirty && computed && settled && !recentered) {
             return;
         }
         if (!recentered && computed && lastComputeTick != Integer.MIN_VALUE
@@ -107,14 +131,33 @@ public final class MistField {
         lastComputeTick = nowTick;
         compute();
         computed = true;
-        if (!Arrays.equals(next, density)) {
-            System.arraycopy(next, 0, density, 0, density.length);
-            version++;
-        }
     }
 
     private void compute() {
         Arrays.fill(present, false);
+        Arrays.fill(innerMask, false);
+        if (innerRadiusBlocks > 0) {
+            final long r2 = (long) innerRadiusBlocks * innerRadiusBlocks;
+            final long originX = (long) originCellX * CELL;
+            final long originZ = (long) originCellZ * CELL;
+            final int x0 = Math.max(0, (int) Math.floorDiv(innerBlockX - innerRadiusBlocks - originX, CELL));
+            final int x1 = Math.min(SIZE - 1, (int) Math.floorDiv(innerBlockX + innerRadiusBlocks - originX, CELL));
+            final int z0 = Math.max(0, (int) Math.floorDiv(innerBlockZ - innerRadiusBlocks - originZ, CELL));
+            final int z1 = Math.min(SIZE - 1, (int) Math.floorDiv(innerBlockZ + innerRadiusBlocks - originZ, CELL));
+            for (int z = z0; z <= z1; z++) {
+                final long wz = (long) (originCellZ + z) * CELL + CELL / 2L;
+                final long dz = wz - innerBlockZ;
+                final int row = z * SIZE;
+                for (int x = x0; x <= x1; x++) {
+                    final long wx = (long) (originCellX + x) * CELL + CELL / 2L;
+                    final long dx = wx - innerBlockX;
+                    if (dx * dx + dz * dz <= r2) {
+                        present[row + x] = true;
+                        innerMask[row + x] = true;
+                    }
+                }
+            }
+        }
         for (Map.Entry<Long, Integer> e : activeTiles.entrySet()) {
             final long k = e.getKey();
             final int tb = e.getValue();
@@ -196,12 +239,31 @@ public final class MistField {
                 dist[i] = (short) d;
             }
         }
+        boolean changed = false;
+        boolean same = true;
         for (int i = 0; i < dist.length; i++) {
             final double cells = dist[i] / 3.0;
             // 未加载=1；紧贴边界的加载格≈0.97；向加载区内部 16 cell 内淡到 0。
             final double m = 1.0 - (cells - 0.5) / FADE_CELLS;
-            final int b = m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0));
-            next[i] = (byte) b;
+            final int target = innerMask[i] ? 0
+                    : (m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0)));
+            next[i] = (byte) target;
+            final int cur = density[i] & 0xFF;
+            if (cur != target) {
+                int delta = (target - cur) / 2;
+                if (delta == 0) {
+                    delta = target > cur ? 1 : -1;
+                }
+                density[i] = (byte) (cur + delta);
+                changed = true;
+            }
+            if ((density[i] & 0xFF) != target) {
+                same = false;
+            }
+        }
+        settled = same;
+        if (changed) {
+            version++;
         }
     }
 
