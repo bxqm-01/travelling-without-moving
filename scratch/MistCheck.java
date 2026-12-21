@@ -1,6 +1,6 @@
 import com.lodview.core.MistField;
 
-/** V1 水汽距离场：已加载=0、未加载=1、距离渐变、卸载/重算/节流。纯 Java，不依赖 Minecraft。 */
+/** V1 水汽距离场：未加载=1、边界已加载≈高、内部=0、卸载/重算/节流。纯 Java。 */
 public final class MistCheck {
 
     public static void main(String[] args) {
@@ -8,16 +8,30 @@ public final class MistCheck {
         final MistField f = new MistField();
         check("not ready before update", !f.ready());
 
-        // 中心 tile 已加载：present 区密度 0，远处 > 0。
+        // 单个 tile 已加载：本身紧邻未加载区，应>0；未加载角落=255。
         f.tileLoaded(0, 0, 32);
         f.update(0, 0, 0);
         check("ready after update", f.ready());
         final int center = (MistField.HALF_CELLS) * MistField.SIZE + MistField.HALF_CELLS;
-        check("loaded cell mist=0", (f.density()[center] & 0xFF) == 0);
+        check("single loaded tile near hole mist>0", (f.density()[center] & 0xFF) > 0);
         final int corner = 0;
-        check("unloaded corner mist>0", (f.density()[corner] & 0xFF) > 0);
+        check("unloaded corner mist=255", (f.density()[corner] & 0xFF) == 255);
         final int v1 = f.version();
         checks += 5;
+
+        // 一片已加载区域：内部中心=0、边界已加载格>0、未加载边缘=255。
+        final MistField solid = new MistField();
+        for (int tz = -20; tz <= 20; tz++) {
+            for (int tx = -20; tx <= 20; tx++) {
+                solid.tileLoaded(tx, tz, 32);
+            }
+        }
+        solid.update(0, 0, 0);
+        check("solid interior mist=0", (solid.density()[center] & 0xFF) == 0);
+        final int edgeIdx = MistField.HALF_CELLS * MistField.SIZE + (MistField.HALF_CELLS + 20);
+        check("loaded boundary cell mist>0", (solid.density()[edgeIdx] & 0xFF) > 0);
+        check("solid far outside mist=255", (solid.density()[0] & 0xFF) == 255);
+        checks += 3;
 
         // 全部加载：整屏为 0。
         final MistField all = new MistField();

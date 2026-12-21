@@ -8,9 +8,10 @@ import java.util.Map;
  * V1 水汽/高度雾的“已加载区域”距离场（纯函数，无 GL/无 Minecraft 依赖）。
  *
  * <p>坐标系统：CELL=32 格一格，窗口 512×512 格（±256 格 = ±8192 方块），
- * 覆盖 L2(768)/L3(1024)/L4(2048)/L5(4096) 全部范围。已上传的 tile 视野内标为
- * {@code mist=0}，未加载区域按到最近已加载格的距离渐变到 {@code mist=1}
- * （16 格≈512 格的过渡带）。玩家跨过 64 格（2048 方块）才把窗口重新居中。
+ * 覆盖 L2(768)/L3(1024)/L4(2048)/L5(4096) 全部范围。未加载格为种子（mist=1），
+ * 已加载格按到最近未加载格的距离向加载区内部渐淡到 {@code mist=0}
+ * （16 格=512 格的过渡带）——这样有网格可画的加载边缘雾浓、内部清晰。
+ * 玩家跨过 64 格（2048 方块）才把窗口重新居中。
  *
  * <p>输出 8bit 密度供 {@code lod_terrain} 着色器叠加水汽雾；只有 LOD 绘制时才会
  * 使用，数据/上传路径完全不变。tick 线程写、渲染线程只在 draw 时读 density()。
@@ -56,7 +57,7 @@ public final class MistField {
         return (int) (v << 4) >> 4;
     }
 
-    /** 某个 tile 已上传可用（alpha/水汽在该 tile 覆盖的网格上归零）。 */
+    /** 某个 tile 已上传可用（其覆盖的网格不再是“未加载”种子）。 */
     public void tileLoaded(int tx, int tz, int tileBlocks) {
         if (tileBlocks <= 0) {
             return;
@@ -140,9 +141,9 @@ public final class MistField {
             }
         }
         for (int i = 0; i < present.length; i++) {
-            dist[i] = (short) (present[i] ? 0 : INF);
+            dist[i] = (short) (present[i] ? INF : 0);
         }
-        // 两遍 chamfer 3/4 距离变换：present 为 0，其余是到最近 present 的近似欧氏距离×3。
+        // 两遍 chamfer 3/4 距离变换：未加载（absent）为 0，其余是到最近 absent 的近似欧氏距离×3。
         for (int z = 0; z < SIZE; z++) {
             final int row = z * SIZE;
             for (int x = 0; x < SIZE; x++) {
@@ -197,7 +198,8 @@ public final class MistField {
         }
         for (int i = 0; i < dist.length; i++) {
             final double cells = dist[i] / 3.0;
-            final double m = (cells - 0.5) / FADE_CELLS;
+            // 未加载=1；紧贴边界的加载格≈0.97；向加载区内部 16 cell 内淡到 0。
+            final double m = 1.0 - (cells - 0.5) / FADE_CELLS;
             final int b = m <= 0.0 ? 0 : (m >= 1.0 ? 255 : (int) Math.round(m * 255.0));
             next[i] = (byte) b;
         }

@@ -524,3 +524,8 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 门禁：uild.ps1 -Check EXIT=0 / ALL CHECKS PASS；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 180780 B sha256 D97090869A5C2FFC365FA7589A4E375C8085F94F89225E0EE7B18DF4158DEA34；已部署 1.5.73。## 1.5.78-beta（2026-12-21）
 - V1 水汽/高度雾（无云海几何，特性分支 feature/mist，基线 1.5.73）：新增 core/MistField（512×512 格网、CELL=32、chamfer 3/4 距离变换、已加载=0/未加载=1，10 tick 节流、64 格重居中）；render/MistTexture（共享 R8 纹理，按 version 上传）；SwitchTable 增加 lodview.mistoff；lod_terrain shader 增加 Sampler3 + TmxMistOn/TmxMistOrigin/TmxMistSpan，按距离雾色公式叠加高度水汽雾；GlRenderBackend 接线，LodRuntime 在 tick 更新、成功上传/淘汰同步、硬重置清空。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（含 MistCheck/SwitchCheck）；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186069 B sha256 8B586A7634DE99A253A79B537871F5EB62F391F68C32829D1527EE940FE643C2；已部署 1.5.78。
+
+## 1.5.79-beta（2026-12-21）
+- 修 MistField 距离场方向：原先以"已加载"为种子，导致已加载格 mist=0、未加载（无网格）格 mist=1 ⇒ 地形着色器采样到 0、水汽完全不显示。改为以"未加载"为种子：未加载格=255、紧邻边界的已加载格≈247、向加载区内部 16 cell（512 格）渐淡到 0。
+- MistCheck 同步改写：单 tile 靠近未加载区应>0；新增 41×41 已加载实心块用例（内部中心=0、边界加载格>0、远处未加载=255）；全加载=0、全卸载=255、节流与 500 次重算性能断言保持。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（MistCheck 13 项）；VertDump 17346/ec205625…；VertDumpL3 17382/adac36a6…；jar 186069 B sha256 0D4F11CBB724872456A23C30068E0B46D5AC42867578AB09A0558059BFE07521；已部署 1.5.79。
