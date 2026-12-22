@@ -52,7 +52,6 @@ public final class LodGenQueue {
         // 52–68 区块数据清掉（锚点重置会频繁缩半径；清了就要重新生成）。
         return Math.max(RADIUS_CHUNKS, 52) * 1.3;
     }
-    private static final int REFILL_CAP = 8192;
     /** L3 环带起点（区块）：从这里开始的外环在排队时享受折扣，避免被内环饿死。 */
     private static final int OUTER_BAND_BONUS_FROM = 48;
     private static final int OUTER_BAND_BONUS = 24;
@@ -156,9 +155,10 @@ public final class LodGenQueue {
         }
 
         long now = System.currentTimeMillis();
-        if (now - lastLog >= 5000L) {
-            lastLog = now;
-            LOG.info("[TWM] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} holders={} mspt={}",
+            if (now - lastLog >= 5000L
+                    && (com.lodview.render.LodRuntime.debugHud() || com.lodview.core.SwitchTable.debugLog())) {
+                lastLog = now;
+                LOG.info("[TWM] gen queue: pending={} outer={} seen={} cells={} done={} failed={} ready={} dropped={} fast={} calls={} null={} writes={} inflight={} holders={} mspt={}",
                     PENDING.size(), OUTER.size(), SEEN.size(), GEN.size() + GEN2.size(), done, failed, READY.size(), dropped,
                     fast, extractCalls, extractNull, extractWrites, INFLIGHT.get(),
                     level.getChunkSource().getLoadedChunksCount(),

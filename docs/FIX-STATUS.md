@@ -598,3 +598,10 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - MistTexture 统一用 GlStateManager._genTexture/_bindTexture/_deleteTexture 与 _activeTexture，保存/恢复原绑定与 unit，避免裸 glBindTexture 与原版绑定缓存不一致。
 - 门禁：build.ps1 -Check ALL CHECKS PASS（InkCheck 46、StoreBulkCheck 新增缓存来源用例）；VertDump 17346/f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5、VertDumpL3 17382/27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9 不变。
 - 部署 travelling_without_moving-1.5.91-beta.jar（203014 B，SHA256 EAA59142CC5821992545C9C3AD8654FFA4D9F76BA2510FFEAD30F0504D0A55DF）；回滚点 1.5.90。
+## 1.5.92-beta — 周期诊断日志/统计门控 + 缓存写域 + 死代码清理
+
+- 诊断门控（性能/日志清理）：新增开关 lodview.debuglog（默认关闭）；LodRuntime.occlusionStats 整段（地形表+遮挡统计）仅在 F3 打开或 -Dlodview.debuglog=true 时运行；	ick tiles / mem 周期日志不再在非调试状态每 5/10 秒格式化并触发 store.stats() 全表统计（计数照常清零）；LodGenQueue 的 gen queue 周期日志同样门控。F3 打开时行为与原版一致。
+- OuterLayer.applyCache 的写域检查改回 demandRadius()（与构建/脏队列同口径），不再接受超出当前墨水需求半径的缓存 tile，减少无效留存与后续重建。
+- 清理确认零调用的方法/常量：RegionSampler.cacheSize/missingCount/pendingCount/isAvailable/isMissing/rawColumn、LayerLayout.describe、TileKey.txStacked/tzStacked、LodLayer.coversBlocks、MapLodStore.stateCounts、LodGenQueue.REFILL_CAP；把误入 git 的 26 个 scratch/**/*.class 从索引移除（文件仍留本地，已被 .gitignore 忽略）。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump 17346/f3dee3ac...、VertDumpL3 17382/27b5ac1b... 不变。
+- 产物：	ravelling_without_moving-1.5.92-beta.jar（202482 B，SHA256 6B7D63CA18C32A789258341B50799ED8986BE93E78846B849A1A046CD2018427）；已部署 mods（只留该 jar）；回退点 1.5.91。

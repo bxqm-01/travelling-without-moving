@@ -135,6 +135,11 @@ public final class LodRuntime {
         return mc != null && mc.getDebugOverlay() != null && mc.getDebugOverlay().showDebugScreen();
     }
 
+    /** 周期诊断日志/统计开关：F3 打开或 -Dlodview.debuglog=true。 */
+    private static boolean diag() {
+        return debugHud() || com.lodview.core.SwitchTable.debugLog();
+    }
+
     private static volatile LodRuntime instance;
     private static WeakReference<Level> lastLevel = new WeakReference<>(null);
 
@@ -1151,7 +1156,7 @@ public final class LodRuntime {
         final double occMovedZ = occPz - occStatZ;
         // U9：最小 10 tick 间隔——高速移动时每 tick 重建一次表（1681 列加锁读）没有必要。
         final int occAge = nowTick - occStatTick;
-        if (occAge >= OCC_MIN_REBUILD_TICKS
+        if (diag() && occAge >= OCC_MIN_REBUILD_TICKS
                 && (occAge >= 60
                 || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0
                 || occTableDirty)) {
@@ -1323,15 +1328,17 @@ public final class LodRuntime {
         }
         // 每 5 秒一行：若 rebuiltAcc 一直很高，说明远景在“反复重建”，画面会表现为震颤。
         if ((++statsTick % 100) == 0) {
-            final LodStats st = store.stats();
-            LOG.info("[TWM] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
-                    st.tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
-                    st.validColumns());
+            if (diag()) {
+                final LodStats st = store.stats();
+                LOG.info("[TWM] tick tiles={} vbo={} rebuilt5s={} empty5s={} cols={}",
+                        st.tiles(), backend.tileCount(), rebuiltAcc, emptyAcc,
+                        st.validColumns());
+            }
             rebuiltAcc = 0;
             emptyAcc = 0;
         }
         // 每 10 秒一行内存归因：站定不动时哪一项在涨，就是它。
-        if ((++memTick % 200) == 0) {
+        if ((++memTick % 200) == 0 && diag()) {
             final Runtime r = Runtime.getRuntime();
             LOG.info("[TWM] mem heap={}/{}MB direct={}MB arena={}/{}MB arenaAll={}/{}MB copies={}/{}MB tiles={} job={}/{} dirty={} cacheQ={} {} {}",
                     (r.totalMemory() - r.freeMemory()) >> 20, r.maxMemory() >> 20, directMb(),

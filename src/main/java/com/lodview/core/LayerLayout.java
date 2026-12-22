@@ -97,12 +97,6 @@ public final class LayerLayout {
                 && Math.abs(z0) <= innerRadius && Math.abs(z1) <= innerRadius;
     }
 
-    /** 人类可读的一行（HUD/日志用）。 */
-    public static String describe(Layer l) {
-        return "L" + l.index() + " cell=" + l.cell() + " " + l.startBlocks() + "-" + l.endBlocks()
-                + " (" + l.tileBlocks() + " 格/tile)";
-    }
-
     // ---------------------------------------------------------------- 世界 ↔ 层坐标
     // 下面四个是纯函数：接 L3 时，取数（supplier）、缓存 key、剔除半径都改调它们，
     // 不再各自写 tx*32 / floorDiv(wx,32)。

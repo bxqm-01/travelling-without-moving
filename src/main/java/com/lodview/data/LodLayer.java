@@ -61,8 +61,4 @@ public final class LodLayer {
         return Math.min(maxRadiusTiles, Math.max(renderDistanceChunks + 2, MIN_RADIUS_TILES));
     }
 
-    /** 本层是否覆盖这个方块范围（用于“内圈让位给原版”这类判断）。 */
-    public boolean coversBlocks(int blockRadius) {
-        return blockRadius <= layout.endBlocks();
-    }
 }

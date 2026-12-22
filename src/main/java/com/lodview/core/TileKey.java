@@ -39,16 +39,6 @@ public final class TileKey {
         return 1 << (int) ((key >>> 57) & 15L);
     }
 
-    /** 带层号编码下的 tile x（28 位符号扩展）。 */
-    public static int txStacked(long key) {
-        return (int) ((key << 7) >> 36);
-    }
-
-    /** 带层号编码下的 tile z（28 位符号扩展）。 */
-    public static int tzStacked(long key) {
-        return (int) ((key << 36) >> 36);
-    }
-
     /**
      * 带层号编码：{@code layer(3) | cellLog2(4) | tx(28) | tz(28)}，
      * tx/tz 取低 28 位（±1.34 亿 tile，远超世界边界）。

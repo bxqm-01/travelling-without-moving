@@ -199,35 +199,9 @@ public final class RegionSampler {
         REGION_MISSING.entrySet().removeIf(e -> e.getValue() <= now);
     }
 
-    static int cacheSize() {
-        return CACHE.size();
-    }
-
-    static int missingCount() {
-        return MISSING.size();
-    }
-
     /** Diagnostic: one-line sizes of the sampler-side collections. */
     public static String memStats() {
         return "region=" + CACHE.size() + "/missing=" + MISSING.size() + "/pending=" + PENDING.size();
-    }
-
-    static int pendingCount() {
-        return PENDING.size();
-    }
-
-    /** region 兜底是否可用（只有单机/局域网且能定位到存档目录时可用）。 */
-    static boolean isAvailable(Minecraft mc) {
-        init(mc);
-        return regionDir != null;
-    }
-
-    /** 该列所在区块是否已确认「region 里没有」（读过了，确实没有）。 */
-    static boolean isMissing(Minecraft mc, int x, int z) {
-        init(mc);
-        long key = ((long) (x >> 4) << 32) ^ ((z >> 4) & 0xFFFFFFFFL);
-        final Long until = MISSING.get(key);
-        return until != null && until > System.nanoTime();
     }
 
     private static void init(Minecraft mc) {
@@ -270,20 +244,6 @@ public final class RegionSampler {
 
     static int minY() {
         return minY;
-    }
-
-    /** L2 贴图层要用：原始列数据 relHeight<<40 | stateId<<16 | depth<<8 | water，未探索返回 -1。 */
-    static long rawColumn(Minecraft mc, int x, int z) {
-        init(mc);
-        if (regionDir == null || mc.level == null) {
-            return -1L;
-        }
-        long[] cols = chunk(x >> 4, z >> 4);
-        if (cols == null) {
-            return -1L;
-        }
-        long col = cols[(z & 15) * 16 + (x & 15)];
-        return col == 0L ? -1L : col;
     }
 
     /** @return height &lt;&lt; 32 | rgb，未探索/读不到返回 -1。P4：render 包注入用，故放开为 public。 */

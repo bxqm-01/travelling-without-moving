@@ -816,7 +816,7 @@ final class OuterLayer {
         if (s == null) {
             return;
         }
-        if (!TilePolicy.outerWriteDomain(s.tx(), s.tz(), playerTileX, playerTileZ, maxRadiusTiles, skipTiles)) {
+        if (!TilePolicy.outerWriteDomain(s.tx(), s.tz(), playerTileX, playerTileZ, demandRadius(), skipTiles)) {
             com.lodview.client.LodCacheStore.release(cell(), s.tx(), s.tz());
             return;
         }
