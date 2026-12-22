@@ -915,7 +915,7 @@ public final class LodRuntime {
         }
         occScanned = scanned;
         occBlocked = blocked;
-        if (scanned > 0) {
+        if (scanned > 0 && diag()) {
             LOG.info("[TWM] occ: scanned={} blocked={} maxTan={}", scanned, blocked, max);
         }
     }
@@ -1156,7 +1156,7 @@ public final class LodRuntime {
         final double occMovedZ = occPz - occStatZ;
         // U9：最小 10 tick 间隔——高速移动时每 tick 重建一次表（1681 列加锁读）没有必要。
         final int occAge = nowTick - occStatTick;
-        if (diag() && occAge >= OCC_MIN_REBUILD_TICKS
+        if (occAge >= OCC_MIN_REBUILD_TICKS
                 && (occAge >= 60
                 || occMovedX * occMovedX + occMovedZ * occMovedZ > 256.0
                 || occTableDirty)) {
