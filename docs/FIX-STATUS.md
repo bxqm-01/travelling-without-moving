@@ -605,3 +605,9 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 清理确认零调用的方法/常量：`RegionSampler.cacheSize/missingCount/pendingCount/isAvailable/isMissing/rawColumn`、`LayerLayout.describe`、`TileKey.txStacked/tzStacked`、`LodLayer.coversBlocks`、`MapLodStore.stateCounts`、`LodGenQueue.REFILL_CAP`；把误入 git 的 26 个 `scratch/**/*.class` 从索引移除（文件仍留本地，已被 .gitignore 忽略）。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump `17346/f3dee3ac...`、VertDumpL3 `17382/27b5ac1b...` 不变。
 - 产物：`travelling_without_moving-1.5.92-beta.jar`（202483 B，SHA256 `DD7BFFCBA147AB04651E3CF3D9A1DB50B31A403D46990C190E4535EB64B45569`）；已部署 mods（只留该 jar）；回退点 1.5.91。
+## 1.5.93-beta — 修复 MistTexture 每帧同步 GL 查询导致的帧率回退
+
+- 回归定位：1.5.91 为统一 `GlStateManager` 绑定缓存，把 `MistTexture.ensure` 的状态保存/恢复（`_getActiveTexture`、`_activeTexture`、`glGetInteger(GL_TEXTURE_BINDING_2D)`、`_bindTexture`）放到了版本比较之前，导致 `GlRenderBackend.draw` 每帧每层（L2+L3+L4+L5 ≈4 次/帧）都做同步 GL 查询与纹理状态切换，即使纹理版本没变。1.5.91→1.5.92 唯一每帧 GL 路径退化，与用户实测静止 420→380、移动 300→240 吻合（1.5.86→1.5.92 渲染/后端/shader 文件无其它改动）。
+- 修复：`MistTexture.ensure` 在 `id != 0 && lastVersion == field.version()` 时直接返回 `id`，不做任何 GL 查询/绑定/状态切换；仅创建或版本变化上传时才走 GlStateManager 状态保存/恢复。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump `17346/f3dee3ac...`、VertDumpL3 `17382/27b5ac1b...` 不变。
+- 产物：`travelling_without_moving-1.5.93-beta.jar`（202500 B，SHA256 `C93C0247E32DF6C784B389337E392AE645BE7A3BCE7A0D4E10257F4EE0741E30`）；已部署 mods（只留该 jar）；回退点 1.5.92。

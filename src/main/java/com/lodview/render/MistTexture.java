@@ -30,6 +30,12 @@ final class MistTexture {
         if (field == null || !field.ready()) {
             return 0;
         }
+        // Fast path: texture already uploaded for this field version. Do NOT touch GL state
+        // (glGetInteger / activeTexture / bindTexture) here; this runs once per active layer
+        // per frame and synchronous queries were a measurable steady-frame cost.
+        if (id != 0 && lastVersion == field.version()) {
+            return id;
+        }
         // 必须走 GlStateManager 的绑定缓存：裸 glBindTexture 会让缓存与实际绑定不一致，
         // 后续原版/其它模组用 _bindTexture 时可能跳过真正的绑定，出现皮肤/贴图错乱。
         final int prevUnit = GlStateManager._getActiveTexture();
