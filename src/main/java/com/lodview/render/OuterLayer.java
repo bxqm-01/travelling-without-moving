@@ -84,6 +84,8 @@ final class OuterLayer {
     /** 外层淘汰前的替代层就绪回调（由 LayerStack 下发）。 */
     interface Handoff {
         boolean replacementReady(int sourceIndex, int tx, int tz, int sourceTileBlocks, int px, int pz);
+        /** 该 tile 是否真的落在某个更近的替代层覆盖区间内（最外层外沿返回 false）。 */
+        boolean hasReplacement(int sourceIndex, int tx, int tz, int sourceTileBlocks, int px, int pz);
     }
 
     void setHandoff(Handoff h) {
@@ -178,10 +180,14 @@ final class OuterLayer {
             } else if (layout.index() >= 5) {
                 // L5–L7 是 region-only：没有覆盖率闸门，但要等父层（L4）解锁后才出现。
                 // 注意 L4 的 isFull 在墨水式下由 cap 决定，不能再用 radiusTiles（恒为满半径）。
-                cap = l4Full ? maxRadiusTiles : 0;
+                cap = (l4Full || l4CapTiles >= InkPolicy.L4_MIN_CAP_FOR_L5) ? maxRadiusTiles : 0;
             }
         }
         this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
+        // 半径跟随需求 cap（L3 不再等 95% 覆盖 × 600 tick 才逐环长大）。
+        if (on && this.inkCapTiles > radiusTiles) {
+            radiusTiles = this.inkCapTiles;
+        }
     }
 
     /** 锚点失联（久飞/传送）时回到初始环；数据由调用方按需清理。 */
@@ -639,8 +645,16 @@ final class OuterLayer {
                 continue;
             }
             final int age = ticks - first;
-            final boolean ready = handoff == null
-                    || handoff.replacementReady(index(), tx, tz, tileBlocks, px, pz);
+            boolean ready = true;
+            if (handoff != null) {
+                if (handoff.hasReplacement(index(), tx, tz, tileBlocks, px, pz)) {
+                    ready = handoff.replacementReady(index(), tx, tz, tileBlocks, px, pz);
+                } else {
+                    // 没有更近的层接手（本层外沿）：等本层构建/上传队列清空再删，
+                    // 否则移动中正在构建的 tile 会被反复卸载再重载；最多等 HANDOFF_MAX_WAIT_TICKS 兜底。
+                    ready = pump.inflight() == 0 && pump.pending() == 0;
+                }
+            }
             if (age < com.lodview.core.Tuning.HANDOFF_GRACE_TICKS
                     || (age < com.lodview.core.Tuning.HANDOFF_MAX_WAIT_TICKS && !ready)) {
                 evictDeferred.add(k);

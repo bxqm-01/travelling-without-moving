@@ -44,8 +44,8 @@ public final class LayerLayout {
             new Layer(2, 1, 0, 768),
             new Layer(3, 2, 768, 1024),
             new Layer(4, 4, 1024, 2048),
-            new Layer(5, 8, 2048, 4096),
-            new Layer(6, 16, 4096, 8192),
+            new Layer(5, 8, 2048, 3072),
+            new Layer(6, 16, 3072, 8192),
             new Layer(7, 32, 8192, 16384),
     };
 

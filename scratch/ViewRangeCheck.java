@@ -31,8 +31,8 @@ public final class ViewRangeCheck {
         final List<LayerLayout.Layer> all = LayerPlan.active(true, true, true, true, true);
         ok("all-size", all.size() == 6);
         ok("all-cells", all.get(3).cell() == 8 && all.get(4).cell() == 16 && all.get(5).cell() == 32);
-        ok("all-ranges", all.get(3).startBlocks() == 2048 && all.get(3).endBlocks() == 4096
-                && all.get(4).startBlocks() == 4096 && all.get(4).endBlocks() == 8192
+        ok("all-ranges", all.get(3).startBlocks() == 2048 && all.get(3).endBlocks() == 3072
+                && all.get(4).startBlocks() == 3072 && all.get(4).endBlocks() == 8192
                 && all.get(5).startBlocks() == 8192 && all.get(5).endBlocks() == 16384);
         ok("all-tiles", all.get(5).tileBlocks() == 1024 && all.get(5).tilesPerSide() == 16);
         System.out.println("ViewRangeCheck checks=" + checks + " fails=" + fails);

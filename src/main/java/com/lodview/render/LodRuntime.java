@@ -187,6 +187,9 @@ public final class LodRuntime {
     private int scanRadius = -1;
     private volatile int lastCtx = Integer.MIN_VALUE;
     private volatile int lastCtz = Integer.MIN_VALUE;
+    /** 上一 tick 玩家的方块坐标：用来识别传送/跨维度（位移 > Tuning.TELEPORT_JUMP_BLOCKS）。 */
+    private int lastPlayerBlockX = Integer.MIN_VALUE;
+    private int lastPlayerBlockZ = Integer.MIN_VALUE;
     /** HUD 用的 5Hz 统计快照（避免每帧遍历全部 tile）。 */
     private volatile LodStats hudStats;
     /** F3 面板文本缓存：2 Hz 刷新，onRenderGui 每帧只 draw；不缓存时每帧都要全表 stats + 拼 8 行字符串。 */
@@ -198,6 +201,8 @@ public final class LodRuntime {
     private int nowTick;
     /** 已被原版覆盖、正在等待宽限的 tile → 首次发现它的 tick（宽度受 carve 环限制，量很小）。 */
     private final Map<Long, Integer> carveSeen = new HashMap<>();
+    /** 强制挖空扫描的键缓冲（每 10 tick 复用，避免每次分配）。 */
+    private final java.util.ArrayList<Long> carveSweepKeys = new java.util.ArrayList<>();
     private long lastMeshBytes;
     private long lastBuilds;
     private int meshRateKb;
@@ -377,8 +382,17 @@ public final class LodRuntime {
         final com.lodview.core.LayerLayout.Layer l = layer.layout();
         this.spec = com.lodview.core.LayerSpec.from(l, 100);
         if (!this.stack.isEmpty()) {
-            this.stack.setHandoff((source, tx, tz, tb, px, pz) ->
-                    this.stack.replacementReady(source, tx, tz, tb, px, pz));
+            this.stack.setHandoff(new com.lodview.render.OuterLayer.Handoff() {
+                @Override
+                public boolean replacementReady(int source, int tx, int tz, int tb, int px, int pz) {
+                    return stack.replacementReady(source, tx, tz, tb, px, pz);
+                }
+
+                @Override
+                public boolean hasReplacement(int source, int tx, int tz, int tb, int px, int pz) {
+                    return stack.hasReplacement(source, tx, tz, tb, px, pz);
+                }
+            });
             this.stack.setL2TileReady((ltx, ltz) -> {
                 final long k = MapLodStore.key(ltx, ltz);
                 final int v = store.version(ltx, ltz);
@@ -587,6 +601,7 @@ public final class LodRuntime {
         dirty.clear();
         CHUNK_CMDS.clear();
         carveSeen.clear();
+        carveSweepKeys.clear();
         pump.clearBuilding();
         pump.clearResults();
         uploadFailLogged.clear();
@@ -627,6 +642,8 @@ public final class LodRuntime {
         occDark = false;
         anchorValid = false;
         inkDwellTicks = 0;
+        lastPlayerBlockX = Integer.MIN_VALUE;
+        lastPlayerBlockZ = Integer.MIN_VALUE;
         prevPlayerTx = Integer.MIN_VALUE;
         prevPlayerTz = Integer.MIN_VALUE;
         heatField.clear();
@@ -1037,15 +1054,18 @@ public final class LodRuntime {
         // 扇区优先：原地转头也是需求变化（此前只有坐标变才重排，转身后新视锥区要等）。
         com.lodview.client.LodGenQueue.setViewYaw(mc.player.getYRot());
 
-        // 传送/跨维度跳变：一次移动超过 64 个 tile 时，把上一位置的待重读队列清掉，
-        // 免得新位置先花几十 tick 处理旧位置的脏 tile；数据由下面的 evictBeyond 按新中心淘汰。
-        if (lastCtx != Integer.MIN_VALUE) {
-            final int jump = Math.max(Math.abs(ctx - lastCtx), Math.abs(ctz - lastCtz));
-            if (jump > 64) {
-                LOG.info("[TWM] teleport jump {} tiles, hard reset", jump);
+        // 传送/跨维度：单 tick 玩家方块位移 > 64 格 ⇒ 整表硬重置。用方块坐标而不是 tile 数，
+        // 避免 /tp 几百格时 tile 数刚过阈值却在下面按 80/400 tick 宽限慢慢淘汰留下旧 LOD。
+        if (lastPlayerBlockX != Integer.MIN_VALUE) {
+            final long jumpBlocks = Math.max(
+                    Math.abs((long) px - lastPlayerBlockX), Math.abs((long) pz - lastPlayerBlockZ));
+            if (jumpBlocks > com.lodview.core.Tuning.TELEPORT_JUMP_BLOCKS) {
+                LOG.info("[TWM] teleport jump {} blocks, hard reset", jumpBlocks);
                 hardReset();
             }
         }
+        lastPlayerBlockX = px;
+        lastPlayerBlockZ = pz;
         lastCtx = ctx;
         lastCtz = ctz;
 
@@ -1145,6 +1165,8 @@ public final class LodRuntime {
         LodCacheStore.ensureWorld(mc);
         applyCacheLoads(ctx, ctz, inkL2DemandTiles, innerTiles, px, pz);
         preheatCache(px, pz, innerTiles);
+        // 真实地形已覆盖的内圈 tile 走独立强制让位通道（不受 80/400 宽限与 256/tick 限流）。
+        forceCarveInside(mc, ctx, ctz, px, pz, innerTiles);
 
         // 0) 淘汰放到本 tick 最后（见第 3 步）：已经加载好的区域优先保持，卸载让位给新数据。
 
@@ -1643,6 +1665,43 @@ public final class LodRuntime {
         evictSink.disposeMesh(tx, tz);
         evictSink.dropData(tx, tz);
         evictSink.forgetFill(tx, tz);
+    }
+
+    /**
+     * 真实地形的“强制让位”通道：每 10 tick 独立扫一次内圈。
+     *
+     * <p>普通淘汰每 2 tick 最多 256 个、还要过 80/400 tick 的替代层宽限；传送/走路时旧 LOD
+     * 会粘在已经加载出的真地形上。这里只要求原版完整覆盖 + 区块就绪，保留
+     * {@code CARVE_GRACE_TICKS} 的建网格宽限后立刻删除，不走普通淘汰的限流与宽限。
+     */
+    private void forceCarveInside(Minecraft mc, int ctx, int ctz, int px, int pz, int innerTiles) {
+        if ((nowTick % 10) != 0) {
+            return;
+        }
+        final int tb = store.tileBlocks();
+        carveSweepKeys.clear();
+        store.addTileKeys(carveSweepKeys);
+        for (int i = 0; i < carveSweepKeys.size(); i++) {
+            final long k = carveSweepKeys.get(i);
+            final int tx = TileKey.tx(k);
+            final int tz = TileKey.tz(k);
+            if (!com.lodview.core.TilePolicy.withinInner(tx - ctx, tz - ctz, innerTiles)
+                    || !com.lodview.core.TilePolicy.coveredByVanillaFully(tx, tz, tb, innerTiles, px, pz)
+                    || !chunksReady(mc, tx, tz, tb)) {
+                carveSeen.remove(k);
+                continue;
+            }
+            final Integer since = carveSeen.get(k);
+            if (since == null) {
+                carveSeen.put(k, nowTick);
+                continue;
+            }
+            if (nowTick - since < com.lodview.core.Tuning.CARVE_GRACE_TICKS) {
+                continue;
+            }
+            evictOne(tx, tz);
+            carveSeen.remove(k);
+        }
     }
 
     private void evictBeyond(int ctx, int ctz, int px, int pz) {

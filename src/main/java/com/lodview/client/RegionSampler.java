@@ -63,7 +63,7 @@ public final class RegionSampler {
      * 固定 2 线程：NBT 解压/解码在 RAF_LOCK 之外并发；文件句柄/区块头位图仍由 RAF_LOCK
      * 串行保护。只加到 2 是为了整合包友好（不跟区块生成/GC 抢太多线程），不按核数放大。
      */
-    private static final int IO_THREADS = 2;
+    private static final int IO_THREADS = 4;
     private static final java.util.concurrent.atomic.AtomicInteger IO_THREAD_COUNTER =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final ExecutorService IO = Executors.newFixedThreadPool(IO_THREADS, r -> {

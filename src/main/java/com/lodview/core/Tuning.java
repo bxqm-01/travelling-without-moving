@@ -33,6 +33,8 @@ public final class Tuning {
     /** 交接式延迟卸载：首次越界后最少等多少 tick；等不到替代层最多等多少 tick 后强删（防内存只增）。 */
     public static final int HANDOFF_GRACE_TICKS = 80;
     public static final int HANDOFF_MAX_WAIT_TICKS = 400;
+    /** 单 tick 玩家水平位移超过这个方块数就视为传送/跨维度：清空全部 LOD 数据与驻留。 */
+    public static final int TELEPORT_JUMP_BLOCKS = 64;
     /** 外层覆盖率生长：阈值与最小间隔（tick）。 */
     public static final int GROW_COVERAGE_PERCENT = 95;
     public static final int GROW_INTERVAL_TICKS = 600;

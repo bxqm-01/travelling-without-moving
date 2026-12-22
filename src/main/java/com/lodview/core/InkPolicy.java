@@ -21,6 +21,14 @@ public final class InkPolicy {
     public static final int GEN_MAX_CHUNKS = 72;
     public static final int ANCHOR_RADIUS_TILES = 4;
     public static final int TELEPORT_JUMP_TILES = 32;
+    /** L2 需求到多少环就允许 L3 开始（原为满 23；1.5.89 放宽以加快外层出现）。 */
+    public static final int L3_PARENT_MIN_TILES = 20;
+    /** L4 解锁所需的 L3 cap（原为满 16）。 */
+    public static final int L3_MIN_CAP_FOR_L4 = 12;
+    /** L5 解锁所需的 L4 cap（原为满 16）。 */
+    public static final int L4_MIN_CAP_FOR_L5 = 12;
+    /** 外层扩张曲线的时间缩放：2 = 相同实际驻留按两倍时间计（整体加载更快）。 */
+    public static final long FAR_TIME_SCALE = 2L;
 
     public static final int FAR_MIN_BLOCKS = 768;
     public static final int FAR_MAX_BLOCKS = 2048;
@@ -49,7 +57,9 @@ public final class InkPolicy {
 
     /** 外层块的曲线半径（768→2048 格）；L3/L4 共用同一个“驻留刻度”。 */
     public static int farInkBlocks(long dwellTicks) {
-        return SettleCurve.radiusAt(FAR_MIN_BLOCKS, FAR_MAX_BLOCKS, dwellTicks);
+        final long scaled = dwellTicks > Long.MAX_VALUE / FAR_TIME_SCALE
+                ? Long.MAX_VALUE / FAR_TIME_SCALE : dwellTicks * FAR_TIME_SCALE;
+        return SettleCurve.radiusAt(FAR_MIN_BLOCKS, FAR_MAX_BLOCKS, scaled);
     }
 
     /**
@@ -60,7 +70,7 @@ public final class InkPolicy {
         if (!on) {
             return L3_MAX_TILES;
         }
-        if (l2DemandTiles < L2_MAX_TILES) {
+        if (l2DemandTiles < L3_PARENT_MIN_TILES) {
             return 0;
         }
         final int cap = farInkBlocks(dwellTicks) / 64;
@@ -74,7 +84,8 @@ public final class InkPolicy {
         if (!on) {
             return L4_MAX_TILES;
         }
-        if (!l3Full || l3CapTiles <= 0) {
+        // 旧闸门要求 L3 铺满（16 环）；1.5.89 起改为 L3 cap 达到 12 环即可并行加载 L4。
+        if (l3CapTiles < L3_MIN_CAP_FOR_L4) {
             return 0;
         }
         final int blocks = farInkBlocks(dwellTicks);

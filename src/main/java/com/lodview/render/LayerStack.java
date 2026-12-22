@@ -62,6 +62,29 @@ final class LayerStack {
         return true;
     }
 
+    /**
+     * 这个 tile 的位置是否真的由更近的层/原版覆盖。最外层外沿返回 false（没有替代层，
+     * 淘汰时由调用方改为等待本层构建队列清空）。
+     */
+    boolean hasReplacement(int sourceIndex, int tx, int tz, int sourceTileBlocks, int px, int pz) {
+        final long tb = Math.max(1, sourceTileBlocks);
+        final long wx0 = (long) tx * tb;
+        final long wz0 = (long) tz * tb;
+        final long dcx = wx0 + tb / 2 - px;
+        final long dcz = wz0 + tb / 2 - pz;
+        final long cheb = Math.max(Math.abs(dcx), Math.abs(dcz));
+        for (int i = 0; i < layers.size(); i++) {
+            final OuterLayer l = layers.get(i);
+            if (l.index() == sourceIndex) {
+                continue;
+            }
+            if (cheb >= l.startBlocks() && cheb < l.endBlocks()) {
+                return true;
+            }
+        }
+        return cheb < 768;
+    }
+
     private boolean outerCovers(OuterLayer l, long wx0, long wz0, long wx1, long wz1) {
         final int tb = l.tileBlocks();
         final int x0 = (int) Math.floorDiv(wx0, (long) tb);

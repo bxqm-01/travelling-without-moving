@@ -575,3 +575,8 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 ## 1.5.88-beta（1.5.88 C：水汽边界圆角与 C1 尾端）
 - MistField：密度目标曲线改为 u=1-t, m=u²/(1+1.5t)（C1 尾端：内端斜率→0、归零更早、不再残留薄雾）；新增 rawTarget/targetSmooth 两数组与 3×3 权重 [1 2 1;2 4 2;1 2 1]/16 平滑（只影响边界过渡，内部 0 与未加载 255 保持；原版内圈强制 0）；updateInnerOnly 在扩大 1 格的包围盒内同步重算 raw/smooth。
 - 门禁：MistCheck PASS；ALL CHECKS PASS；VertDump/VertDumpL3 不变。jar 	ravelling_without_moving-1.5.88-beta.jar（200413 B，SHA256 见部署记录），已部署 mods（只留该 jar）；回退点 1.5.86。
+## 1.5.89-beta（2026-12-22）L5 收缩到 3072 + 加载提速 + 传送/真实地形强制卸载
+- 层表：LayerLayout L5 2048–3072（cell8，12 tile 环），L6 3072–8192；ViewRangeCheck 与 InkCheck 期望同步更新。
+- 墨水式加载提速：InkPolicy 新增 L3_PARENT_MIN_TILES=20（L2 需求 20 环即允许 L3 并行）、L3_MIN_CAP_FOR_L4=12（不再要求 L3 铺满 16 环）、L4_MIN_CAP_FOR_L5=12、FAR_TIME_SCALE=2（外层曲线按 2 倍驻留计）；OuterLayer.setInk 让 L3 radius 直接跟随 cap（取消 95% 覆盖×600 tick 慢生长闸门）；RegionSampler IO_THREADS 2→4。
+- 传送/卸载：LodRuntime 新增 lastPlayerBlockX/Z，单 tick 方块位移 > Tuning.TELEPORT_JUMP_BLOCKS=64 即 hardReset（清旧位置全部数据/缓存请求/墨水）；新增 forceCarveInside 每 10 tick 独立扫描内圈，已确认被原版完整覆盖且 chunksReady 的 tile 只等 CARVE_GRACE_TICKS 即删，不受普通淘汰 80/400 tick 宽限与 256/tick 限流；OuterLayer 无更近替代层时（handoff.hasReplacement=false）等本层 pump.inflight()==0 && pump.pending()==0 再卸载，仍保留 400 tick 兜底。
+- 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump/VertDumpL3 与既有门禁一致；jar travelling_without_moving-1.5.89-beta.jar（201854 B，SHA256 6B2FFCFD0C84ECCDFEC92324F886D5716A4C1EB5574882DD8F620F0C30EF6FA4）；已部署 mods（只留该 jar）；回退点 1.5.88。
