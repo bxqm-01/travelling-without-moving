@@ -616,3 +616,12 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 回退：`InkPolicy.farInkBlocks` 恢复不缩放；`l4CapTiles` 恢复要求 `l3Full`；`OuterLayer.setInk` L5 恢复要求 `l4Full` 且不再让 radiusTiles 直接跳到 cap；`RegionSampler` IO_THREADS=2、CACHE_CHUNKS=24576 常量；`LodCacheStore` IO_THREADS=2 常量；移除 `LodSystem` 的 NeighborNotifyEvent 监听（减少每方块更新触发 region 失效与脏队列）。
 - 保留：1.5.89 的 L5 2048–3072 缩短、硬传送清理与 forceCarve、1.5.90 外层构建背压、1.5.91 的门槛边界/来源感知缓存合并/切换失效/bounds/MistTexture GlStateManager、1.5.92 诊断门控与死代码清理。
 - 门禁：`build.ps1 -Check` ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变；jar 201974 B，SHA256 6BB025362E1B387988C2BDC96EF8B708FE6448D14AA46A51F6E4193879D2474B。
+## 1.5.95-beta 鈥?1.5.94 审计修复批
+- MistField：tileKey 改用 tileBlocks>>5（修 32 格 tile 被 &0xFF 截断为 0 的 P2）；updateInnerOnly 改为对内外圈并集 bbox（外扩 FADE_CELLS+4）重算局部距离场 + 3×3 平滑 + density 直写目标（修玩家离开内圈后 dist 恒为 INF 的 P1 雾缺失）。
+- RegionSampler：新增 CACHE_LOCK；invalidate/expireMissing/chunk 的 CACHE/MISSING/READ_FAILED/CHUNK_STAMPS 访问加锁；CHUNK_STAMPS 随 missing 过期清理（修无界）；region 级表 REGION_PRESENT/MISSING/HANDLES/HEADERS 改为按目录+region 坐标的 String 键（修跨世界/换目录句柄串用）。
+- 层间空环：OuterLayer.setInk 在 L3 cap 增长时同步提升 radiusTiles=min(max,cap)（L3 不再被 95%×600tick 生长闸门卡在 12 环）；isFull 改为 radius>=max && cap>=max（双层确认后才解锁外层父层）。
+- 传送/卸载：LodRuntime 删除重复的 InkPolicy.teleportJump 判断，统一由 TELEPORT_JUMP_BLOCKS=64 触发 hardReset；forceCarveInside 加单次 64 tile 上限（新 Tuning.MAX_FORCE_CARVE_PER_RUN）；handleChunkLoaded 时 invalidate region 缓存（避免旧缓存覆盖重加载数据）。
+- 队列线程：LodGenQueue releaseTicket 在非服务器线程调用时入 PENDING_RELEASES，由服务器 tick 开头 drainPendingReleases 摘票；whenComplete 的 INFLIGHT 递减入 STATE_LOCK 并 clamp ≥0。
+- 测试：InkCheck anchorBroke/teleportJump 测试改为 leftAnchor 语义；build.ps1 -Check ALL CHECKS PASS，VertDump/VertDumpL3 门禁不变。
+- 产物：travelling_without_moving-1.5.95-beta.jar，203387 B，SHA256 8061ADED244E2FF9F579CB61A71373F6976263CEA66BF6CC7F7848E1315D2C98；已部署 mods。
+- 余留（低风险已知项）：GlRenderBackend/LodCompositor 仍直接写 GL 状态（未逐项保存恢复）；MistTexture 的 PBO/UNPACK 保存仍用裸 GL（已正确保存恢复）；部分文档计数未同步；后续继续优化与 Iris 适配。

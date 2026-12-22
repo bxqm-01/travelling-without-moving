@@ -84,6 +84,9 @@ public final class LodGenQueue {
     /** 生成完成、但还没在主线程读过的区块；下个 tick 由服务器线程统一取数据。 */
     private static final java.util.concurrent.ConcurrentLinkedQueue<Ready> READY =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** 客户端线程 reset 时收集的待摘票区块：统一挪到服务器线程执行，避免跨线程改 DistanceManager。 */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Ready> PENDING_RELEASES =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static long dropped;
     private static long fast;
     private static long extractCalls;
@@ -143,6 +146,7 @@ public final class LodGenQueue {
 
     private static void onServerTickLocked(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
+        drainPendingReleases();
         if (!ENABLED || server.isDedicatedServer() || server.getPlayerList().getPlayers().isEmpty()) {
             return;
         }
@@ -241,8 +245,10 @@ public final class LodGenQueue {
             INFLIGHT.incrementAndGet();
             future.whenComplete((result, error) -> {
                 // 旧代次的回调：计数与票据都只属于当时的队列/层，不能污染新世界。
-                if (ep == EPOCH.get()) {
-                    INFLIGHT.decrementAndGet();
+                synchronized (STATE_LOCK) {
+                    if (ep == EPOCH.get()) {
+                        INFLIGHT.updateAndGet(v -> Math.max(0, v - 1));
+                    }
                 }
                 if (error != null || result == null) {
                     if (ep == EPOCH.get()) {
@@ -310,10 +316,26 @@ public final class LodGenQueue {
      * {@code removeRegionTicket} 走的是同一个 {@code 33 - distance} 公式，所以 distance=0 正好对应 33。
      */
     private static void releaseTicket(ServerLevel level, ChunkPos pos) {
+        final MinecraftServer server = level.getServer();
+        if (server != null && !server.isSameThread()) {
+            PENDING_RELEASES.add(new Ready(pos, level, 0L));
+            return;
+        }
+        releaseTicketNow(level, pos);
+    }
+
+    private static void releaseTicketNow(ServerLevel level, ChunkPos pos) {
         try {
             level.getChunkSource().removeRegionTicket(TicketType.UNKNOWN, pos, 0, pos);
         } catch (Throwable ignored) {
             // 摘票失败不该影响抽数；最坏情况只是这块晚一点卸载。
+        }
+    }
+
+    private static void drainPendingReleases() {
+        Ready r;
+        while ((r = PENDING_RELEASES.poll()) != null) {
+            releaseTicketNow(r.level(), r.pos());
         }
     }
 

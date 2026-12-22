@@ -80,6 +80,8 @@ public final class RegionSampler {
                     return size() > CACHE_CHUNKS;
                 }
             });
+    /** 保护 CHUNK_STAMPS 与 CACHE/MISSING/READ_FAILED 的“校验代次后写回”原子性。 */
+    private static final Object CACHE_LOCK = new Object();
     private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
     /**
      * 每区块失效代次：invalidate 时自增；在途读盘完成时若代次已变就丢弃，
@@ -93,13 +95,17 @@ public final class RegionSampler {
     /** 读盘失败（IOException/NBT 损坏等，可重试）：key → 允许重试的时间戳(ns)。与 MISSING 分开。 */
     private static final Map<Long, Long> READ_FAILED = new ConcurrentHashMap<>();
     /** 读盘成功过的 region 文件（rx,rz）：避免同一 region 的每个区块都 Files.isRegularFile。 */
-    private static final Set<Long> REGION_PRESENT = ConcurrentHashMap.newKeySet();
+    /**
+     * region 级表（present/missing/句柄/头位图）按 dir 字符串隔离：
+     * 旧世界在途 IO 即使在 reset 后跑完，也不会把旧目录的句柄写进新世界同 rkey 的槽位。
+     */
+    private static final Set<String> REGION_PRESENT = ConcurrentHashMap.newKeySet();
     /** 确认不存在的 region 文件（rx,rz）→ 过期时间(ns)：文件可能之后才被存盘创建。 */
-    private static final Map<Long, Long> REGION_MISSING = new ConcurrentHashMap<>();
+    private static final Map<String, Long> REGION_MISSING = new ConcurrentHashMap<>();
     private static final long REGION_MISSING_TTL_NANOS = 60_000_000_000L;
     /** 最近读过的 region 文件句柄（LRU，仅 IO 线程使用；换世界 reset 时关闭）。 */
     private static final int MAX_REGION_HANDLES = 8;
-    private static final Map<Long, RandomAccessFile> REGION_HANDLES =
+    private static final Map<String, RandomAccessFile> REGION_HANDLES =
             new java.util.LinkedHashMap<>(16, 0.75f, true);
     private static final Object RAF_LOCK = new Object();
     /**
@@ -109,7 +115,7 @@ public final class RegionSampler {
      */
     private static final int MAX_REGION_HEADERS = 64;
     private static final long REGION_HEADER_TTL_NANOS = 2_000_000_000L;
-    private static final Map<Long, RegionHeader> REGION_HEADERS =
+    private static final Map<String, RegionHeader> REGION_HEADERS =
             new java.util.LinkedHashMap<>(32, 0.75f, true);
     private static final class RegionHeader {
         final long length;
@@ -149,10 +155,12 @@ public final class RegionSampler {
      */
     public static void invalidate(int cx, int cz) {
         final long key = ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
-        CACHE.remove(key);
-        MISSING.remove(key);
-        READ_FAILED.remove(key);
-        CHUNK_STAMPS.merge(key, 1, Integer::sum);
+        synchronized (CACHE_LOCK) {
+            CACHE.remove(key);
+            MISSING.remove(key);
+            READ_FAILED.remove(key);
+            CHUNK_STAMPS.merge(key, 1, Integer::sum);
+        }
     }
 
     /**
@@ -186,6 +194,12 @@ public final class RegionSampler {
         MISSING.entrySet().removeIf(e -> e.getValue() <= now);
         READ_FAILED.entrySet().removeIf(e -> e.getValue() <= now);
         REGION_MISSING.entrySet().removeIf(e -> e.getValue() <= now);
+        // CHUNK_STAMPS 只对“仍在途的读盘任务”有意义；任务结束后清掉，避免长会话无限增长。
+        if (!CHUNK_STAMPS.isEmpty()) {
+            synchronized (CACHE_LOCK) {
+                CHUNK_STAMPS.entrySet().removeIf(e -> !PENDING.contains(e.getKey()));
+            }
+        }
     }
 
     /** Diagnostic: one-line sizes of the sampler-side collections. */
@@ -388,31 +402,43 @@ public final class RegionSampler {
             return null;
         }
         final long gen = GENERATION.get();
-        final int stamp = CHUNK_STAMPS.getOrDefault(key, 0);
-        if (PENDING.size() >= MAX_PENDING) {
-            return null;
+        final int stamp;
+        final boolean added;
+        synchronized (CACHE_LOCK) {
+            if (PENDING.size() >= MAX_PENDING) {
+                return null;
+            }
+            stamp = CHUNK_STAMPS.getOrDefault(key, 0);
+            added = PENDING.add(key);
         }
-        if (PENDING.add(key)) {
+        if (added) {
             final int taskMinY = minY;
             IO.execute(() -> {
                 try {
                     long[] data = readChunkData(dir, cx, cz, taskMinY);
-                    if (gen != GENERATION.get()) {
-                        return; // 旧世界/旧维度的结果：丢弃，不写缓存也不写 MISSING
+                    final boolean loaded;
+                    synchronized (CACHE_LOCK) {
+                        if (gen != GENERATION.get()) {
+                            return; // 旧世界/旧维度的结果：丢弃，不写缓存也不写 MISSING
+                        }
+                        if (CHUNK_STAMPS.getOrDefault(key, 0) != stamp) {
+                            return; // 读盘期间该区块被失效（卸载/方块编辑）：丢弃旧结果
+                        }
+                        if (data != null) {
+                            CACHE.put(key, data);
+                            READ_FAILED.remove(key);
+                            loaded = true;
+                        } else {
+                            MISSING.put(key, System.nanoTime() + MISSING_TTL_NANOS);
+                            loaded = false;
+                        }
                     }
-                    if (CHUNK_STAMPS.getOrDefault(key, 0) != stamp) {
-                        return; // 读盘期间该区块被失效（卸载/方块编辑）：丢弃旧结果
-                    }
-                    if (data != null) {
-                        CACHE.put(key, data);
-                        READ_FAILED.remove(key);
+                    if (loaded) {
                         // 读到真值必须通知：否则这一块永远停在 GEN/INTERP，直到玩家走近。
                         final var cb = onLoaded;
                         if (cb != null) {
                             cb.accept(cx, cz);
                         }
-                    } else {
-                        MISSING.put(key, System.nanoTime() + MISSING_TTL_NANOS);
                     }
                 } catch (ReadFailure ignored) {
                     if (gen == GENERATION.get()) {
@@ -548,7 +574,7 @@ public final class RegionSampler {
     }
 
     private static CompoundTag readChunk(Path dir, int cx, int cz) {
-        final long rkey = ((long) (cx >> 5) << 32) ^ ((cz >> 5) & 0xFFFFFFFFL);
+        final String rkey = dir.toAbsolutePath() + "|" + (cx >> 5) + "," + (cz >> 5);
         final long now = System.nanoTime();
         final Long missingUntil = REGION_MISSING.get(rkey);
         if (missingUntil != null) {
@@ -619,7 +645,7 @@ public final class RegionSampler {
     }
 
     /** 调用方已持有 RAF_LOCK。判断 region 头里该区块槽位是否被分配。 */
-    private static boolean headerPresentLocked(RandomAccessFile raf, long rkey, int index) throws java.io.IOException {
+    private static boolean headerPresentLocked(RandomAccessFile raf, String rkey, int index) throws java.io.IOException {
         final long now = System.nanoTime();
         final long len = raf.length();
         RegionHeader hdr = REGION_HEADERS.get(rkey);
@@ -648,7 +674,7 @@ public final class RegionSampler {
             hdr = new RegionHeader(len, occupied, now);
             REGION_HEADERS.put(rkey, hdr);
             while (REGION_HEADERS.size() > MAX_REGION_HEADERS) {
-                java.util.Iterator<Map.Entry<Long, RegionHeader>> it = REGION_HEADERS.entrySet().iterator();
+                java.util.Iterator<Map.Entry<String, RegionHeader>> it = REGION_HEADERS.entrySet().iterator();
                 if (!it.hasNext()) {
                     break;
                 }
@@ -662,11 +688,11 @@ public final class RegionSampler {
     /** 调用方已持有 RAF_LOCK（或单线程 reset）。 */
     private static void trimRegionHandles() {
         while (REGION_HANDLES.size() > MAX_REGION_HANDLES) {
-            java.util.Iterator<Map.Entry<Long, RandomAccessFile>> it = REGION_HANDLES.entrySet().iterator();
+            java.util.Iterator<Map.Entry<String, RandomAccessFile>> it = REGION_HANDLES.entrySet().iterator();
             if (!it.hasNext()) {
                 return;
             }
-            Map.Entry<Long, RandomAccessFile> eldest = it.next();
+            Map.Entry<String, RandomAccessFile> eldest = it.next();
             it.remove();
             try {
                 eldest.getValue().close();
@@ -675,7 +701,7 @@ public final class RegionSampler {
         }
     }
 
-    private static void dropRegionHandleLocked(long rkey) {
+    private static void dropRegionHandleLocked(String rkey) {
         REGION_HEADERS.remove(rkey);
         RandomAccessFile raf = REGION_HANDLES.remove(rkey);
         if (raf != null) {
@@ -686,7 +712,7 @@ public final class RegionSampler {
         }
     }
 
-    private static void dropRegionHandle(long rkey) {
+    private static void dropRegionHandle(String rkey) {
         synchronized (RAF_LOCK) {
             dropRegionHandleLocked(rkey);
         }

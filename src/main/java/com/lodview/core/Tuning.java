@@ -35,6 +35,8 @@ public final class Tuning {
     public static final int HANDOFF_MAX_WAIT_TICKS = 400;
     /** 单 tick 玩家水平位移超过这个方块数就视为传送/跨维度：清空全部 LOD 数据与驻留。 */
     public static final int TELEPORT_JUMP_BLOCKS = 64;
+    /** 强制让位（真实地形覆盖）通道单次扫描最多删除的 tile 数，避免批量 GL 删除卡帧。 */
+    public static final int MAX_FORCE_CARVE_PER_RUN = 64;
     /** 外层覆盖率生长：阈值与最小间隔（tick）。 */
     public static final int GROW_COVERAGE_PERCENT = 95;
     public static final int GROW_INTERVAL_TICKS = 600;

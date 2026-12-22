@@ -1087,10 +1087,9 @@ public final class LodRuntime {
             mist.setInner(px, pz, innerTiles * tileBlocks + MistField.FADE_CELLS * MistField.CELL);
             mist.update(Math.floorDiv(px, MistField.CELL), Math.floorDiv(pz, MistField.CELL), nowTick);
         }
-        // 阶段 B：墨水式加载（1.5.87 A）。只有传送/大跳（单 tick >32 tile）才清零驻留并调用
-        // resetInk 收缩 cap；普通移动（走出 4 tile）只移动锚点、不清 dwell，否则跑动时 L3/L4 停摆。
-        final boolean teleport = !anchorValid
-                || InkPolicy.teleportJump(ctx, ctz, prevPlayerTx, prevPlayerTz);
+        // 阶段 B：墨水式加载（1.5.87 A）。只有传送/大跳（上面的 hardReset 会置 anchorValid=false）
+        // 才清零驻留并调用 resetInk 收缩 cap；普通移动（走出 4 tile）只移动锚点、不清 dwell。
+        final boolean teleport = !anchorValid;
         if (teleport) {
             anchorTx = ctx;
             anchorTz = ctz;
@@ -1456,6 +1455,8 @@ public final class LodRuntime {
 
     /** 客户端 tick 线程上执行真正的“区块加载”通知。 */
     private static void handleChunkLoaded(LodRuntime rt, int cx, int cz) {
+        // 区块重新加载时它的内容可能已变化（其它来源/服务端）：丢掉旧的 region 缓存，重读真值。
+        RegionSampler.invalidate(cx, cz);
         // L3 的 tile 是 64 格（4 区块），列数据可能整块来自 GEN/REGION：
         // 新区块到达时必须同时喂它，否则这一层只在首轮扫描时有数据（永久 1/N）。
         final int tb = rt.store.tileBlocks();
@@ -1694,6 +1695,7 @@ public final class LodRuntime {
         final int tb = store.tileBlocks();
         carveSweepKeys.clear();
         store.addTileKeys(carveSweepKeys);
+        int carved = 0;
         for (int i = 0; i < carveSweepKeys.size(); i++) {
             final long k = carveSweepKeys.get(i);
             final int tx = TileKey.tx(k);
@@ -1714,6 +1716,9 @@ public final class LodRuntime {
             }
             evictOne(tx, tz);
             carveSeen.remove(k);
+            if (++carved >= com.lodview.core.Tuning.MAX_FORCE_CARVE_PER_RUN) {
+                break;
+            }
         }
     }
 

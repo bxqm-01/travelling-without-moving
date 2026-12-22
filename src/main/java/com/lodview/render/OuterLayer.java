@@ -165,7 +165,8 @@ final class OuterLayer {
 
     /** 是否已经长到本层最大半径（父层“铺满”判据用）。 */
     boolean isFull() {
-        return inkOn ? inkCapTiles >= maxRadiusTiles : radiusTiles >= maxRadiusTiles;
+        return inkOn ? (radiusTiles >= maxRadiusTiles && inkCapTiles >= maxRadiusTiles)
+                : radiusTiles >= maxRadiusTiles;
     }
 
     /** 阶段 B：每 tick 由 LodRuntime 按 InkPolicy 下发本层 cap；off 时恒为满半径。 */
@@ -175,6 +176,12 @@ final class OuterLayer {
         if (on) {
             if (layout.index() == 3) {
                 cap = l3CapTiles;
+                // L3 起步半径=skipTiles(12)，cap 增长时同步抬升 radius：
+                // 否则 95%×600tick 生长闸门会把 L3 卡在 12..15 环，而 L4 的父层判据
+                // 看 isFull（cap 已满 16）提前解锁，造成 832–1024 的空环。
+                if (cap > radiusTiles) {
+                    radiusTiles = Math.min(maxRadiusTiles, cap);
+                }
             } else if (layout.index() == 4) {
                 cap = l4CapTiles;
             } else if (layout.index() >= 5) {

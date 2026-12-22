@@ -20,7 +20,6 @@ public final class InkPolicy {
     public static final int GEN_MIN_CHUNKS = 8;
     public static final int GEN_MAX_CHUNKS = 72;
     public static final int ANCHOR_RADIUS_TILES = 4;
-    public static final int TELEPORT_JUMP_TILES = 32;
     /** L2 必须铺到 23 环（(23+1)*32=768 格）才允许 L3：否则 672–768 留 96 格空环。 */
     public static final int L3_PARENT_MIN_TILES = 23;
 
@@ -100,14 +99,6 @@ public final class InkPolicy {
     }
 
     /**
-     * 单 tick 位移超过 32 tile：传送/大跳/跨维度。只有这种情况才清空墨水驻留并收缩 cap（1.5.87）。
-     */
-    public static boolean teleportJump(int ptx, int ptz, int prevTx, int prevTz) {
-        final int jump = Math.max(Math.abs(ptx - prevTx), Math.abs(ptz - prevTz));
-        return jump > TELEPORT_JUMP_TILES;
-    }
-
-    /**
      * 玩家离开了当前驻留锚点超过 4 tile：普通移动，只移动锚点，不清 dwell、不收缩 cap（1.5.87）。
      */
     public static boolean leftAnchor(int ptx, int ptz, int anchorTx, int anchorTz) {
@@ -115,12 +106,4 @@ public final class InkPolicy {
         return cheb > ANCHOR_RADIUS_TILES;
     }
 
-    /**
-     * 旧口径（保留给测试/兼容）：离开锚点超过 4 tile 或传送都算锚点失效。
-     * 运行时请分别用 {@link #teleportJump} 与 {@link #leftAnchor}。
-     */
-    public static boolean anchorBroke(int ptx, int ptz, int anchorTx, int anchorTz,
-                                      int prevTx, int prevTz) {
-        return leftAnchor(ptx, ptz, anchorTx, anchorTz) || teleportJump(ptx, ptz, prevTx, prevTz);
-    }
 }

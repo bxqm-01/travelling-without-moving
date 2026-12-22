@@ -82,7 +82,9 @@ public final class MistField {
     }
 
     private static long tileKey(int tx, int tz, int tileBlocks) {
-        return ((long) (tileBlocks & 0xFF) << 56)
+        // 32-block tile is 1 cell; 64/128/256/512/1024 encode as 2/4/8/16/32.
+        // 直接 &0xFF 会让 L5 的 256 变成 0，L6/L7 的 512/1024 同样变 0（跨层 key 冲突）。
+        return (((long) (tileBlocks >> 5) & 0xFFL) << 56)
                 | (((long) tx & 0x0FFFFFFFL) << 28)
                 | ((long) tz & 0x0FFFFFFFL);
     }
@@ -211,6 +213,7 @@ public final class MistField {
         }
         if (maxX >= minX && maxZ >= minZ) {
             final long newR2 = (long) innerRadiusBlocks * innerRadiusBlocks;
+            boolean maskChanged = false;
             for (int z = minZ; z <= maxZ; z++) {
                 final long wz = (long) (originCellZ + z) * CELL + CELL / 2L;
                 final long newDz = wz - innerBlockZ;
@@ -225,17 +228,120 @@ public final class MistField {
                         continue;
                     }
                     innerMask[i] = inNew;
-                    rawTarget[i] = (byte) targetOf(dist[i] & 0xFFFF, inNew);
+                    maskChanged = true;
                 }
             }
-            final int sx0 = Math.max(0, minX - 1);
-            final int sx1 = Math.min(SIZE - 1, maxX + 1);
-            final int sz0 = Math.max(0, minZ - 1);
-            final int sz1 = Math.min(SIZE - 1, maxZ + 1);
-            smoothRegion(sx0, sz0, sx1, sz1);
-            for (int z = sz0; z <= sz1; z++) {
+            if (!maskChanged) {
+                lastInnerX = innerBlockX;
+                lastInnerZ = innerBlockZ;
+                lastInnerR = innerRadiusBlocks;
+                return;
+            }
+            // 离开内圈的格子若没有活跃 tile 覆盖，现在变成了“未加载”种子（dist=0），
+            // 原来它作为内圈格时 dist 还是 INF；只改 rawTarget 会让拖尾处雾停在旧值。
+            // 在并集外扩一个过渡带内重新做局部 chamfer 距离变换，边界外的旧 dist 作为固定边界值。
+            final int pad = FADE_CELLS + 4;
+            final int ex0 = Math.max(0, minX - pad);
+            final int ex1 = Math.min(SIZE - 1, maxX + pad);
+            final int ez0 = Math.max(0, minZ - pad);
+            final int ez1 = Math.min(SIZE - 1, maxZ + pad);
+            for (int z = ez0; z <= ez1; z++) {
                 final int row = z * SIZE;
-                for (int x = sx0; x <= sx1; x++) {
+                for (int x = ex0; x <= ex1; x++) {
+                    final int i = row + x;
+                    dist[i] = (short) (innerMask[i] ? INF : 0);
+                }
+            }
+            // 活跃 tile 覆盖的格子同样是 present（dist=INF）。
+            for (Map.Entry<Long, Integer> e : activeTiles.entrySet()) {
+                final long k = e.getKey();
+                final int tb = e.getValue();
+                final int cells = tb / CELL;
+                if (cells <= 0) {
+                    continue;
+                }
+                final int tx = sign28((k >> 28) & 0x0FFFFFFFL);
+                final int tz = sign28(k & 0x0FFFFFFFL);
+                final int tx0 = tx * cells - originCellX;
+                final int tz0 = tz * cells - originCellZ;
+                final int x0 = Math.max(ex0, tx0);
+                final int x1 = Math.min(ex1, tx0 + cells - 1);
+                final int z0 = Math.max(ez0, tz0);
+                final int z1 = Math.min(ez1, tz0 + cells - 1);
+                if (x0 > x1 || z0 > z1) {
+                    continue;
+                }
+                for (int z = z0; z <= z1; z++) {
+                    final int row = z * SIZE;
+                    for (int x = x0; x <= x1; x++) {
+                        dist[row + x] = (short) INF;
+                    }
+                }
+            }
+            // 两遍 chamfer（3/4 距离）。读写都允许参考局部框外的旧 dist，保持边界连续。
+            for (int z = ez0; z <= ez1; z++) {
+                final int row = z * SIZE;
+                for (int x = ex0; x <= ex1; x++) {
+                    final int i = row + x;
+                    int d = dist[i];
+                    if (d == 0) {
+                        continue;
+                    }
+                    if (x > 0) {
+                        d = Math.min(d, dist[i - 1] + 3);
+                    }
+                    if (z > 0) {
+                        d = Math.min(d, dist[i - SIZE] + 3);
+                        if (x > 0) {
+                            d = Math.min(d, dist[i - SIZE - 1] + 4);
+                        }
+                        if (x + 1 < SIZE) {
+                            d = Math.min(d, dist[i - SIZE + 1] + 4);
+                        }
+                    }
+                    if (d > INF) {
+                        d = INF;
+                    }
+                    dist[i] = (short) d;
+                }
+            }
+            for (int z = ez1; z >= ez0; z--) {
+                final int row = z * SIZE;
+                for (int x = ex1; x >= ex0; x--) {
+                    final int i = row + x;
+                    int d = dist[i];
+                    if (d == 0) {
+                        continue;
+                    }
+                    if (x + 1 < SIZE) {
+                        d = Math.min(d, dist[i + 1] + 3);
+                    }
+                    if (z + 1 < SIZE) {
+                        d = Math.min(d, dist[i + SIZE] + 3);
+                        if (x > 0) {
+                            d = Math.min(d, dist[i + SIZE - 1] + 4);
+                        }
+                        if (x + 1 < SIZE) {
+                            d = Math.min(d, dist[i + SIZE + 1] + 4);
+                        }
+                    }
+                    if (d > INF) {
+                        d = INF;
+                    }
+                    dist[i] = (short) d;
+                }
+            }
+            for (int z = ez0; z <= ez1; z++) {
+                final int row = z * SIZE;
+                for (int x = ex0; x <= ex1; x++) {
+                    final int i = row + x;
+                    rawTarget[i] = (byte) targetOf(dist[i] & 0xFFFF, innerMask[i]);
+                }
+            }
+            smoothRegion(ex0, ez0, ex1, ez1);
+            for (int z = ez0; z <= ez1; z++) {
+                final int row = z * SIZE;
+                for (int x = ex0; x <= ex1; x++) {
                     final int i = row + x;
                     final int target = targetSmooth[i] & 0xFF;
                     if ((density[i] & 0xFF) != target) {

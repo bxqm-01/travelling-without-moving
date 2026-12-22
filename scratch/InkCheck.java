@@ -85,13 +85,13 @@ public final class InkCheck {
         eq("gen-min", 8, InkPolicy.genChunks(0, 0));
         eq("gen-clamp", 72, InkPolicy.genChunks(40, 20));
 
-        // 锚点：走出 4 tile 或单 tick 跳 >32 tile 才重置
-        ok("anchor-same", !InkPolicy.anchorBroke(10, 10, 10, 10, 10, 10));
-        ok("anchor-4", !InkPolicy.anchorBroke(14, 10, 10, 10, 14, 10));
-        ok("anchor-5", InkPolicy.anchorBroke(15, 10, 10, 10, 15, 10));
-        ok("anchor-jump32", !InkPolicy.anchorBroke(42, 10, 40, 10, 10, 10));
-        ok("anchor-jump33", InkPolicy.anchorBroke(43, 10, 40, 10, 10, 10));
-        ok("anchor-diag", InkPolicy.anchorBroke(15, 15, 10, 10, 15, 15));
+        // 锚点：走出 4 tile 才只移动锚点（传送由 LodRuntime 的硬重置统一处理）
+        ok("anchor-same", !InkPolicy.leftAnchor(10, 10, 10, 10));
+        ok("anchor-4", !InkPolicy.leftAnchor(14, 10, 10, 10));
+        ok("anchor-5", InkPolicy.leftAnchor(15, 10, 10, 10));
+        ok("anchor-jump32", InkPolicy.leftAnchor(42, 10, 10, 10));
+        ok("anchor-jump33", InkPolicy.leftAnchor(43, 10, 10, 10));
+        ok("anchor-diag", !InkPolicy.leftAnchor(13, 13, 10, 10));
 
         // 曲线与基元一致（同一 SettleCurve）
         eq("same-curve", SettleCurve.radiusAt(768, 2048, 3600),
