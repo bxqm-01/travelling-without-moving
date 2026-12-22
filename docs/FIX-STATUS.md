@@ -580,3 +580,10 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 墨水式加载提速：InkPolicy 新增 L3_PARENT_MIN_TILES=20（L2 需求 20 环即允许 L3 并行）、L3_MIN_CAP_FOR_L4=12（不再要求 L3 铺满 16 环）、L4_MIN_CAP_FOR_L5=12、FAR_TIME_SCALE=2（外层曲线按 2 倍驻留计）；OuterLayer.setInk 让 L3 radius 直接跟随 cap（取消 95% 覆盖×600 tick 慢生长闸门）；RegionSampler IO_THREADS 2→4。
 - 传送/卸载：LodRuntime 新增 lastPlayerBlockX/Z，单 tick 方块位移 > Tuning.TELEPORT_JUMP_BLOCKS=64 即 hardReset（清旧位置全部数据/缓存请求/墨水）；新增 forceCarveInside 每 10 tick 独立扫描内圈，已确认被原版完整覆盖且 chunksReady 的 tile 只等 CARVE_GRACE_TICKS 即删，不受普通淘汰 80/400 tick 宽限与 256/tick 限流；OuterLayer 无更近替代层时（handoff.hasReplacement=false）等本层 pump.inflight()==0 && pump.pending()==0 再卸载，仍保留 400 tick 兜底。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump/VertDumpL3 与既有门禁一致；jar travelling_without_moving-1.5.89-beta.jar（201854 B，SHA256 6B2FFCFD0C84ECCDFEC92324F886D5716A4C1EB5574882DD8F620F0C30EF6FA4）；已部署 mods（只留该 jar）；回退点 1.5.88。
+## 1.5.90-beta（2026-12-22）外层构建背压 + 启动期线程/缓存自适应
+- OuterLayer：提交构建前检查 `pump.inflight() >= Tuning.MAX_INFLIGHT_BUILDS(16)` 或 `pump.pending() >= Tuning.MAX_PENDING_UPLOADS(32)`，超限本 tick 跳过构建循环；慢机上 worker 落后时不再无界积压 Mesh 结果，正常桌面（job 0/0）几乎无感。
+- RegionSampler：`IO_THREADS = clamp(2, 4, availableProcessors()/2)`（4 核→2，8 核及以上→4）；`CACHE_CHUNKS` 按 `Runtime.maxMemory()`：≤2560MiB→8192、≤4096MiB→16384、否则 24576（约 16/32/48MB），低内存设备少常驻。
+- LodCacheStore：`IO_THREADS = cores <= 4 ? 1 : 2`（原固定 2），低核设备少一条后台线程。
+- 门禁：`build.ps1 -Check` ALL CHECKS PASS（含 SwitchCheck 30、Region/Layer/Ink 等）；VertDump `verts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5`、VertDumpL3 `verts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9` 不变。
+- jar：`travelling_without_moving-1.5.90-beta.jar`（202221 B，SHA256 E20E3B2F9C0210AE5FD3B75001F9375BC14D33BB7FAE7D1371DD68C9AC34BF0C）已部署 mods（只留该 jar）；回退 1.5.89。
+- 未做（待实机/手机实测后再评估）：动态 tick 预算 governor、GEN 请求速率、边界采样复用；不做 DeviceProfile/不改渲染。

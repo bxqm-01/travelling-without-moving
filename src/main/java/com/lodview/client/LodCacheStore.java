@@ -37,8 +37,9 @@ public final class LodCacheStore {
 
     private static final Logger LOG = LoggerFactory.getLogger("TravellingWithoutMoving");
 
-    /** 两个 IO 线程：读盘与写盘互不阻塞，也不占客户端线程。 */
-    private static final ExecutorService IO = Executors.newFixedThreadPool(2, r -> {
+    /** 正常 2 线程；≤4 核设备收为 1 线程，避免低配机上后台线程互相抢核。 */
+    private static final int IO_THREADS = Runtime.getRuntime().availableProcessors() <= 4 ? 1 : 2;
+    private static final ExecutorService IO = Executors.newFixedThreadPool(IO_THREADS, r -> {
         final Thread t = new Thread(r, "TWM-cache");
         t.setDaemon(true);
         return t;

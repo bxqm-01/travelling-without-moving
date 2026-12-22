@@ -549,7 +549,10 @@ final class OuterLayer {
         int built = 0;
         // 内圈→外圈固定顺序（用户要求近处先加载）；同一环内按 tick 轮转起始行，
         // 避免固定 -x/-z 方向长期占先（与 1.4.10 修 L2 的同一类饥饿）。
-        if (dr >= skipTiles) {
+        // 与 L2 同一套背压：worker 跟不上时不再继续提交，避免 LayerPump 无界队列积压 Mesh。
+        final boolean backpressured = pump.inflight() >= com.lodview.core.Tuning.MAX_INFLIGHT_BUILDS
+                || pump.pending() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS;
+        if (!backpressured && dr >= skipTiles) {
             final int ringSpan = dr - skipTiles + 1;
             for (int ri = 0; ri < ringSpan && built < com.lodview.core.TickQuota.OUTER_BUILD; ri++) {
                 final int ring = skipTiles + ri;
