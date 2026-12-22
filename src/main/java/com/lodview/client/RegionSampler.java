@@ -60,11 +60,10 @@ public final class RegionSampler {
 
     /**
      * 主线程绝不能读盘：异步读盘，主线程只取已完成的结果。
-     * 2–4 线程：NBT 解压/解码在 RAF_LOCK 之外并发；文件句柄/区块头位图仍由 RAF_LOCK
-     * 串行保护。按核数自动取（4 核→2，8 核及以上→4），避免低配机与聚合包抢线程。
+     * 固定 2 线程（1.5.88 行为）：NBT 解压/解码在 RAF_LOCK 之外并发；文件句柄/区块头位图仍由
+     * RAF_LOCK 串行保护。1.5.89/90 的自适应 4 线程已回退。
      */
-    private static final int IO_THREADS =
-            Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+    private static final int IO_THREADS = 2;
     private static final java.util.concurrent.atomic.AtomicInteger IO_THREAD_COUNTER =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final ExecutorService IO = Executors.newFixedThreadPool(IO_THREADS, r -> {
@@ -73,17 +72,7 @@ public final class RegionSampler {
         return t;
     });
     /** 每区块 256 列：heightRel << 40 | stateId << 24 | depth << 8 | water；LRU 淘汰，避免整表清空抖动。 */
-    private static final int CACHE_CHUNKS = cacheChunksFor(Runtime.getRuntime().maxMemory());
-    private static int cacheChunksFor(long maxMemory) {
-        final long mib = 1024L * 1024L;
-        if (maxMemory <= 2560L * mib) {
-            return 8192;
-        }
-        if (maxMemory <= 4096L * mib) {
-            return 16384;
-        }
-        return 24576;
-    }
+    private static final int CACHE_CHUNKS = 24576;
     private static final Map<Long, long[]> CACHE = java.util.Collections.synchronizedMap(
             new java.util.LinkedHashMap<>(1024, 0.75f, true) {
                 @Override

@@ -58,11 +58,6 @@ public final class LodSystem {
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
             }
         });
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) -> {
-            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
-                LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
-            }
-        });
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener((RegisterClientReloadListenersEvent e) ->
                 e.registerReloadListener((ResourceManagerReloadListener) rm -> BlockColor.clearCaches()));

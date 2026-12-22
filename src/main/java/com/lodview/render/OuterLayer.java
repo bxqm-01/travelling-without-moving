@@ -180,14 +180,10 @@ final class OuterLayer {
             } else if (layout.index() >= 5) {
                 // L5–L7 是 region-only：没有覆盖率闸门，但要等父层（L4）解锁后才出现。
                 // 注意 L4 的 isFull 在墨水式下由 cap 决定，不能再用 radiusTiles（恒为满半径）。
-                cap = (l4Full || l4CapTiles >= InkPolicy.L4_MIN_CAP_FOR_L5) ? maxRadiusTiles : 0;
+                cap = l4Full ? maxRadiusTiles : 0;
             }
         }
         this.inkCapTiles = Math.max(0, Math.min(maxRadiusTiles, cap));
-        // 半径跟随需求 cap（L3 不再等 95% 覆盖 × 600 tick 才逐环长大）。
-        if (on && this.inkCapTiles > radiusTiles) {
-            radiusTiles = this.inkCapTiles;
-        }
     }
 
     /** 锚点失联（久飞/传送）时回到初始环；数据由调用方按需清理。 */

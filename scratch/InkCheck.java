@@ -52,7 +52,7 @@ public final class InkCheck {
 
         // 外层曲线：768 -> 2048
         eq("far-0", 768, InkPolicy.farInkBlocks(0));
-        eq("far-1min", 1695, InkPolicy.farInkBlocks(1200));
+        eq("far-1min", 1401, InkPolicy.farInkBlocks(1200));
         eq("far-cap", 2048, InkPolicy.farInkBlocks(Long.MAX_VALUE / 4));
 
         // L3 cap：覆盖边 (l2Demand+1)*32 必须达到 L3 起点 768 ⇒ l2Demand >= 23
@@ -65,15 +65,16 @@ public final class InkCheck {
         ok("l2-edge-covers-l3",
                 (InkPolicy.L3_PARENT_MIN_TILES + 1) * 32 >= com.lodview.core.LayerLayout.byCell(2).startBlocks());
         ok("l3-edge-covers-l4",
-                (InkPolicy.L3_MIN_CAP_FOR_L4 + 1) * 64 >= com.lodview.core.LayerLayout.byCell(4).startBlocks());
+                16 * 64 >= com.lodview.core.LayerLayout.byCell(4).startBlocks());
         ok("l4-edge-covers-l5",
-                (InkPolicy.L4_MIN_CAP_FOR_L5 + 1) * 128 >= com.lodview.core.LayerLayout.byCell(8).startBlocks());
+                (InkPolicy.L4_MAX_TILES + 1) * 128 >= com.lodview.core.LayerLayout.byCell(8).startBlocks());
 
-        // L4 cap：L3 cap 覆盖边需达到 1024（cap >= 15）且曲线 >= 1024 格
-        eq("l4-needs-l3cap-14", 0, InkPolicy.l4CapTiles(99_999, 14, false, true));
-        eq("l4-allowed-at-15", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 15, false, true));
+        // L4 cap：L3 必须铺满且 cap > 0；曲线 >= 1024 格
+        eq("l4-needs-l3", 0, InkPolicy.l4CapTiles(99_999, 16, false, true));
+        eq("l4-needs-l3cap", 0, InkPolicy.l4CapTiles(99_999, 0, true, true));
+        eq("l4-allowed", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));
         eq("l4-t0", 0, InkPolicy.l4CapTiles(0, 16, true, true));
-        eq("l4-1min", 13, InkPolicy.l4CapTiles(1200, 15, false, true));
+        eq("l4-1min", 10, InkPolicy.l4CapTiles(1200, 16, true, true));
         eq("l4-cap", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));
 
         // GEN 半径：按实际活跃半径（L2/L3 tile 宽换算），无额外提前量，clamp [8,72]
@@ -93,7 +94,7 @@ public final class InkCheck {
         ok("anchor-diag", InkPolicy.anchorBroke(15, 15, 10, 10, 15, 15));
 
         // 曲线与基元一致（同一 SettleCurve）
-        eq("same-curve", SettleCurve.radiusAt(768, 2048, 3600 * InkPolicy.FAR_TIME_SCALE),
+        eq("same-curve", SettleCurve.radiusAt(768, 2048, 3600),
                 InkPolicy.farInkBlocks(3600));
 
         System.out.println("INK CHECK: checks=" + checks + " fails=" + fails);

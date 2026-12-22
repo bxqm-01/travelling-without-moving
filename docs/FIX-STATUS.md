@@ -611,3 +611,8 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 修复：`MistTexture.ensure` 在 `id != 0 && lastVersion == field.version()` 时直接返回 `id`，不做任何 GL 查询/绑定/状态切换；仅创建或版本变化上传时才走 GlStateManager 状态保存/恢复。
 - 门禁：build.ps1 -Check ALL CHECKS PASS；VertDump `17346/f3dee3ac...`、VertDumpL3 `17382/27b5ac1b...` 不变。
 - 产物：`travelling_without_moving-1.5.93-beta.jar`（202500 B，SHA256 `C93C0247E32DF6C784B389337E392AE645BE7A3BCE7A0D4E10257F4EE0741E30`）；已部署 mods（只留该 jar）；回退点 1.5.92。
+## 1.5.94-beta 回退加载提速/自适应批次（性能优先）
+- 背景：1.5.93 修掉 MistTexture 每帧 GL 状态查询后帧率仍约静止 380 / 移动 240；审计对比 1.5.86 与 1.5.92 HUD：渲染/shader 代码自 1.5.86 未改，但 1.5.87「移动不重置 dwell」+ 1.5.89 `FAR_TIME_SCALE=2`/半径跟随 cap/门槛放宽 + 1.5.90 自适应线程缓存使同驻留下 L4/L5 更早出现并长期保留（L4 591→676 tiles，L5 0→171 tiles，多约 5% draw 与 55MB arena），这是帧率下降的来源。
+- 回退：`InkPolicy.farInkBlocks` 恢复不缩放；`l4CapTiles` 恢复要求 `l3Full`；`OuterLayer.setInk` L5 恢复要求 `l4Full` 且不再让 radiusTiles 直接跳到 cap；`RegionSampler` IO_THREADS=2、CACHE_CHUNKS=24576 常量；`LodCacheStore` IO_THREADS=2 常量；移除 `LodSystem` 的 NeighborNotifyEvent 监听（减少每方块更新触发 region 失效与脏队列）。
+- 保留：1.5.89 的 L5 2048–3072 缩短、硬传送清理与 forceCarve、1.5.90 外层构建背压、1.5.91 的门槛边界/来源感知缓存合并/切换失效/bounds/MistTexture GlStateManager、1.5.92 诊断门控与死代码清理。
+- 门禁：`build.ps1 -Check` ALL CHECKS PASS；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变；jar 201974 B，SHA256 6BB025362E1B387988C2BDC96EF8B708FE6448D14AA46A51F6E4193879D2474B。
