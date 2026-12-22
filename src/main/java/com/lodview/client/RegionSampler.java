@@ -92,6 +92,11 @@ public final class RegionSampler {
                 }
             });
     private static final Set<Long> PENDING = ConcurrentHashMap.newKeySet();
+    /**
+     * 每区块失效代次：invalidate 时自增；在途读盘完成时若代次已变就丢弃，
+     * 防止区块卸载/方块编辑前发出的旧读盘结果回写覆盖新缓存。
+     */
+    private static final Map<Long, Integer> CHUNK_STAMPS = new ConcurrentHashMap<>();
     /** 确认不存在的区块：key → 过期时间(ns)。按 TTL 逐块过期，不再每 10 秒整表清空造成重读风暴。 */
     private static final Map<Long, Long> MISSING = new ConcurrentHashMap<>();
     private static final int MAX_PENDING = 4096;
@@ -137,6 +142,7 @@ public final class RegionSampler {
         PENDING.clear();
         MISSING.clear();
         READ_FAILED.clear();
+        CHUNK_STAMPS.clear();
         REGION_PRESENT.clear();
         REGION_MISSING.clear();
         closeRegionHandles();
@@ -146,6 +152,18 @@ public final class RegionSampler {
         regionDir = null;
         worldKey = null;
         GENERATION.incrementAndGet();
+    }
+
+    /**
+     * 区块内容已变（卸载时已写盘/方块被改）：丢掉该区块的 region 缓存、缺失与失败标记，
+     * 并让在途旧读盘结果失效，下一次查该区块会重新读盘。主线程调用。
+     */
+    public static void invalidate(int cx, int cz) {
+        final long key = ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
+        CACHE.remove(key);
+        MISSING.remove(key);
+        READ_FAILED.remove(key);
+        CHUNK_STAMPS.merge(key, 1, Integer::sum);
     }
 
     /**
@@ -236,6 +254,7 @@ public final class RegionSampler {
                 PENDING.clear();
                 MISSING.clear();
                 READ_FAILED.clear();
+                CHUNK_STAMPS.clear();
                 REGION_PRESENT.clear();
                 REGION_MISSING.clear();
                 closeRegionHandles();
@@ -420,6 +439,7 @@ public final class RegionSampler {
             return null;
         }
         final long gen = GENERATION.get();
+        final int stamp = CHUNK_STAMPS.getOrDefault(key, 0);
         if (PENDING.size() >= MAX_PENDING) {
             return null;
         }
@@ -430,6 +450,9 @@ public final class RegionSampler {
                     long[] data = readChunkData(dir, cx, cz, taskMinY);
                     if (gen != GENERATION.get()) {
                         return; // 旧世界/旧维度的结果：丢弃，不写缓存也不写 MISSING
+                    }
+                    if (CHUNK_STAMPS.getOrDefault(key, 0) != stamp) {
+                        return; // 读盘期间该区块被失效（卸载/方块编辑）：丢弃旧结果
                     }
                     if (data != null) {
                         CACHE.put(key, data);

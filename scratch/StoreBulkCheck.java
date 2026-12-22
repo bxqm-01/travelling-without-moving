@@ -13,6 +13,7 @@ public final class StoreBulkCheck {
         countsAndVersion();
         fillerStillFills();
         mergeGenTile();
+        mergeRespectsCachedSource();
         System.out.println(failed == 0 ? "StoreBulkCheck PASS" : "StoreBulkCheck FAIL " + failed);
         if (failed != 0) {
             System.exit(1);
@@ -58,6 +59,60 @@ public final class StoreBulkCheck {
                 new short[1024], new int[1024], new byte[1024], allNone);
         expect("全 NONE 快照不创建 tile", 0, empty.mergeGenTile(emptySnap));
         expect("全 NONE 后 version=-1", -1, empty.version(0, 0));
+    }
+
+    private static void mergeRespectsCachedSource() {
+        MapLodStore s = new MapLodStore();
+        // idx0 旧 GEN、idx1 旧 GEN2、idx2 旧 REGION、idx3 NONE、idx4 旧 INTERP、idx5 旧 LIVE
+        s.setColumn(0, 0, 60, 0x100000, State.GEN);
+        s.setColumn(1, 0, 61, 0x100001, State.GEN2);
+        s.setColumn(2, 0, 62, 0x100002, State.REGION);
+        s.setColumn(4, 0, 64, 0x100004, State.INTERP);
+        s.setColumn(5, 0, 65, 0x100005, State.LIVE);
+        short[] h = new short[1024];
+        int[] rgb = new int[1024];
+        byte[] light = new byte[1024];
+        byte[] st = new byte[1024];
+        java.util.Arrays.fill(light, (byte) 0x0F);
+        for (int i = 0; i < 1024; i++) {
+            h[i] = (short) (80 + (i % 5));
+            rgb[i] = 0x200000 + i;
+        }
+        st[0] = (byte) State.REGION.ordinal();
+        st[1] = (byte) State.REGION.ordinal();
+        st[2] = (byte) State.LIVE.ordinal();
+        st[3] = (byte) State.GEN2.ordinal();
+        st[4] = (byte) State.GEN.ordinal();
+        st[5] = (byte) State.REGION.ordinal();
+        final int changed = s.mergeGenTile(new TileSnapshot(0, 0, 0, 1024, h, rgb, light, st));
+        expect("缓存来源合并改变 4 列", 4, changed);
+        expect("缓存 REGION 覆盖旧 GEN", 80, s.column(0, 0).height());
+        expect("缓存 REGION 覆盖旧 GEN 后状态 GEN2", State.GEN2.ordinal(), s.column(0, 0).state().ordinal());
+        expect("缓存 REGION 覆盖旧 GEN2", 81, s.column(1, 0).height());
+        expect("旧 REGION 不被缓存 LIVE 覆盖", 62, s.column(2, 0).height());
+        expect("旧 REGION 状态不变", State.REGION.ordinal(), s.column(2, 0).state().ordinal());
+        expect("缓存 GEN2 填入 NONE", 83, s.column(3, 0).height());
+        expect("缓存 GEN2 状态 GEN2", State.GEN2.ordinal(), s.column(3, 0).state().ordinal());
+        expect("缓存 GEN 覆盖旧 INTERP", 84, s.column(4, 0).height());
+        expect("缓存 GEN 状态 GEN", State.GEN.ordinal(), s.column(4, 0).state().ordinal());
+        expect("旧 LIVE 不被缓存 REGION 覆盖", 65, s.column(5, 0).height());
+
+        // 整块缓存 REGION 回灌不得把 tile 标成 isCovered（否则后续 dirty 重读会被 fillTile 短路）
+        MapLodStore full = new MapLodStore();
+        short[] fh = new short[1024];
+        int[] frgb = new int[1024];
+        byte[] flight = new byte[1024];
+        byte[] fst = new byte[1024];
+        java.util.Arrays.fill(flight, (byte) 0x0F);
+        java.util.Arrays.fill(fst, (byte) State.REGION.ordinal());
+        for (int i = 0; i < 1024; i++) {
+            fh[i] = 70;
+            frgb[i] = 0x300000 + i;
+        }
+        expect("整块缓存 REGION 写入 1024 列", 1024,
+                full.mergeGenTile(new TileSnapshot(5, 5, 0, 1024, fh, frgb, flight, fst)));
+        expect("缓存 REGION 状态落 GEN2", State.GEN2.ordinal(), full.column(5 * 32, 5 * 32).state().ordinal());
+        expect("缓存回灌后 tile 不算被真值覆盖", 0, full.isCovered(5, 5) ? 1 : 0);
     }
 
     private static void batchMatchesPerColumn() {

@@ -247,12 +247,16 @@ public final class ColumnPipeline implements MeshBuilder {
         }
 
         out.flip(); // position=0, limit=已写字节数，可直接给 GL / 测试读
-        final float[] b = bounds(heights, states, yOffset, skirt);
+        final float[] b = bounds(heights, states, yOffset, skirt, borders);
         return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version(), b[0], b[1]);
     }
 
-    /** 垂直包围（含裙边）。扫描 1024 列比补顶点记账便宜，也不会破坏字节流。 */
-    private static float[] bounds(short[] heights, byte[] states, float yOffset, int skirt) {
+    /**
+     * 垂直包围（含裙边与边界墙底）。扫描 1024 列比补顶点记账便宜，也不会破坏字节流。
+     * 边界墙的底是邻 tile 高度（可能低于本 tile 所有列），漏掉会让遮挡剔除误判。
+     */
+    private static float[] bounds(short[] heights, byte[] states, float yOffset, int skirt,
+                                  BorderHeights borders) {
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
         for (int i = 0; i < states.length; i++) {
@@ -270,7 +274,23 @@ public final class ColumnPipeline implements MeshBuilder {
         if (min == Integer.MAX_VALUE) {
             return new float[] {0f, 0f};
         }
-        return new float[] {min + yOffset - skirt, max + yOffset};
+        int low = min - skirt;
+        if (borders != null) {
+            for (int i = 0; i < SIZE; i++) {
+                low = borderLow(low, borders.heightAt(i, -1));
+                low = borderLow(low, borders.heightAt(i, SIZE));
+                low = borderLow(low, borders.heightAt(-1, i));
+                low = borderLow(low, borders.heightAt(SIZE, i));
+            }
+        }
+        return new float[] {low + yOffset, max + yOffset};
+    }
+
+    private static int borderLow(int low, int borderHeight) {
+        if (borderHeight == BorderHeights.NONE) {
+            return low;
+        }
+        return Math.min(low, borderHeight);
     }
 
     /**
@@ -426,7 +446,7 @@ public final class ColumnPipeline implements MeshBuilder {
         }
 
         out.flip();
-        final float[] b = bounds(heights, states, yOffset, skirt);
+        final float[] b = bounds(heights, states, yOffset, skirt, borders);
         return new Mesh(out, quads * VERTS_PER_QUAD, 0, snapshot.version(), b[0], b[1]);
     }
 

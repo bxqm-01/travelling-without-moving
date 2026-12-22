@@ -587,3 +587,14 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 门禁：`build.ps1 -Check` ALL CHECKS PASS（含 SwitchCheck 30、Region/Layer/Ink 等）；VertDump `verts=17346 sha=f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5`、VertDumpL3 `verts=17382 sha=27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9` 不变。
 - jar：`travelling_without_moving-1.5.90-beta.jar`（202221 B，SHA256 E20E3B2F9C0210AE5FD3B75001F9375BC14D33BB7FAE7D1371DD68C9AC34BF0C）已部署 mods（只留该 jar）；回退 1.5.89。
 - 未做（待实机/手机实测后再评估）：动态 tick 预算 governor、GEN 请求速率、边界采样复用；不做 DeviceProfile/不改渲染。
+
+## 1.5.91-beta — 批次4 审计修正（空环 / 缓存来源 / 区块代次 / 遮挡包围 / 纹理绑定）
+
+- 层间空环（审计 sched）：InkPolicy 收紧解锁门槛——L3 需 L2 需求达 23 环（768 格）、L4 需 L3 cap≥15（(15+1)*64=1024）、L5 需 L4 cap≥15（(15+1)*128=2048），防止超前解锁留下 96–384 格空环；FAR_TIME_SCALE=2 保留（墨水驻留按 2 倍计，加载仍快）。
+- 缓存回灌（审计 data）：MapLodStore.mergeGenTile 按缓存原始来源限强：缓存里 LIVE/REGION 写 State.GEN2，GEN/INTERP 写 State.GEN；不写 REGION/LIVE，避免 isCovered 短路本局 dirty 重读，也避免上一局缓存压掉本局新 GEN。
+- RegionSampler.invalidate(cx,cz)：清 CACHE/MISSING/READ_FAILED 并自增区块代次 CHUNK_STAMPS；在途读盘完成时代次不符即丢弃。LodRuntime.chunkUnloaded / blockChanged / hardReset 调用，修“卸载/修改瞬间旧读盘结果覆盖新数据”。
+- hardReset 补 RegionSampler.reset + LodGenQueue.reset；LayerStack.replacementReady 中 sourceIndex==2 时不再要求 L2 覆盖自身（修 L2 自等 400 tick）。
+- ColumnPipeline.bounds 纳入边界环 34×34 高度，边界墙底低于本 tile 时 AABB minY 不再高估（防遮挡误剔）。
+- MistTexture 统一用 GlStateManager._genTexture/_bindTexture/_deleteTexture 与 _activeTexture，保存/恢复原绑定与 unit，避免裸 glBindTexture 与原版绑定缓存不一致。
+- 门禁：build.ps1 -Check ALL CHECKS PASS（InkCheck 46、StoreBulkCheck 新增缓存来源用例）；VertDump 17346/f3dee3acf40fcd43b4a97c4548408acc9cb061d25475706b87e3d2ef143935a5、VertDumpL3 17382/27b5ac1b54397645a1db68d1e53dd52afdf66ddaa29b181d79aca4783c798ce9 不变。
+- 部署 travelling_without_moving-1.5.91-beta.jar（203014 B，SHA256 EAA59142CC5821992545C9C3AD8654FFA4D9F76BA2510FFEAD30F0504D0A55DF）；回滚点 1.5.90。

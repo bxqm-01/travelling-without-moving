@@ -55,18 +55,25 @@ public final class InkCheck {
         eq("far-1min", 1695, InkPolicy.farInkBlocks(1200));
         eq("far-cap", 2048, InkPolicy.farInkBlocks(Long.MAX_VALUE / 4));
 
-        // L3 cap：L2 需求达到 20 环就允许并行加载；之后 clamp [12,16]
-        eq("l3-needs-l2", 0, InkPolicy.l3CapTiles(99_999, 19, true));
-        eq("l3-allowed-at-20", 12, InkPolicy.l3CapTiles(0, 20, true));
-        eq("l3-t0", 12, InkPolicy.l3CapTiles(0, 20, true));
-        eq("l3-1min", 16, InkPolicy.l3CapTiles(1200, 20, true));
-        eq("l3-cap", 16, InkPolicy.l3CapTiles(Long.MAX_VALUE / 4, 20, true));
+        // L3 cap：覆盖边 (l2Demand+1)*32 必须达到 L3 起点 768 ⇒ l2Demand >= 23
+        eq("l3-needs-l2", 0, InkPolicy.l3CapTiles(99_999, 22, true));
+        eq("l3-allowed-at-23", 12, InkPolicy.l3CapTiles(0, 23, true));
+        eq("l3-t0", 12, InkPolicy.l3CapTiles(0, 23, true));
+        eq("l3-1min", 16, InkPolicy.l3CapTiles(1200, 23, true));
+        eq("l3-cap", 16, InkPolicy.l3CapTiles(Long.MAX_VALUE / 4, 23, true));
+        // 覆盖边界断言：门控门槛必须让父层覆盖边 >= 子层起点
+        ok("l2-edge-covers-l3",
+                (InkPolicy.L3_PARENT_MIN_TILES + 1) * 32 >= com.lodview.core.LayerLayout.byCell(2).startBlocks());
+        ok("l3-edge-covers-l4",
+                (InkPolicy.L3_MIN_CAP_FOR_L4 + 1) * 64 >= com.lodview.core.LayerLayout.byCell(4).startBlocks());
+        ok("l4-edge-covers-l5",
+                (InkPolicy.L4_MIN_CAP_FOR_L5 + 1) * 128 >= com.lodview.core.LayerLayout.byCell(8).startBlocks());
 
-        // L4 cap：需要 L3 cap >= 12 且外层曲线 >= 1024 格（不再要求 L3 铺满 16 环）
-        eq("l4-needs-l3full", 16, InkPolicy.l4CapTiles(99_999, 16, false, true));
-        eq("l4-needs-l3cap", 0, InkPolicy.l4CapTiles(99_999, 11, true, true));
+        // L4 cap：L3 cap 覆盖边需达到 1024（cap >= 15）且曲线 >= 1024 格
+        eq("l4-needs-l3cap-14", 0, InkPolicy.l4CapTiles(99_999, 14, false, true));
+        eq("l4-allowed-at-15", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 15, false, true));
         eq("l4-t0", 0, InkPolicy.l4CapTiles(0, 16, true, true));
-        eq("l4-1min", 13, InkPolicy.l4CapTiles(1200, 12, false, true));
+        eq("l4-1min", 13, InkPolicy.l4CapTiles(1200, 15, false, true));
         eq("l4-cap", 16, InkPolicy.l4CapTiles(Long.MAX_VALUE / 4, 16, true, true));
 
         // GEN 半径：按实际活跃半径（L2/L3 tile 宽换算），无额外提前量，clamp [8,72]

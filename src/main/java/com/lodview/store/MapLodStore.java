@@ -174,10 +174,13 @@ public final class MapLodStore implements LodStore {
     }
 
     /**
-     * 磁盘缓存回灌：整块只锁一次 tile，把快照中 present 且库内来源优先级严格低于 GEN 的列
-     * 按 GEN 写入（NONE/INTERP 会被填；已有 GEN/GEN2/REGION/LIVE 的列不动，避免上一局的
-     * 旧 GEN 顶掉本局新数据）。不分配临时数组，语义等价于逐列 setColumn(..., State.GEN)
-     * 但会跳过同优先级 GEN 的覆盖（调用方原先也是 priority &gt;= GEN 一律跳过）。
+     * 磁盘缓存回灌：整块只锁一次 tile。缓存里保存的是上一局真实来源（LIVE/REGION/GEN2/GEN/INTERP），
+     * 合并时按该来源决定覆盖强度（缓存 LIVE 至多按 REGION），而不是一律当最低级的 GEN。
+     *
+     * <p>写进 store 时仍落 GEN/GEN2（不写 State.REGION/LIVE）：否则 {@code isCovered} 会把缓存
+     * 当成“本局真值”，之后区块加载/方块编辑产生的 dirty 重读都会被 fillTile 短路掉。
+     * 缓存里 REGION/LIVE/GEN2 写到 State.GEN2（比 GEN 高一档，避免被本局粗 GEN 覆盖，可被
+     * 本局 REGION/LIVE 覆盖）；缓存里 GEN/INTERP 仍写 State.GEN。
      *
      * @return 实际发生变化的列数
      */
@@ -200,18 +203,36 @@ public final class MapLodStore implements LodStore {
         }
         final Tile tile = tiles.computeIfAbsent(key(snap.tx(), snap.tz()), k -> new Tile());
         final byte gen = (byte) State.GEN.ordinal();
+        final byte gen2 = (byte) State.GEN2.ordinal();
         final int genPriority = State.GEN.priority();
+        final int gen2Priority = State.GEN2.priority();
+        final int regionPriority = State.REGION.priority();
         int changed = 0;
         synchronized (tile.lock) {
             for (int i = 0; i < COLUMNS; i++) {
-                if (sstate[i] == none) {
+                final byte cached = sstate[i];
+                if (cached == none) {
                     continue;
+                }
+                final int cachedPriority = STATES[cached].priority();
+                final int effectivePriority;
+                final byte writeState;
+                if (cachedPriority >= regionPriority) {
+                    // 缓存 REGION/LIVE：按 REGION 级别覆盖本局粗 GEN，但存成 GEN2 避免 isCovered 短路。
+                    effectivePriority = regionPriority;
+                    writeState = gen2;
+                } else if (cachedPriority >= gen2Priority) {
+                    effectivePriority = gen2Priority;
+                    writeState = gen2;
+                } else {
+                    effectivePriority = genPriority;
+                    writeState = gen;
                 }
                 final byte old = tile.state[i];
-                if (old != none && STATES[old].priority() >= genPriority) {
+                if (old != none && STATES[old].priority() >= effectivePriority) {
                     continue;
                 }
-                if (apply(tile, i, sh[i], srgb[i], slight[i], gen)) {
+                if (apply(tile, i, sh[i], srgb[i], slight[i], writeState)) {
                     changed++;
                 }
             }

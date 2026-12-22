@@ -606,6 +606,8 @@ public final class LodRuntime {
         pump.clearResults();
         uploadFailLogged.clear();
         LodCacheStore.resetRequests();
+        RegionSampler.reset();
+        LodGenQueue.reset();
         backend.disposeAll();
         store.clear();
         gate.clear();
@@ -1484,6 +1486,8 @@ public final class LodRuntime {
 
     /** 客户端 tick 线程上执行真正的“区块卸载”通知。 */
     private static void handleChunkUnloaded(LodRuntime rt, int cx, int cz) {
+        // 区块刚卸载：region 缓存/缺失记录可能还停在修改前的旧数据，先失效再降级 LIVE 重读。
+        RegionSampler.invalidate(cx, cz);
         final int tb = rt.store.tileBlocks();
         final int x0 = Math.floorDiv(cx * 16, tb);
         final int x1 = Math.floorDiv(cx * 16 + 15, tb);
@@ -1517,6 +1521,8 @@ public final class LodRuntime {
         final int tb = L2_TILE_BLOCKS;
         final LodRuntime rt = instance;
         if (rt != null) {
+            // 已加载区块可能还没写盘：先把 region 缓存里这一块的旧值作废，卸载后重读才拿到最新。
+            RegionSampler.invalidate(wx >> 4, wz >> 4);
             rt.enqueueTile(MapLodStore.key(Math.floorDiv(wx, tb), Math.floorDiv(wz, tb)));
             // 地表被改（挖墙/垒墙/放建筑）：地平线表必须重算，否则新地形不参与遮挡，
             // 表现为“挖开一堵墙后最多 3 秒才透光”。

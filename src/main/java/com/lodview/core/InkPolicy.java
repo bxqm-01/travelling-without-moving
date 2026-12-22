@@ -21,12 +21,12 @@ public final class InkPolicy {
     public static final int GEN_MAX_CHUNKS = 72;
     public static final int ANCHOR_RADIUS_TILES = 4;
     public static final int TELEPORT_JUMP_TILES = 32;
-    /** L2 需求到多少环就允许 L3 开始（原为满 23；1.5.89 放宽以加快外层出现）。 */
-    public static final int L3_PARENT_MIN_TILES = 20;
-    /** L4 解锁所需的 L3 cap（原为满 16）。 */
-    public static final int L3_MIN_CAP_FOR_L4 = 12;
-    /** L5 解锁所需的 L4 cap（原为满 16）。 */
-    public static final int L4_MIN_CAP_FOR_L5 = 12;
+    /** L2 必须铺到 23 环（(23+1)*32=768 格）才允许 L3：否则 672–768 留 96 格空环。 */
+    public static final int L3_PARENT_MIN_TILES = 23;
+    /** L3 cap 达到 15（(15+1)*64=1024 格）才允许 L4：否则 832–1024 留空环。 */
+    public static final int L3_MIN_CAP_FOR_L4 = 15;
+    /** L4 cap 达到 15（(15+1)*128=2048 格）才允许 L5：否则 1664–2048 留空环。 */
+    public static final int L4_MIN_CAP_FOR_L5 = 15;
     /** 外层扩张曲线的时间缩放：2 = 相同实际驻留按两倍时间计（整体加载更快）。 */
     public static final long FAR_TIME_SCALE = 2L;
 
@@ -63,8 +63,8 @@ public final class InkPolicy {
     }
 
     /**
-     * L3 的 cap（tile 数）：L2 满（23 环）之前为 0；之后按 768→2048 曲线换算成 L3 tile
-     * （64 格/tile），clamp 到 [12, 16]。
+     * L3 的 cap（tile 数）：L2 覆盖边 (l2Demand+1)*32 必须达到 L3 起点 768（即 23 环）才允许；
+     * 之后按 768→2048 曲线换算成 L3 tile（64 格/tile），clamp 到 [12, 16]。
      */
     public static int l3CapTiles(long dwellTicks, int l2DemandTiles, boolean on) {
         if (!on) {
@@ -78,13 +78,14 @@ public final class InkPolicy {
     }
 
     /**
-     * L4 的 cap（tile 数）：L3 铺满之前为 0；曲线半径 <1024 格时也不给需求。
+     * L4 的 cap（tile 数）：L3 覆盖边 (l3Cap+1)*64 必须达到 L4 起点 1024（cap 15）才允许；
+     * 曲线半径 <1024 格时也不给需求。
      */
     public static int l4CapTiles(long dwellTicks, int l3CapTiles, boolean l3Full, boolean on) {
         if (!on) {
             return L4_MAX_TILES;
         }
-        // 旧闸门要求 L3 铺满（16 环）；1.5.89 起改为 L3 cap 达到 12 环即可并行加载 L4。
+        // 必须覆盖到 L4 起点：cap 15 ⇒ (15+1)*64 = 1024 格，不能只看到 cap>0 就解锁。
         if (l3CapTiles < L3_MIN_CAP_FOR_L4) {
             return 0;
         }

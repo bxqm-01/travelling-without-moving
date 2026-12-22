@@ -57,7 +57,9 @@ final class LayerStack {
             }
         }
         if (cheb < 768) {
-            return l2Covers(wx0, wz0, wx1, wz1);
+            // L2 自己被 L2 替代：不能拿“这个 tile 是否已就绪”当替代层条件（自等 400 tick）。
+            // 外层（L3+）源在 cheb<768 时仍必须等 L2 覆盖。
+            return sourceIndex == 2 || l2Covers(wx0, wz0, wx1, wz1);
         }
         return true;
     }
