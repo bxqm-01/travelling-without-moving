@@ -1,9 +1,13 @@
-﻿param([switch]$Check)
+﻿param(
+    [switch]$Check,
+    [string]$MergedJar = $env:TWM_MERGED_JAR,
+    [string]$Libraries = $env:TWM_LIBRARIES
+)
 
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$version = '1.5.97-beta'
+$version = '1.6.0_Beta'
 
 function Find-Jdk {
     $cands = @()
@@ -31,10 +35,10 @@ if (-not ((Test-Path $javac) -and (Test-Path $jarTool) -and (Test-Path $javaExe)
     throw "incomplete JDK at $jdk"
 }
 
-$mergedJar = 'D:\deepseekH\mrt\build\moddev\artifacts\neoforge-21.1.232-merged.jar'
-$libraries = 'D:\deepseekH\新建文件夹\libraries'
-if (-not (Test-Path $mergedJar)) { throw "missing merged jar: $mergedJar" }
-if (-not (Test-Path $libraries)) { throw "missing libraries dir: $libraries" }
+$mergedJar = if ($MergedJar) { $MergedJar } else { 'D:\deepseekH\mrt\build\moddev\artifacts\neoforge-21.1.232-merged.jar' }
+$libraries = if ($Libraries) { $Libraries } else { 'D:\deepseekH\新建文件夹\libraries' }
+if (-not (Test-Path $mergedJar)) { throw "missing merged jar: $mergedJar (pass -MergedJar or set TWM_MERGED_JAR)" }
+if (-not (Test-Path $libraries)) { throw "missing libraries dir: $libraries (pass -Libraries or set TWM_LIBRARIES)" }
 $libJars = Get-ChildItem $libraries -Recurse -Filter '*.jar' | ForEach-Object { $_.FullName }
 $classpath = (@($mergedJar) + $libJars) -join ';'
 Write-Host "jdk: $jdk"
@@ -55,9 +59,9 @@ if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 # 处理 mods.toml 模板
 $props = @{
     '${mod_id}' = 'lodview'
-    '${mod_name}' = 'Travelling Without Moving'
+    '${mod_name}' = '不动而行'
     '${mod_version}' = $version
-    '${mod_license}' = 'All Rights Reserved'
+    '${mod_license}' = 'MIT'
     '${loader_version_range}' = '[1,)'
     '${neo_version}' = '21.1.232'
     '${minecraft_version_range}' = '[1.21.1]'

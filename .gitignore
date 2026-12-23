@@ -1,6 +1,14 @@
 build/
 .gradle/
 *.log
+*.class
+build_log.txt
+build_out.txt
 
-scratch/*.class
+scratch/classes/
 scratch/out/
+scratch/out2/
+scratch/out3/
+
+# local rollback archives (kept on disk, not part of the public source tree)
+baseline/
