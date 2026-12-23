@@ -1,4 +1,8 @@
-# 合批方案（未实施，等实机画面确认）
+# 合批方案（历史设计稿）
+
+> 现状（2026-12-23）：步骤 A（arena 单 VBO）和步骤 B（multiDraw，失败可逐 tile 回落）
+> 均已落地并在实机验收（见 `docs/FIX-STATUS.md` 1.2.45 / 1.5.44 段）；本文件仅保留原始
+> 设计与验收表作参考，不代表当前未实施。
 
 当前绘制：每个 tile 一个 `VertexBuffer`，每帧 `bind + drawWithShader`，32 视距约
 390 次 draw call。CPU 侧成本主要不在顶点数（tile 平均 ~1.5 万顶点），而在

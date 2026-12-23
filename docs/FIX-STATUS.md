@@ -634,3 +634,10 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 门禁：`build.ps1 -Check` ALL CHECKS PASS（含 SwitchCheck 30、InkCheck 46、StoreBulkCheck、ViewRangeCheck 等）；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变。
 - 产物：`travelling_without_moving-1.5.96-beta.jar` 208072 B，SHA256 1ED63F18110044373CC5F23DA9EA371869A7BA0C15619A1990ED8FCFA850F4EF；已部署到 mods（只留该 jar）；回退 1.5.95。
 - 待实机：无光影路径回归不变；开启 Iris 光影后 F3 显示 `iris=bg`、日志出现 IRIS 深度 id、LOD 能叠加在最终画面之上；关闭光影立即恢复正常合成（`iris=off` 表示退让不画）。
+## 1.5.97-beta — 恢复邻居方块更新合批 + Iris 实测结论文档同步
+
+- 恢复 `BlockEvent.NeighborNotifyEvent` 监听（1.5.94 为恢复 FPS 删除后，活塞/流体/落沙/爆炸等间接方块变化不会再让 LOD 失效）：事件只入 `LodRuntime.blockChangedQueued(wx,wz)` 的去重队列（`ConcurrentLinkedQueue` + `ConcurrentHashMap.newKeySet`，上限 8192，满则丢弃），客户端 tick 开头 `drainBlockCmds` 每 tick 最多消费 64 条再走正常 `blockChanged`（region 失效 + L2/L3+ 脏 tile + 遮挡重算）。高频更新风暴被摊平，不会直接改调度/store。
+- 注释修正：`LodRuntime.blockChanged` 已喂 `stack.blockChanged`（L3+ 各自换算），删掉“只喂 L2”的过期注释；`SwitchCheck` 补 `lodview.irisbgoff` / `lodview.debuglog` 声明与读取点（34 项）。
+- 文档：`docs/IRIS-RETRO.md` 记录 1.5.96 实机结论（AFTER_LEVEL + depthtex1 + Iris mask 锁恢复可行，用户确认光影下正常叠加）；`docs/BATCH-PLAN.md` 标注步骤 A/B 已落地为历史设计稿；移除 `LodSystem` 中旧文档“NeighborNotify 已删除”的隐含假设。
+- 门禁：`build.ps1 -Check` ALL CHECKS PASS（SwitchCheck 34、FillerCheck 196、InkCheck 47 等）；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变。
+- 产物：`travelling_without_moving-1.5.97-beta.jar`（208564 B，SHA256 `E7CEBC662F62D520FD3CDBD5C481CF6702BFB59A8DF694CB55E1F0C35C8CA4AC`）；已部署 mods（只留该 jar）；回退 1.5.96（`0d9bb6c`）。

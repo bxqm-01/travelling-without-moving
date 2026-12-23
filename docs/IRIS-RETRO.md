@@ -2,8 +2,11 @@
 
 > 背景：1.5.56/1.5.57 在 `release/1.5.58` 分支外做过 A+B1 光影适配，用户实机反馈
 > “开了 Photon 之后 LOD 很卡、还会被一个随视角变化的奇怪平面切掉一部分”，随后决定
-> **先回到无光影的 1.5.55 分支做优化，之后再重做光影适配**。本文件只记录已验证事实与
-> 后续计划，不代表当前分支包含 Iris 代码。
+> **先回到无光影的 1.5.55 分支做优化，之后再重做光影适配**。本文件记录已验证事实、
+> 1.5.96 重做结果与后续计划。
+>
+> **更新（2026-12-23）**：1.5.96 在 `feature/iris-bg` 分支重做“背景叠加可见”探针，
+> 用户开启 Iris 光影实机确认“实际效果不错……正常在它下面加载了一层 lod”。结论见第六节。
 
 ## 一、已验证的 Iris 1.8.14 / MC 1.21.1 事实
 
@@ -50,7 +53,7 @@
    - Sodium 内嵌 mod jar 中只搜到 viewport mixin，没有 scissor/depthFunc/depthMask 直接调用。
    - 不能只靠字符串扫描下结论，最终仍需实机验证；但“状态被 Iris 改坏”的优先级比“深度来源不对”低。
 
-## 二、为什么被“随视角变化的奇怪平面”切掉（高概率原因，待实机验证）
+## 二、为什么被“随视角变化的奇怪平面”切掉（1.5.57 的根因，1.5.96 已规避）
 
 1.5.57 的 B1 在 **AFTER_LEVEL** 才做深度合成。此时主 FBO 的深度纹理（也就是 Iris 的
 `currentDepthTexture`）已经经历了完整关卡渲染，**包含半透明阶段（水、云、粒子等）写入的深度**。
@@ -86,7 +89,7 @@ AFTER_LEVEL 的最终主深度。**
 - **结论**：B1 若要真正兼容光影，方向应是接入 Iris 的 GBuffer/着色器管线或至少使用
   `depthtex1` 等正确深度口径，在 final pass 之前合成；单纯 final pass 后做深度比较不可靠。
 
-## 五、后续重做计划（在无光影优化批次完成并验收后）
+## 五、后续重做计划（保留作长期方向）
 
 1. **A 保底**：检测到 `IrisApi.isShaderPackInUse()` 时默认只隐藏 LOD 并 HUD 提示
    （`-Dlodview.iris=off|auto|on`，或将来配置文件）。
@@ -98,8 +101,31 @@ AFTER_LEVEL 的最终主深度。**
 4. 每次改完先过离线检查与 `VertDump`/`VertDumpL3` 门禁，再单版本部署实机；1.5.56/57 的
    旧实现只作参考，不要在 1.5.58 优化分支上直接恢复。
 
-## 六、回退与版本
+## 六、1.5.96 重做结论（实机已验证）
+
+- 入口：`client/IrisCompat` 全反射读取 `IrisApi.isShaderPackInUse()` 与
+  `Iris.getPipelineManager().getPipelineNullable().renderTargets` 的
+  `getDepthTextureNoTranslucents()`（退回 `getDepthTexture()`），无编译期 Iris 依赖。
+- 渲染时序：LOD 仍先在 `AFTER_SOLID_BLOCKS` 画进自建离屏 FBO；光影开启时跳过
+  `AFTER_CUTOUT_BLOCKS` 的正常合成，改在 `AFTER_LEVEL`（Iris finalize/最终 pass 之后、
+  手渲染之前）用 `lod_composite` 采 LOD 颜色/深度 + Iris `depthtex1` 深度，在主
+  framebuffer 上只做“原版更近则丢弃”的深度比较后叠加。合成不写深度、不启用 GL 深度测试。
+- 关键避坑：我们的 shader 是 vanilla `ShaderInstance`，Iris 的 `MixinShaderInstance` 会在
+  `apply()` 尾部对未知 shader 调 `DepthColorStorage.disableDepthColor()` 或
+  `pipeline.bindDefault()`。因此：
+  - `GlRenderBackend` 在 `shader.apply()` 后调用 `IrisCompat.afterLodShaderApply()`：
+    解开深度/颜色锁、恢复 mask 并重新绑定 LOD FBO；
+  - 合成用 `setDefaultUniforms → apply → IrisCompat.afterCompositeShaderApply() →
+    draw → shader.clear`，在 apply 与 draw 之间恢复深度/颜色写入并绑定主 FBO；
+  - 光影下所有方块仍只经我们自己的 shader，不写 Iris GBuffer/阴影。
+- 回退：`-Dlodview.irisbgoff=true` 开光影时直接不画 LOD；`-Dlodview.mistoff` 等仍照旧。
+- 结论：只要目标不是“颜色/雾与光影包一致”，AFTER_LEVEL 背景叠加是可行且低耦合的；
+  若以后要进入光影 GBuffer 做真正着色/阴影，需要单独评估 DH/Voxy 式的管线内接入。
+
+## 七、回退与版本
 
 - 无光影优化分支：`release/1.5.58`（起点 1.5.55 `f8646c5`；当前 1.5.64）。
 - 光影实验：1.5.56 / 1.5.57（不在本分支），1.5.57 为最后一次 Iris 实机版本。
 - 旧稳定基线：`baseline-1.5.49`（tag / `baseline/` 备份 jar）。
+- 背景叠加探针：`feature/iris-bg` 分支 1.5.96（`0d9bb6c`，jar SHA256
+  `1ED63F18110044373CC5F23DA9EA371869A7BA0C15619A1990ED8FCFA850F4EF`），用户已实机确认。

@@ -58,6 +58,12 @@ public final class LodSystem {
                 LodRuntime.blockChanged(e.getPos().getX(), e.getPos().getZ());
             }
         });
+        // 活塞/流体/落沙/爆炸等间接变化靠邻居更新通知；高频事件先入队去重，由客户端 tick 限量消费。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent e) -> {
+            if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+                LodRuntime.blockChangedQueued(e.getPos().getX(), e.getPos().getZ());
+            }
+        });
         modEventBus.addListener(LodSystem::onRegisterShaders);
         modEventBus.addListener((RegisterClientReloadListenersEvent e) ->
                 e.registerReloadListener((ResourceManagerReloadListener) rm -> BlockColor.clearCaches()));

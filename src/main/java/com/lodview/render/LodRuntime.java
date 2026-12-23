@@ -153,6 +153,17 @@ public final class LodRuntime {
             new java.util.concurrent.LinkedBlockingQueue<>(8192);
     private static final int CHUNK_CMDS_PER_TICK = 1024;
 
+    /**
+     * 邻居方块更新（活塞/流体/落沙/爆炸等）的合批队列：高频事件只入队去重，
+     * 每 tick 限量消费，再走正常的 blockChanged（invalidate + 脏 tile + 遮挡重算）。
+     */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Long> BLOCK_CMDS =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final java.util.Set<Long> BLOCK_QUEUED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final int BLOCK_CMDS_PER_TICK = 64;
+    private static final int BLOCK_CMDS_MAX = 8192;
+
     /** 当前层（L3 之前固定 L2）：构造 store/filler 的唯一入口，见 LodLayer。 */
     private final LodLayer layer;
     /** L3: cell=2, 768-1024. null = disabled. */
@@ -442,6 +453,7 @@ public final class LodRuntime {
         }
         try {
             drainChunkCmds(instance);
+            drainBlockCmds(instance);
             instance.tick(mc);
         } catch (Throwable t) {
             fail("tick", t);
@@ -457,6 +469,28 @@ public final class LodRuntime {
             } else {
                 handleChunkUnloaded(rt, cmd.cx(), cmd.cz());
             }
+        }
+    }
+
+    /** 邻居方块事件入队（事件线程可调用）；同一方块位置去重，队列有界。 */
+    public static void blockChangedQueued(int wx, int wz) {
+        final long key = ((long) wx << 32) ^ (wz & 0xFFFFFFFFL);
+        if (!BLOCK_QUEUED.add(key)) {
+            return;
+        }
+        if (BLOCK_CMDS.size() >= BLOCK_CMDS_MAX) {
+            BLOCK_QUEUED.remove(key);
+            return;
+        }
+        BLOCK_CMDS.offer(key);
+    }
+
+    /** 客户端 tick 开头消费邻居方块事件（每 tick ≤ 64 条）。 */
+    private static void drainBlockCmds(LodRuntime rt) {
+        Long key;
+        for (int i = 0; i < BLOCK_CMDS_PER_TICK && (key = BLOCK_CMDS.poll()) != null; i++) {
+            BLOCK_QUEUED.remove(key);
+            blockChanged((int) (key >> 32), (int) (long) key);
         }
     }
 
@@ -1529,7 +1563,7 @@ public final class LodRuntime {
         }
     }
 
-    /** 方块事件不带层信息，只喂 L2（tile=32 方块）；L3 有自己的脏通道。 */
+    /** 方块事件不带层信息：L2 按 32 方块换算，L3+ 由 LayerStack.blockChanged 各自换算。 */
     private static final int L2_TILE_BLOCKS = LodStore.TILE_SIZE;
 
     /** 方块被破坏/放置/邻居更新 → 所在 tile 重读，让 LIVE 数据盖掉旧的 REGION/INTERP。 */
