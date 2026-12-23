@@ -12,3 +12,6 @@ scratch/out3/
 
 # local rollback archives (kept on disk, not part of the public source tree)
 baseline/
+scratch/*.txt
+scratch/*.js
+README.local.md

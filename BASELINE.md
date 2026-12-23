@@ -5,7 +5,7 @@
 - tag：`baseline-1.5.84`
 - jar SHA256：`C9A395F1070BC8C341C4EC8137FF9CC92AFFBFF87FC90C7EBFDDBE62D46D1BAF`
 - 备份副本：`baseline/travelling_without_moving-1.5.84-baseline.jar`
-- 部署位置：`D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+- 部署位置：`<instance>/mods/`
 - 内容：1.5.78–1.5.83 水汽方案（MistField 距离场+边缘高度雾、裙边 1 格、过渡 256 格）+ 1.5.84 HUD 行宽均衡；
   门禁 VertDump `17346 / f3dee3ac…`、VertDumpL3 `17382 / 27b5ac1b…`。
 - 用途：S0–S5（正确性/冗余清理、渲染器拆分、L2/外层统一、策略收口、清理）的行为对照与回滚基线；
@@ -21,7 +21,7 @@
 - tag：`baseline-1.5.49`
 - jar SHA256：`034A1E19838A245978D5B5E44708A9A810FF75ED6143E9B65D880E1AA04D3B8E`
 - 备份副本：`baseline/travelling_without_moving-1.5.49-baseline.jar`
-- 部署位置：`D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+- 部署位置：`<instance>/mods/`
 
 ## 这一版包含什么
 
@@ -43,7 +43,7 @@
 - tag：`baseline-1.2.45`
 - jar SHA256：`4321DDDD7B30F508DF27CED9CA398B0987EC2F3CB78741297FF975CB42270E5F`
 - 备份副本：`baseline/travelling_without_moving-1.2.45-baseline.jar`
-- 部署位置：`D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+- 部署位置：`<instance>/mods/`
 
 ## 这一版包含什么
 

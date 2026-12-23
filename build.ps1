@@ -14,7 +14,6 @@ function Find-Jdk {
     if ($env:JAVA_HOME) { $cands += $env:JAVA_HOME }
     $cands += 'C:\Program Files\Zulu\zulu-21'
     $cands += 'C:\Program Files\Java\jdk-21'
-    $cands += 'C:\Program Files\Java\jdk-17'
     foreach ($c in $cands) {
         if ($c -and (Test-Path (Join-Path $c 'bin\javac.exe'))) { return $c }
     }
@@ -34,9 +33,14 @@ $javaExe = Join-Path $jdk 'bin\java.exe'
 if (-not ((Test-Path $javac) -and (Test-Path $jarTool) -and (Test-Path $javaExe))) {
     throw "incomplete JDK at $jdk"
 }
+$prevEapVer = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$verText = (& $javac -version 2>&1 | ForEach-Object { "$_" }) -join ' '
+$ErrorActionPreference = $prevEapVer
+if ($verText -notmatch 'javac\s+(2[1-9]|[3-9]\d)\.') { throw "JDK 21+ required (found: $verText)" }
 
-$mergedJar = if ($MergedJar) { $MergedJar } else { 'D:\deepseekH\mrt\build\moddev\artifacts\neoforge-21.1.232-merged.jar' }
-$libraries = if ($Libraries) { $Libraries } else { 'D:\deepseekH\新建文件夹\libraries' }
+$mergedJar = $MergedJar
+$libraries = $Libraries
 if (-not (Test-Path $mergedJar)) { throw "missing merged jar: $mergedJar (pass -MergedJar or set TWM_MERGED_JAR)" }
 if (-not (Test-Path $libraries)) { throw "missing libraries dir: $libraries (pass -Libraries or set TWM_LIBRARIES)" }
 $libJars = Get-ChildItem $libraries -Recurse -Filter '*.jar' | ForEach-Object { $_.FullName }
@@ -78,12 +82,15 @@ $resources = Join-Path $root 'src\main\resources'
 if (Test-Path $resources) {
     Copy-Item (Join-Path $resources '*') $stage -Recurse -Force
 }
+$licensePath = Join-Path $root 'LICENSE'
+if (Test-Path $licensePath) {
+    Copy-Item $licensePath $stage -Force
+} else {
+    throw 'LICENSE file missing'
+}
 
 $outJar = Join-Path $libs ("travelling_without_moving-$version.jar")
 Remove-Item $outJar -Force -ErrorAction SilentlyContinue
-& $jarTool --create --file $outJar -C $stage .
-if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
-Write-Host "OK: $outJar"
 
 if ($Check) {
     # 纯 Java 检查：只依赖 build\classes（+ joml 给 CullingCheck）。
@@ -148,4 +155,8 @@ if ($Check) {
     if ($fail -ne 0) { throw "checks failed: $fail" }
     Write-Host "ALL CHECKS PASS"
 }
+
+& $jarTool --create --file $outJar -C $stage .
+if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
+Write-Host "OK: $outJar"
 exit 0

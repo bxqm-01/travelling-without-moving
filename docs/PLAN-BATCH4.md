@@ -146,7 +146,7 @@
 - **绘制**：multiDraw 正常逐帧；异常（若发生）只降级并继续渲染；无黑屏/停模组。
 - **遮挡**：不误剔（扇区山谷不被整块剔除）；第三人称与第一人称一致；`occ=` 计数合理。
 - **性能**：`build/s`、`up KB/s`、`prune ms`、`fill us`、`bld us` 对比 1.5.45 不恶化；F3 读数语义与窗口一致。
-- **门禁**：`build.ps1 -Check` 全部 PASS（新增检查器在内）；失败时不可 SKIP 假绿；`VertDump` 17346/`ec205625…`；`VertDumpL3` 17382/`adac36a6…`；部署到 Rapid Optimization 且 mods 只留一个 jar；回滚包与 SHA 记入 `FIX-STATUS.md`。
+- **门禁**：`build.ps1 -Check` 全部 PASS（新增检查器在内）；失败时不可 SKIP 假绿；`VertDump` 17346/`ec205625…`；`VertDumpL3` 17382/`adac36a6…`；部署到测试实例且 mods 只留一个 jar；回滚包与 SHA 记入 `FIX-STATUS.md`。
 
 ## 5. 需要用户拍板的问题
 

@@ -1,6 +1,6 @@
 # LodView 1.2.49 — 工程评审与修改建议
 
-- 对象：`D:\deepseekH\lodview`，31 个 `.java` / 约 4300 行，HEAD `de583c6`，部署版本 1.2.49-beta
+- 对象：`<project>`，31 个 `.java` / 约 4300 行，HEAD `de583c6`，部署版本 1.2.49-beta
 - 方法：**只读静态评审，未编译、未运行**
 - 行号以本文写作时的工作区为准（1.2.49-beta）
 - 对照基线：1.2.45（tag `baseline-1.2.45`，commit `fde4500`）

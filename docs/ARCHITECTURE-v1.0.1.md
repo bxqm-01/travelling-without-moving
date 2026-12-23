@@ -1,4 +1,4 @@
-﻿# v1.0.2-beta 架构速查（Travelling Without Moving）
+# v1.0.2-beta 架构速查（Travelling Without Moving）
 
 > 目的：任何人（或下一个窗口）在 5 分钟内知道“数据从哪来、经过谁、在哪里可能坏、怎么定位”。
 > 设计全文见 `PLAN-v1.0.1.md`；旧版实现见 `ARCHITECTURE.md`（仅作参考，v2 不依赖）。
@@ -70,16 +70,16 @@
 ## 6. 离线验收（不启动游戏）
 
 ```
-cd D:\deepseekH\lodview
+cd <project>
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 javac -cp "build\classes" -d scratch\out scratch\StoreCheck.java
 javac -cp "build\classes" -d scratch\out scratch\PipelineCheck.java
 javac -cp "build\classes" -d scratch\out scratch\FillerCheck.java
-javac -cp "build\classes;D:\deepseekH\新建文件夹\libraries\org\joml\joml\1.10.5\joml-1.10.5.jar" -d scratch\out scratch\CullingCheck.java
+javac -cp "build\classes;<libraries>\org\joml\joml\1.10.5\joml-1.10.5.jar" -d scratch\out scratch\CullingCheck.java
 java -cp "scratch\out;build\classes" StoreCheck
 java -cp "scratch\out;build\classes" PipelineCheck
 java -cp "scratch\out;build\classes" FillerCheck
-java -cp "scratch\out;build\classes;D:\deepseekH\新建文件夹\libraries\org\joml\joml\1.10.5\joml-1.10.5.jar" CullingCheck
+java -cp "scratch\out;build\classes;<libraries>\org\joml\joml\1.10.5\joml-1.10.5.jar" CullingCheck
 ```
 
 四个都 `PASS` 才允许部署；构建产物固定为 `build/libs/lodview-1.0.2-beta.jar`。

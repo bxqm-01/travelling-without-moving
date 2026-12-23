@@ -9,7 +9,7 @@
 - 版本：1.5.84-beta（`travelling_without_moving-1.5.84-beta.jar`，187488 B，SHA256 `C9A395F1070BC8C341C4EC8137FF9CC92AFFBFF87FC90C7EBFDDBE62D46D1BAF`）
 - commit：`80f40be`（分支 `feature/mist`），tag `baseline-1.5.84`，备份 `baseline/travelling_without_moving-1.5.84-baseline.jar`
 - 门禁：`build.ps1 -Check` 全过；`VertDump` = `17346 / f3dee3ac…`；`VertDumpL3` = `17382 / 27b5ac1b…`
-- 部署：`D:\deepseekH\新建文件夹\versions\Rapid Optimization\mods\`（只留一个 jar）
+- 部署：`<instance>\mods\`（只留一个 jar）
 - 回退：复制 `baseline/` 下 jar 回 mods 并删除其它 `travelling_without_moving*.jar`
 
 ## 1. 当前复杂度画像（2026-12-21 清点）

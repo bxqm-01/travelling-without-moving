@@ -13,7 +13,7 @@
 
 ## 1. Iris 1.8.14 本地 jar 验证（javap -p -c）
 
-jar：`D:\deepseekH\新建文件夹\versions\Rapid Optimization\mods\iris-neoforge-1.8.14-beta.1+mc1.21.1.jar`
+jar：`<instance>\mods\iris-neoforge-1.8.14-beta.1+mc1.21.1.jar`
 
 ### 1.1 公开 API：`net.irisshaders.iris.api.v0.IrisApi`
 

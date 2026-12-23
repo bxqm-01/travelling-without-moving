@@ -232,7 +232,7 @@
 ## 11. 目录与构建
 
 ```
-D:/deepseekH/lodview/
+<project>/
   src/main/java/com/lodview/LodView.java
   src/main/java/com/lodview/client/
       LodRenderer.java      (L3)
@@ -250,8 +250,8 @@ D:/deepseekH/lodview/
   build.ps1                 (javac 直编 + 打资源)
 ```
 
-构建：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:/deepseekH/lodview/build.ps1`
-产物：`build/libs/lodview-1.0.0.jar` → 复制到 `D:/deepseekH/新建文件夹/versions/Rapid Optimization/mods/`
+构建：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File <project>/build.ps1`
+产物：`build/libs/lodview-1.0.0.jar` → 复制到 `<instance>/mods/`
 `build.ps1` 必须 UTF-8 带 BOM（含中文路径），javac 不认 `-J-Duser.language`。
 
 ---
