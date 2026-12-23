@@ -38,6 +38,7 @@ import com.lodview.store.MapLodStore;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -126,9 +127,46 @@ public final class LodRuntime {
 
     /** 生效开关：v2 是唯一路径；异常时会被置 false（重进世界/硬重置可恢复）。 */
     public static volatile boolean enabled = true;
+    /** F9 用户主动关闭（区别于 fail 异常关闭）：只有再次按 F9 或退回标题界面才恢复。 */
+    private static volatile boolean userOff;
+    /** F8 加载加速：放宽每 tick 工作量/墨迹曲线，不改数据精度与硬上限；进游戏默认关。 */
+    public static volatile boolean fastLoad = false;
     /** A4：渲染异常只关渲染提交，不连锁停掉数据/同步/调度（换世界或硬重置可恢复）。 */
     private boolean renderDisabled;
     private boolean renderErrorLogged;
+
+    /** F8 当前状态（OuterLayer / TickQuota 调用）。 */
+    public static boolean fastLoad() {
+        return fastLoad;
+    }
+
+    /** F8：切换“加载加速”，只在下一 tick 生效，不重建已加载内容。 */
+    public static void toggleFastLoad() {
+        fastLoad = !fastLoad;
+        final Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.translatable(fastLoad ? "twm.fast.on" : "twm.fast.off"), true);
+        }
+    }
+
+    /** F9：总开关；关闭时释放全部运行时资源并停止后续事件/生成，重新开启后从当前世界重建。 */
+    public static void toggleEnabled() {
+        final Minecraft mc = Minecraft.getInstance();
+        if (enabled && !userOff) {
+            userOff = true;
+            enabled = false;
+            shutdown();
+        } else {
+            userOff = false;
+            enabled = true;
+            shutdown();
+        }
+        if (mc != null && mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.translatable(enabled ? "twm.lod.on" : "twm.lod.off"), true);
+        }
+    }
 
     /** 唯一的调试开关就是原版 F3 调试屏：HUD/诊断只在 F3 打开时跑（不再有自定义按键）。 */
     public static boolean debugHud() {
@@ -429,6 +467,10 @@ public final class LodRuntime {
             if (enabled) {
                 shutdown();
             }
+            // 退回标题界面视为本次游戏结束：两个运行时开关都回到默认（F8 关、F9 开）。
+            userOff = false;
+            fastLoad = false;
+            enabled = true;
             return;
         }
         if (instance != null) {
@@ -437,7 +479,9 @@ public final class LodRuntime {
         if (mc.level != lastLevel.get()) {
             // 换世界/维度是一次完整的重来：把 fail() 关掉的开关重新打开，
             // 否则一次异常会让 LOD 在本进程内永久消失（重进世界也不恢复）。
-            enabled = true;
+            if (!userOff) {
+                enabled = true;
+            }
             shutdown();
             BlockColor.clearCaches();
             lastLevel = new WeakReference<>(mc.level);
@@ -474,6 +518,9 @@ public final class LodRuntime {
 
     /** 邻居方块事件入队（事件线程可调用）；同一方块位置去重，队列有界。 */
     public static void blockChangedQueued(int wx, int wz) {
+        if (!enabled) {
+            return;
+        }
         final long key = ((long) wx << 32) ^ (wz & 0xFFFFFFFFL);
         if (!BLOCK_QUEUED.add(key)) {
             return;
@@ -594,7 +641,8 @@ public final class LodRuntime {
         out.add("[TWM] " + (LodRuntime.enabled ? "on" : "off")
                 + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
                 + "  rd=" + mc.options.renderDistance().get()
-                + "  merge=" + greedyPct());
+                + "  merge=" + greedyPct()
+                + "  fast=" + (fastLoad ? "on" : "off"));
         if (IrisCompat.active()) {
             out.set(0, out.get(0) + "  iris=" + (IrisCompat.probeReady() ? "bg" : "off"));
         }
@@ -713,6 +761,10 @@ public final class LodRuntime {
 
     /** 关闭/换世界时释放全部 GL 资源与数据。可从 tick、F10、异常路径调用（都在渲染线程）。 */
     public static void shutdown() {
+        CHUNK_CMDS.clear();
+        BLOCK_CMDS.clear();
+        BLOCK_QUEUED.clear();
+        LodCompositor.resetTargets();
         final LodRuntime rt = instance;
         instance = null;
         if (rt == null) {
@@ -1092,8 +1144,11 @@ public final class LodRuntime {
     private void tick(Minecraft mc) {
         // B1：总 fill 桶按实际外层数计算；L2 的 fill/drain/refresh 与每层的 drain/fill 统一记到 WorkBudget。
         final int outerCount = stack != null ? stack.size() : 0;
-        budget = new WorkBudget(com.lodview.core.TickQuota.fillTotal(outerCount),
-                spec.budget(REBUILD_SUBMIT_BUDGET) + outerCount, com.lodview.core.Tuning.UPLOAD_BUDGET_BYTES);
+        final boolean fast = fastLoad;
+        budget = new WorkBudget(com.lodview.core.TickQuota.fillTotal(outerCount, fast),
+                spec.budget(com.lodview.core.TickQuota.scale(REBUILD_SUBMIT_BUDGET, fast))
+                        + com.lodview.core.TickQuota.scale(outerCount, fast),
+                com.lodview.core.Tuning.UPLOAD_BUDGET_BYTES * (fast ? 2L : 1L));
         final int px = Mth.floor(mc.player.getX());
         final int pz = Mth.floor(mc.player.getZ());
         final int tileBlocks = store.tileBlocks();
@@ -1151,13 +1206,15 @@ public final class LodRuntime {
         prevPlayerTx = ctx;
         prevPlayerTz = ctz;
         if (inkOn) {
-            inkL2DemandTiles = InkPolicy.l2DemandTiles(innerTiles, inkDwellTicks, true);
-            inkL3Cap = InkPolicy.l3CapTiles(inkDwellTicks, inkL2DemandTiles, true);
+            // F8：等效驻留时间 ×3，让 L2/L3/L4 的墨水曲线更快展开（仍需通过父层/覆盖闸门）。
+            final long inkDwell = fast ? inkDwellTicks * 3L : inkDwellTicks;
+            inkL2DemandTiles = InkPolicy.l2DemandTiles(innerTiles, inkDwell, true);
+            inkL3Cap = InkPolicy.l3CapTiles(inkDwell, inkL2DemandTiles, true);
             final boolean l3Full = stack == null || stack.isEmpty()
                     || !stack.hasLayer(3) || stack.layerFull(3);
             final boolean l4Full = stack == null || stack.isEmpty()
                     || !stack.hasLayer(4) || stack.layerFull(4);
-            inkL4Cap = InkPolicy.l4CapTiles(inkDwellTicks, inkL3Cap, l3Full, true);
+            inkL4Cap = InkPolicy.l4CapTiles(inkDwell, inkL3Cap, l3Full, true);
             if (stack != null && !stack.isEmpty()) {
                 stack.setInk(true, inkL3Cap, inkL4Cap, l4Full);
             }
@@ -1222,7 +1279,7 @@ public final class LodRuntime {
         final long fillT0 = System.nanoTime();
         // 给外层留足名额（U1：初始 +4，外层各需 1 个 drainDirty + 2 个 fillSome），
         // 否则 L2 先跑会把本 tick 的桶吃干（L3/L4 只有 2/tick，更怕饿）。
-        final int l2Fill = budget.takeFill(com.lodview.core.TickQuota.L2_FILL);
+        final int l2Fill = budget.takeFill(com.lodview.core.TickQuota.scale(com.lodview.core.TickQuota.L2_FILL, fast));
         filler.fillSome(ctx, ctz, inkL2DemandTiles, l2Fill, innerTiles, nowTick);
         com.lodview.core.Diag.fill(System.nanoTime() - fillT0);
         // 1b) 复检：早期建得太早的 tile 可能带着洞，之后 region/活区块才就绪。
@@ -1242,11 +1299,11 @@ public final class LodRuntime {
         }
         final int[] scanPos = new int[2];
         int scanned = 0;
-        final int submitBudget = spec.budget(REBUILD_SUBMIT_BUDGET);
+        final int submitBudget = spec.budget(com.lodview.core.TickQuota.scale(REBUILD_SUBMIT_BUDGET, fast));
         // 给外层（L3+）每层留 1 个 build 名额：L2 先到先得会把它吃干；固定留 1 个时 L4 又会被 L3 饿死。
         // 每层留 OUTER_BUILD 个名额（build 总桶同步 +outerCount，L2 份额仍为 8-outerCount）。
         final int buildReserve = stack != null
-                ? stack.size() * com.lodview.core.TickQuota.OUTER_BUILD : 0;
+                ? stack.size() * com.lodview.core.TickQuota.scale(com.lodview.core.TickQuota.OUTER_BUILD, fast) : 0;
         final boolean backpressure = pump.pending() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS
                 || pump.inflight() >= com.lodview.core.Tuning.MAX_INFLIGHT_BUILDS;
         while (!backpressure && submitted < submitBudget && scanned < scanBudgetTiles()
@@ -1488,6 +1545,9 @@ public final class LodRuntime {
 
     /** 新加载区块 → 标记它所在的 tile（32 格 = 2 区块）需要重读。 */
     public static void chunkLoaded(int cx, int cz) {
+        if (!enabled) {
+            return;
+        }
         // 可能来自客户端事件线程、region IO 线程或服务端 GEN 线程：只入队，
         // 由客户端 tick 的 drainChunkCmds 在渲染线程统一处理。
         if (!CHUNK_CMDS.offer(new ChunkCmd(cx, cz, true))) {
@@ -1529,6 +1589,9 @@ public final class LodRuntime {
      * 卸载后 LIVE 快照已不可信（可能被挖过/建过），不降级会让 isCovered 短路永远挡住 region 真值。
      */
     public static void chunkUnloaded(int cx, int cz) {
+        if (!enabled) {
+            return;
+        }
         if (!CHUNK_CMDS.offer(new ChunkCmd(cx, cz, false))) {
             LOG.warn("[TWM] chunk 事件队列已满，丢弃 unload ({},{})", cx, cz);
         }
@@ -1628,7 +1691,7 @@ public final class LodRuntime {
             dirty.poll();
             // 新区块/region 真值到达：先解除“已填/已覆盖”，否则 fillTile 会直接跳过。
             reloadTile(tx, tz);
-            if (++done >= com.lodview.core.TickQuota.L2_DRAIN) {
+            if (++done >= com.lodview.core.TickQuota.scale(com.lodview.core.TickQuota.L2_DRAIN, fastLoad)) {
                 return;
             }
             // 注意：这里不再给邻居排队。否则 A 重读→排 B→B 重读→排 A，会形成永久乒乓，
@@ -2012,7 +2075,8 @@ public final class LodRuntime {
     }
     /** 把磁盘缓存里读回的 tile 按 GEN 等级灌进 store；真值（REGION/LIVE）仍会覆盖它。 */
     private void applyCacheLoads(int ctx, int ctz, int radius, int inner, int px, int pz) {
-        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(com.lodview.core.TickQuota.CACHE_DRAIN)) {
+        for (final LodCacheStore.Entry e : LodCacheStore.drainLoaded(
+                com.lodview.core.TickQuota.scale(com.lodview.core.TickQuota.CACHE_DRAIN, fastLoad))) {
             if (e.epoch() != LodCacheStore.epoch()) {
                 continue; // 换世界后旧 IO 的迟到结果
             }
@@ -2065,7 +2129,7 @@ public final class LodRuntime {
             preheat = new RingWalker(demand);
         }
         final int[] p = new int[2];
-        int budget = com.lodview.core.TickQuota.CACHE_PREHEAT;
+        int budget = com.lodview.core.TickQuota.scale(com.lodview.core.TickQuota.CACHE_PREHEAT, fastLoad);
         while (budget > 0 && preheat.next(p)) {
             final int tx = ctx + p[0];
             final int tz = ctz + p[1];

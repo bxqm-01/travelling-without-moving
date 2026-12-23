@@ -236,4 +236,21 @@ final class LodRenderTargets {
     static int[] scissorBox() {
         return SCISSOR_BOX;
     }
+
+    /** 关闭 LOD / 换世界：丢弃离屏 FBO、深度暂存与全屏三角形，下一次 begin 重新创建。 */
+    static void dispose() {
+        passOpen = false;
+        drew = false;
+        if (fullscreen != null) {
+            fullscreen.close();
+            fullscreen = null;
+        }
+        destroyDepthTarget();
+        if (lodTarget != null) {
+            lodTarget.destroyBuffers();
+            lodTarget = null;
+        }
+        w = -1;
+        h = -1;
+    }
 }

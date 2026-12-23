@@ -359,7 +359,10 @@ final class OuterLayer {
     /** 每 tick 最多重读 1 个脏 tile（U1 起纳入 WorkBudget 记账；此前固定 4 个/层不计账）。 */
     private void drainDirty(com.lodview.core.WorkBudget budget) {
         int done = 0;
-        for (int guard = 0; guard < 16; guard++) {
+        final int maxDone = com.lodview.core.TickQuota.scale(
+                com.lodview.core.TickQuota.OUTER_DRAIN, LodRuntime.fastLoad());
+        final int guardLimit = LodRuntime.fastLoad() ? 32 : 16;
+        for (int guard = 0; guard < guardLimit; guard++) {
             final Long key = dirty.peek();
             if (key == null) {
                 return;
@@ -383,7 +386,7 @@ final class OuterLayer {
             if (layer.store().version(tx, tz) != before) {
                 gate.forget(key);
             }
-            if (++done >= com.lodview.core.TickQuota.OUTER_DRAIN) {
+            if (++done >= maxDone) {
                 return;
             }
         }
@@ -486,6 +489,7 @@ final class OuterLayer {
             return;
         }
         ticks++;
+        final boolean fast = LodRuntime.fastLoad();
         final int px = (int) Math.floor(mc.player.getX());
         final int pz = (int) Math.floor(mc.player.getZ());
         final int ctx = Math.floorDiv(px, tileBlocks);
@@ -517,7 +521,8 @@ final class OuterLayer {
         final int dr = demandRadius();
         if (dr >= skipTiles) {
             layer.filler().fillSome(ctx, ctz, dr,
-                    budget.takeFill(com.lodview.core.TickQuota.OUTER_FILL), skipTiles, ticks, true);
+                    budget.takeFill(com.lodview.core.TickQuota.scale(
+                            com.lodview.core.TickQuota.OUTER_FILL, fast)), skipTiles, ticks, true);
         }
         com.lodview.core.Diag.fill(System.nanoTime() - ft0);
         if (LodRuntime.debugHud() && (ticks % 200) == 0 && dr >= skipTiles) {
@@ -553,13 +558,15 @@ final class OuterLayer {
                 || pump.pending() >= com.lodview.core.Tuning.MAX_PENDING_UPLOADS;
         if (!backpressured && dr >= skipTiles) {
             final int ringSpan = dr - skipTiles + 1;
-            for (int ri = 0; ri < ringSpan && built < com.lodview.core.TickQuota.OUTER_BUILD; ri++) {
+            final int buildLimit = com.lodview.core.TickQuota.scale(
+                    com.lodview.core.TickQuota.OUTER_BUILD, fast);
+            for (int ri = 0; ri < ringSpan && built < buildLimit; ri++) {
                 final int ring = skipTiles + ri;
                 final int side = 2 * ring + 1;
                 final int dzPhase = (int) Math.floorMod(ticks * 7L + ring * 13L, side);
-                for (int di = 0; di < side && built < com.lodview.core.TickQuota.OUTER_BUILD; di++) {
+                for (int di = 0; di < side && built < buildLimit; di++) {
                     final int dz = -ring + (di + dzPhase) % side;
-                    for (int dx = -ring; dx <= ring && built < com.lodview.core.TickQuota.OUTER_BUILD; dx++) {
+                    for (int dx = -ring; dx <= ring && built < buildLimit; dx++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                             continue;
                         }

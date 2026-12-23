@@ -1,3 +1,9 @@
 {
-  "key.categories.twm": "Travelling Without Moving"
+  "key.categories.twm": "不动而行",
+  "key.twm.fast": "加载加速",
+  "key.twm.lod": "LOD 总开关",
+  "twm.fast.on": "加载加速：开",
+  "twm.fast.off": "加载加速：关",
+  "twm.lod.on": "LOD：开",
+  "twm.lod.off": "LOD：关"
 }

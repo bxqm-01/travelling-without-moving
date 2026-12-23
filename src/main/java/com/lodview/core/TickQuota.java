@@ -41,6 +41,16 @@ public final class TickQuota {
         return L2_FILL + L2_DRAIN + L2_REFRESH + outer * (OUTER_FILL + OUTER_DRAIN);
     }
 
+    /** F8 加载加速：只放宽每秒工作量，所有硬上限（半径/缓存/内存）仍由别处控制。 */
+    public static int scale(int base, boolean fast) {
+        return fast ? base * 2 : base;
+    }
+
+    /** 本 tick 的 fill 总桶大小；{@code fast} 为 F8 加载加速。 */
+    public static int fillTotal(int outerCount, boolean fast) {
+        return scale(fillTotal(outerCount), fast);
+    }
+
     /** L2 本 tick 可用的 fill 配额（不包含外层份额）。 */
     public static int l2Share() {
         return L2_FILL + L2_DRAIN + L2_REFRESH;

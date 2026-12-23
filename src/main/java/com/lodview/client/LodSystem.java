@@ -3,12 +3,17 @@ package com.lodview.client;
 import com.lodview.render.LodRuntime;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * 唯一装配点：事件注册、shader 持有。
@@ -23,6 +28,10 @@ public final class LodSystem {
 
     private static ShaderInstance terrainShader;
     private static ShaderInstance compositeShader;
+    private static final KeyMapping KEY_FAST = new KeyMapping(
+            "key.twm.fast", GLFW.GLFW_KEY_F8, "key.categories.twm");
+    private static final KeyMapping KEY_LOD = new KeyMapping(
+            "key.twm.lod", GLFW.GLFW_KEY_F9, "key.categories.twm");
 
     private LodSystem() {
     }
@@ -34,6 +43,7 @@ public final class LodSystem {
         NeoForge.EVENT_BUS.addListener(LodGenQueue::onServerTick);
         // 必须排在所有 LOD 层之后：把主 framebuffer 绑回来，否则原版地形会画进 LOD 的 FBO。
         NeoForge.EVENT_BUS.addListener(LodCompositor::finishPass);
+        NeoForge.EVENT_BUS.addListener(LodSystem::onClientTick);
         NeoForge.EVENT_BUS.addListener(LodRuntime::onClientTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e) -> {
             if (e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
@@ -65,8 +75,26 @@ public final class LodSystem {
             }
         });
         modEventBus.addListener(LodSystem::onRegisterShaders);
+        modEventBus.addListener((RegisterKeyMappingsEvent e) -> {
+            e.register(KEY_FAST);
+            e.register(KEY_LOD);
+        });
         modEventBus.addListener((RegisterClientReloadListenersEvent e) ->
                 e.registerReloadListener((ResourceManagerReloadListener) rm -> BlockColor.clearCaches()));
+    }
+
+    /** F8/F9 两个运行时开关；每次进游戏默认 F8=关、F9=开（不持久化）。 */
+    private static void onClientTick(ClientTickEvent.Post event) {
+        final Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) {
+            return;
+        }
+        while (KEY_FAST.consumeClick()) {
+            LodRuntime.toggleFastLoad();
+        }
+        while (KEY_LOD.consumeClick()) {
+            LodRuntime.toggleEnabled();
+        }
     }
 
     private static void onRegisterShaders(RegisterShadersEvent event) {

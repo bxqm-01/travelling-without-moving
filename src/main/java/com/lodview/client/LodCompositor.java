@@ -63,6 +63,11 @@ public final class LodCompositor {
         LodRenderTargets.endPass(Minecraft.getInstance());
     }
 
+    /** F9 关闭 / 换世界 / 异常：释放合成器持有的离屏目标，避免下次开启沿用旧状态。 */
+    public static void resetTargets() {
+        LodRenderTargets.dispose();
+    }
+
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         final RenderLevelStageEvent.Stage stage = event.getStage();
         if (stage == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {

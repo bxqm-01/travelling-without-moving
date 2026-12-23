@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1_Beta
+
+- Added runtime key bindings (rebindable): F8 toggles **Fast Loading** (default off), F9 toggles LOD completely on/off (default on). They are session-only and reset to defaults on each game/world entry.
+- Fast Loading temporarily doubles per-tick fill/build/upload budgets and speeds up the ink growth curve by 3× without changing terrain precision or hard caps; F8 shows `fast=on/off` in the F3 panel.
+- Turning LOD off releases runtime resources / render targets, stops distant generation, and clears queued events; turning it on rebuilds from the current world.
+- Language entries for the new keys in English and Simplified Chinese.
+
 ## 1.6.0_Beta
 
 First public Beta release of **不动而行 (Travelling Without Moving)**.

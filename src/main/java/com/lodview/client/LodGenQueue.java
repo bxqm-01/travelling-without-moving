@@ -147,6 +147,9 @@ public final class LodGenQueue {
     private static void onServerTickLocked(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         drainPendingReleases();
+        if (!com.lodview.render.LodRuntime.enabled) {
+            return;
+        }
         if (!ENABLED || server.isDedicatedServer() || server.getPlayerList().getPlayers().isEmpty()) {
             return;
         }

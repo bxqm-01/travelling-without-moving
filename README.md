@@ -12,7 +12,7 @@
 
 ### Status
 
-This is a **Beta** release (`1.6.0_Beta`). It is not a stable release. Behavior, compatibility and performance may change between versions, and the distant-terrain result depends on what data the client/server has available. Feedback from players is essential at this stage.
+This is a **Beta** release (`1.6.1_Beta`). It is not a stable release. Behavior, compatibility and performance may change between versions, and the distant-terrain result depends on what data the client/server has available. Feedback from players is essential at this stage.
 
 ### Requirements
 
@@ -25,7 +25,7 @@ This is a **Beta** release (`1.6.0_Beta`). It is not a stable release. Behavior,
 ### Installation
 
 1. Install Minecraft 1.21.1 with NeoForge 21.1.x.
-2. Put `travelling_without_moving-1.6.0_Beta.jar` into your `mods/` folder.
+2. Put `travelling_without_moving-1.6.1_Beta.jar` into your `mods/` folder.
 3. No extra setup is needed for singleplayer or LAN-hosted worlds; distant data generation uses the integrated server. Dedicated multiplayer servers are not supported for distant terrain generation.
 4. Launch the game.
 
@@ -56,6 +56,15 @@ The mod is **client-side first**: it does not change world generation, blocks, e
 - Memory/VRAM usage grows with the number of LOD tiles and layers; low-memory devices may need a smaller render distance.
 - Shader-pack support is limited to the background LOD layer described above; full shader integration (shadows, reflections, custom fog, etc.) is not implemented.
 - Other render/optimization mods may affect behavior; report incompatibilities with details.
+
+### Controls
+
+Two runtime toggles are available as key bindings (rebindable in Options → Controls):
+
+- **F8 — Fast Loading** (default **off**): temporarily boosts per-tick loading budgets and the ink growth curve. It does not change terrain precision or hard limits.
+- **F9 — Toggle LOD** (default **on**): turns LOD completely off/on; turning it off releases runtime resources and stops distant terrain generation. Turning it on again rebuilds from the current world.
+
+Neither toggle is saved to disk: every time you enter a world/game the defaults are restored (F8 off, F9 on). Each toggle shows a short action-bar message.
 
 ### Optional JVM flags (experimental)
 
@@ -104,7 +113,7 @@ Output: `build/libs/travelling_without_moving-<version>.jar`.
 
 ### 状态
 
-当前版本为 **测试版（`1.6.0_Beta`）**，不是稳定版。功能、兼容性和性能可能随版本变化；远处地形能否显示取决于客户端/服务端已有的数据。现阶段非常需要玩家体验后的反馈。
+当前版本为 **测试版（`1.6.1_Beta`）**，不是稳定版。功能、兼容性和性能可能随版本变化；远处地形能否显示取决于客户端/服务端已有的数据。现阶段非常需要玩家体验后的反馈。
 
 ### 环境要求
 
@@ -117,7 +126,7 @@ Output: `build/libs/travelling_without_moving-<version>.jar`.
 ### 安装
 
 1. 安装 Minecraft 1.21.1 与 NeoForge 21.1.x。
-2. 将 `travelling_without_moving-1.6.0_Beta.jar` 放入 `mods/` 文件夹。
+2. 将 `travelling_without_moving-1.6.1_Beta.jar` 放入 `mods/` 文件夹。
 3. 单人游戏或局域网主机无需额外设置，远处数据生成使用集成服务端。专用多人服务器不支持生成远处地形。
 4. 启动游戏。
 
@@ -148,6 +157,15 @@ Output: `build/libs/travelling_without_moving-<version>.jar`.
 - 内存/显存占用会随 LOD tile 和层数增加；低内存设备可能需要降低渲染距离。
 - 光影支持仅限上述背景 LOD 层；完整的阴影、反射、自定义雾等光影效果未实现。
 - 其他渲染/优化模组可能影响表现，遇到不兼容请附上环境信息反馈。
+
+### 按键控制
+
+提供两个可在「选项 → 控制」中改键的运行时开关：
+
+- **F8 — 加载加速**（默认**关**）：临时提高每 tick 的加载预算并加快墨水扩展曲线；不改变地形精度与各项硬上限。
+- **F9 — LOD 总开关**（默认**开**）：彻底关闭/开启 LOD；关闭时会释放运行时资源并停止远处地形生成，重新开启后从当前世界重新构建。
+
+两个开关都不写入磁盘：每次进入世界/游戏都会恢复默认状态（F8 关、F9 开），切换时在动作栏给出简短提示。
 
 ### 可选 JVM 参数（实验性）
 

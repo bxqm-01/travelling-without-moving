@@ -1,3 +1,9 @@
 {
-  "key.categories.twm": "Travelling Without Moving"
+  "key.categories.twm": "Travelling Without Moving",
+  "key.twm.fast": "Fast Loading",
+  "key.twm.lod": "Toggle LOD",
+  "twm.fast.on": "Fast loading: ON",
+  "twm.fast.off": "Fast loading: OFF",
+  "twm.lod.on": "LOD: ON",
+  "twm.lod.off": "LOD: OFF"
 }
