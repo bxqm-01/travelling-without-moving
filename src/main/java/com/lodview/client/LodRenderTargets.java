@@ -130,6 +130,13 @@ final class LodRenderTargets {
         }
     }
 
+    /** 光影探针：shader.apply() 之后把 LOD 离屏目标重新绑回来（不清屏）。 */
+    static void rebindOpen() {
+        if (passOpen && lodTarget != null) {
+            lodTarget.bindWrite(false);
+        }
+    }
+
     static VertexBuffer fullscreen() {
         if (fullscreen == null) {
             fullscreen = buildFullscreenTriangle();

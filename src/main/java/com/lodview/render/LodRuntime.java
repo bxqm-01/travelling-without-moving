@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.Map;
 
 import com.lodview.client.BlockColor;
+import com.lodview.client.IrisCompat;
 import com.lodview.client.LodCompositor;
 import com.lodview.client.LodCacheStore;
 import com.lodview.client.LodGenQueue;
@@ -471,6 +472,10 @@ public final class LodRuntime {
         if (rt.renderDisabled) {
             return;
         }
+        // 光影开启且背景探针不可用：A 退让，不画 LOD（避免写入主画面或破坏 Iris 状态）。
+        if (IrisCompat.active() && !IrisCompat.probeReady()) {
+            return;
+        }
         final Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
             return;
@@ -556,6 +561,9 @@ public final class LodRuntime {
                 + "  L2 on  L3 " + (rt.stack == null || rt.stack.isEmpty() ? "off" : "on")
                 + "  rd=" + mc.options.renderDistance().get()
                 + "  merge=" + greedyPct());
+        if (IrisCompat.active()) {
+            out.set(0, out.get(0) + "  iris=" + (IrisCompat.probeReady() ? "bg" : "off"));
+        }
         out.add("[L2] cell1 0-768  tiles=" + stats.tiles() + " cols=" + stats.validColumns()
                 + "  need=" + rt.demandNeed);
         out.add("[L2] draw=" + rt.backend.drawnTiles()

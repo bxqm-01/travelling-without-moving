@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.lodview.LodView;
+import com.lodview.client.IrisCompat;
 import com.lodview.core.CompactPlan;
 import com.lodview.core.FogCurve;
 import com.lodview.core.FrustumInfo;
@@ -154,6 +155,9 @@ public final class GlRenderBackend implements RenderBackend {
             // 会让 Sampler2 停在默认 0，光照查错纹理 ⇒ 整片远景发黑（1.2.41–43 的黑屏根因）。
             uniforms.apply(shader, mc, view, proj, depthA, depthB, fogFar, mistOn, mist);
             shader.apply();
+            // 光影下 Iris 会在 apply() 尾部屏蔽颜色/深度写入或把 FBO 绑回默认帧缓冲；
+            // 探针模式下立刻恢复写入并重绑回 LOD 自己的 FBO。
+            IrisCompat.afterLodShaderApply();
 
             GL30.glBindVertexArray(arena.vao());
             try {

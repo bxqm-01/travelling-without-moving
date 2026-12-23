@@ -625,3 +625,12 @@ ew Matrix4f(proj).mul(view)。行为/画面不变。
 - 测试：InkCheck anchorBroke/teleportJump 测试改为 leftAnchor 语义；build.ps1 -Check ALL CHECKS PASS，VertDump/VertDumpL3 门禁不变。
 - 产物：travelling_without_moving-1.5.95-beta.jar，203387 B，SHA256 8061ADED244E2FF9F579CB61A71373F6976263CEA66BF6CC7F7848E1315D2C98；已部署 mods。
 - 余留（低风险已知项）：GlRenderBackend/LodCompositor 仍直接写 GL 状态（未逐项保存恢复）；MistTexture 的 PBO/UNPACK 保存仍用裸 GL（已正确保存恢复）；部分文档计数未同步；后续继续优化与 Iris 适配。
+## 1.5.96-beta（Iris 背景叠加探针，分支 feature/iris-bg）
+- 目标：在 Iris 光影包开启时仍能显示 LOD，但不要求匹配光影着色/后处理；按用户拍板只做“背景叠加可见”探针（不写光影着色器、不动阴影/GBuffer）。
+- 探针入口：`client/IrisCompat`（全反射、无编译期 Iris 依赖）：`IrisApi.isShaderPackInUse()` 判断光影是否启用（250ms 缓存）；取 `Iris.getPipelineManager().getPipelineNullable()` → `IrisRenderingPipeline.renderTargets` → 深度纹理（优先 `getDepthTextureNoTranslucents()`，退回 `getDepthTexture()`）；不可用时自动退回“A 退让：光影下直接不画 LOD”（`-Dlodview.irisbgoff=true` 可强制退让）。
+- 渲染路径：光影开启且探针可用时，`LodRuntime` 仍在 AFTER_SOLID_BLOCKS 把 LOD 画进自建离屏 FBO；`GlRenderBackend.draw` 在 `shader.apply()` 之后调 `IrisCompat.afterLodShaderApply()`（解开 Iris `DepthColorStorage` 的深度/颜色锁、恢复 colorMask/depthMask 并重新绑定 LOD FBO，避免被 Iris 改绑默认 FBO 或屏蔽写入）；跳过 AFTER_CUTOUT_BLOCKS 的正常合成，改在 `AFTER_LEVEL`（Iris 最终 pass 之后、手渲染之前）用 `lod_composite` 读取 LOD 颜色/深度 + Iris 深度纹理，在主 framebuffer 上做原版深度比较后叠加，且不写深度、不做 GL 深度测试（遮挡全由 shader 完成）。
+- 合成 shader 仍是无光影路径的 `lod_composite`，但光影下因 `drawWithShader` 的 apply→draw 之间没有恢复状态的插入点，改为手动 `setDefaultUniforms → apply → IrisCompat.afterCompositeShaderApply() → draw → clear`。
+- HUD：F3 第一行在光影开启时追加 `iris=bg` 或 `iris=off`；无光影路径完全沿用旧逻辑。
+- 门禁：`build.ps1 -Check` ALL CHECKS PASS（含 SwitchCheck 30、InkCheck 46、StoreBulkCheck、ViewRangeCheck 等）；VertDump 17346/f3dee3ac…、VertDumpL3 17382/27b5ac1b… 不变。
+- 产物：`travelling_without_moving-1.5.96-beta.jar` 208072 B，SHA256 1ED63F18110044373CC5F23DA9EA371869A7BA0C15619A1990ED8FCFA850F4EF；已部署到 mods（只留该 jar）；回退 1.5.95。
+- 待实机：无光影路径回归不变；开启 Iris 光影后 F3 显示 `iris=bg`、日志出现 IRIS 深度 id、LOD 能叠加在最终画面之上；关闭光影立即恢复正常合成（`iris=off` 表示退让不画）。

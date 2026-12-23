@@ -22,11 +22,13 @@ public final class SwitchTable {
     public static final String INK_OFF = "lodview.inkoff";
     public static final String FOG_OFF = "lodview.fogoff";
     public static final String MIST_OFF = "lodview.mistoff";
+    /** 光影下不尝试背景叠加探针：开光影时直接退让（不画 LOD）。 */
+    public static final String IRIS_BG_OFF = "lodview.irisbgoff";
     /** 允许在 F3 未打开时也输出周期性诊断日志（默认只随 F3 或本开关输出）。 */
     public static final String DEBUG_LOG = "lodview.debuglog";
 
     public static final String[] ALL = {L3_OFF, L4_OFF, L5_OFF, L6_ON, L7_ON,
-            NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF, FOG_OFF, MIST_OFF, DEBUG_LOG};
+            NO_MULTIDRAW, NO_SCISSOR, RECONCILE, INK_OFF, FOG_OFF, MIST_OFF, IRIS_BG_OFF, DEBUG_LOG};
 
     private SwitchTable() {
     }
@@ -78,6 +80,11 @@ public final class SwitchTable {
 
     public static boolean mist() {
         return !isOn(MIST_OFF);
+    }
+
+    /** 默认开；开光影时用 Iris 背景叠加探针，设为 true 则退回“光影下不画 LOD”。 */
+    public static boolean irisBg() {
+        return !isOn(IRIS_BG_OFF);
     }
 
     public static boolean debugLog() {
