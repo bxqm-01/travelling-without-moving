@@ -1,1 +1,0 @@
-public class VfeProbe { public static void main(String[] a) { System.out.println("UV0=" + com.mojang.blaze3d.vertex.VertexFormatElement.UV0); System.out.println("UV1=" + com.mojang.blaze3d.vertex.VertexFormatElement.UV1); System.out.println("UV2=" + com.mojang.blaze3d.vertex.VertexFormatElement.UV2); } }

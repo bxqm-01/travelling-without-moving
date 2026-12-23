@@ -90,7 +90,6 @@ public final class ColumnPipeline implements MeshBuilder {
     private static final int NORTH = 0;
     private static final int SOUTH = 1;
     private static final int WEST = 2;
-    private static final int EAST = 3;
 
     /** 0.8 = 南北（±Z 面），0.6 = 东西（±X 面）。 */
     private static final float[] FACE_SHADE = {0.8f, 0.8f, 0.6f, 0.6f};

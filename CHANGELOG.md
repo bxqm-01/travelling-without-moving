@@ -14,6 +14,7 @@ First public Beta release of **不动而行 (Travelling Without Moving)**.
 - Iris background-layer compatibility when a shader pack is active (visibility layer only; full shader integration not included).
 - Offline verification checks and vertex-hash gates included in `build.ps1 -Check`.
 - License: MIT. Author: bxqm-01. Developed with AI assistance (DeepSeek).
+- Release cleanup: historical docs archived under `docs/archive/`, dead code and obsolete scratch probes removed, build script made portable.
 
 ### Known issues / limitations
 

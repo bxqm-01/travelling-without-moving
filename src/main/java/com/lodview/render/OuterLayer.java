@@ -155,10 +155,6 @@ final class OuterLayer {
         return layout.cell();
     }
 
-    int maxRadiusTiles() {
-        return maxRadiusTiles;
-    }
-
     int inkCapTiles() {
         return inkCapTiles;
     }

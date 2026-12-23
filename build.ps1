@@ -106,16 +106,8 @@ if ($Check) {
     )
     # 单独说明为什么不进 -Check（避免“静默跳过 = 假绿”）
     $excluded = @(
-        'ColumnRowCheck  - needs minecraft client classpath (Minecraft)',
-        'FrustumTest     - needs minecraft client classpath',
-        'Test            - needs com.mojang.blaze3d classpath',
-        'VfeProbe        - needs com.mojang.blaze3d classpath',
-        'GeometryParity  - stale probe: 5-arg MeshOptions constructor no longer exists',
-        'PipelineCheck   - stale probe: 5-arg MeshOptions constructor no longer exists',
-        'VertexPackCheck - stale probe: references removed class',
-        'ParityBaseline  - no main method (dump only)',
-        'LookTest/TileCost - diagnostic probes, not assertions',
-        'MeshHash        - L2 snapshot hash probe (gate covers VertDump/VertDumpL3)'
+        'ColumnRowCheck  - needs minecraft client classpath (Minecraft); kept for manual runs',
+        'MistBench/MistBench2 - benchmark harnesses, not assertions'
     )
     # 语义门禁：顶点字节逐位一致
     $hashGates = @(
